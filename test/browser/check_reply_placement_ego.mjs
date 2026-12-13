@@ -22,6 +22,20 @@ export async function checkReplyPlacement({ directory, taskSpace, spaceId }) {
         panel.getAnimations().every(animation => animation.playState !== 'running' && !animation.pending);
     });
   }
+  // 浏览器顶层的菜单可以位于抽屉外，直接核对按钮中心的实际点击目标。
+  async function clickMenuItem(action) {
+    const selector = `${menu} button[data-action="${action}"]`;
+    await page.waitForSelector(selector, { state: 'visible' });
+    const point = await page.evaluate(selector => {
+      const button = document.querySelector(selector);
+      const rect = button.getBoundingClientRect();
+      const x = rect.x + rect.width / 2;
+      const y = rect.y + rect.height / 2;
+      return { x, y, hit: button.contains(document.elementFromPoint(x, y)) };
+    }, selector);
+    assert.ok(point.hit, selector);
+    await page.mouse.click(point.x, point.y);
+  }
   async function openPanel(kind) {
     if (await page.evaluate(() => document.querySelector('.aipm-anno-entry').getAttribute('aria-expanded') === 'false')) {
       await page.click('.aipm-anno-entry');
@@ -135,7 +149,7 @@ export async function checkReplyPlacement({ directory, taskSpace, spaceId }) {
         const layout = await waitForEditorLayout(page, trigger);
         assert.ok(layout.ready, '回复菜单按钮位置未稳定');
         await page.click(trigger);
-        await page.click(`${menu} button[data-action="reply"]`);
+        await clickMenuItem('reply');
         await page.waitForSelector(`${form} textarea`, { state: 'visible' });
         await stable();
         const who = (target && target.author && target.author.login) || (record.author && record.author.login) || '匿名';
@@ -182,7 +196,7 @@ export async function checkReplyPlacement({ directory, taskSpace, spaceId }) {
       await reply(first);
       await page.click(`${form} .aipm-anno__cancel`);
       await page.click(rootTrigger);
-      await page.click(`${menu} button[data-action="delete"]`);
+      await clickMenuItem('delete');
       await page.click('.aipm-anno__delete-confirm');
       await page.waitForSelector(card, { state: 'hidden' });
       await writeFile(`${directory}/reply-placement-results.json`, JSON.stringify({ spaceId: task.spaceId, results }, null, 2));
