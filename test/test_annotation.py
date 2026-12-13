@@ -1061,7 +1061,7 @@ class TestUiRoundThree(unittest.TestCase):
     # ---- 卡片:四个操作各归其位 ----
 
     def test_card_actions_are_positioned_not_listed(self):
-        """改色在左上角圆点,编辑与删除在顶栏右端的 headTools() 里,批注卡与评论卡共用。"""
+        """批注操作区包含改色按钮和编辑、删除菜单。"""
         item = _block(self.js, "function renderItem(anno, isOrphan)")
         self.assertIn("aipm-anno__dotwrap", item)
         self.assertIn('dot.type = "button"', item)
@@ -1567,8 +1567,7 @@ class TestUiRoundFive(unittest.TestCase):
     # ---- 评论卡:另起一套骨架 ----
 
     def test_comment_card_does_not_reuse_the_annotation_skeleton(self):
-        """评论不锚正文,批注卡顶栏那一排(色点、引文、可见范围、角标)在这里全是
-        空的 —— 它要的是另一套:谁、什么时候、说了什么。"""
+        """评论保留作者和时间，使用独立的正文样式。"""
         item = _block(self.js, "function renderCommentItem(anno)")
         self.assertIn("aipm-anno__comment", item)
         for gone in ("aipm-anno__dotwrap", "aipm-anno__item-quote", "aipm-anno__item-body", "data-color"):
@@ -1673,7 +1672,7 @@ class TestUiRoundFive(unittest.TestCase):
     # ---- 共用件 ----
 
     def test_shared_pieces_are_shared(self):
-        """回复区、顶栏右端那排图标与底部操作链两边长得一样,不该各抄一份 —— 抄一份就会各自漂移。"""
+        """批注和评论共用回复区、操作菜单与可见范围控件。"""
         item = _block(self.js, "function renderItem(anno, isOrphan)")
         comment = _block(self.js, "function renderCommentItem(anno)")
         for shared in ("repliesBox(anno", "headTools(anno)", "itemActions(anno,", "visChip(anno)"):
@@ -2345,9 +2344,7 @@ class TestReplyAndDeleteAreIcons(unittest.TestCase):
     # ---- 回复按钮的位置 ----
 
     def test_the_reply_button_stands_with_the_other_card_tools(self):
-        """回勾箭头在卡片右上角,跟铅笔垃圾桶站在一起 —— 与每条回复右端那颗同一个
-        位置逻辑:谁的回话按钮就贴在谁那一行的右端。底部那行没有图标按钮,只有点赞
-        与「重新锚定」。"""
+        """回复与编辑、删除共用操作菜单。"""
         acts = _block(self.js, "function itemActions(anno, isOrphan)")
         self.assertNotIn("ICON.reply", acts)
         head = _block(self.js, "function cardReplyButton(anno)")

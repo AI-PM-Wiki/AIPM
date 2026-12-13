@@ -33,6 +33,7 @@ export async function checkActionMenu({ directory, taskSpace, spaceId }) {
       await page.click('.aipm-anno__title');
     }
     await page.waitForFunction(() => document.querySelector('.aipm-anno__title-label').textContent === '评论');
+    await waitForPanel(page);
   }
   async function closed() {
     assert.equal(await page.evaluate(() => document.querySelectorAll('.aipm-anno__toolmenu:popover-open').length), 0);
@@ -77,7 +78,9 @@ export async function checkActionMenu({ directory, taskSpace, spaceId }) {
         })) };
     });
     assert.ok(state.left >= 0 && state.right <= width && state.top >= 0 && state.bottom <= 900);
-    assert.ok(state.items.every(item => item.role === 'menuitem' && item.height >= 44));
+    assert.ok(state.right - state.left <= 160);
+    assert.ok(state.items.every(item => item.role === 'menuitem' && item.height >= (width <= 768 ? 44 : 36)));
+    assert.deepEqual(state.items.map(item => item.label), ['问助手', '回复', '编辑', '删除']);
     assert.equal(state.blocked, true);
     assert.equal(state.active, 'reply');
     assert.deepEqual(state.items.map(item => item.action), ['ask-local', 'reply', 'edit', 'delete']);
@@ -156,10 +159,12 @@ export async function checkActionMenu({ directory, taskSpace, spaceId }) {
       await page.click(trigger);
       await page.click('.aipm-anno__head');
       await closed();
+      await waitForPanel(page);
       await page.click(trigger);
       await page.click(`${menu} button[data-action="reply"]`);
       await closed();
       await page.waitForSelector('form[data-editor="reply"] textarea', { state: 'visible' });
+      await waitForPanel(page);
       await page.fill('form[data-editor="reply"] textarea', `${body} 回复`);
       await page.click('form[data-editor="reply"] button[type="submit"]');
       const replyTrigger = `${card} .aipm-anno__reply-tools > button[data-action="options"]`;
@@ -179,6 +184,7 @@ export async function checkActionMenu({ directory, taskSpace, spaceId }) {
       await page.click(trigger);
       await page.click(`${menu} button[data-action="edit"]`);
       await page.waitForSelector('form[data-editor="comment"] textarea', { state: 'visible' });
+      await waitForPanel(page);
       await page.fill('form[data-editor="comment"] textarea', `${body} 编辑`);
       await page.click('form[data-editor="comment"] button[type="submit"]');
       await page.reload();
@@ -228,6 +234,41 @@ export async function checkAnnotationActionMenu({ directory, taskSpace, spaceId 
   const trigger = '.aipm-anno__item .aipm-anno__headtools > button[data-action="options"]';
   const menu = '.aipm-anno__toolmenu:popover-open';
   await page.waitForSelector(trigger, { state: 'visible' });
+  const layout = await page.evaluate(() => {
+    const card = document.querySelector('.aipm-anno__item');
+    const quote = card.querySelector('.aipm-anno__item-quote');
+    const body = card.querySelector('.aipm-anno__item-body');
+    const actions = card.querySelector('.aipm-anno__item-actions');
+    return {
+      first: card.firstElementChild === quote,
+      order: quote.getBoundingClientRect().bottom <= body.getBoundingClientRect().top &&
+        body.getBoundingClientRect().bottom <= actions.getBoundingClientRect().top,
+      visible: card.innerText, scope: actions.querySelector('[data-action="visibility"]').ariaLabel,
+      time: actions.querySelector('time').dateTime,
+    };
+  });
+  assert.ok(layout.first && layout.order && layout.time);
+  assert.equal(layout.scope, '可见范围：仅本机');
+  assert.ok(!layout.visible.includes('本机'));
+  for (const width of [320, 390, 1280]) {
+    await page.cdp('Emulation.setDeviceMetricsOverride', { width, height: 900, deviceScaleFactor: 1, mobile: false });
+    await waitForPanel(page);
+    for (const action of ['recolor', 'visibility', 'options']) {
+      const selector = `.aipm-anno__item button[data-action="${action}"]`;
+      await page.click(selector);
+      const box = await page.evaluate(selector => {
+        const button = document.querySelector(selector);
+        const popup = button.parentNode.querySelector(':popover-open');
+        const rect = popup.getBoundingClientRect();
+        const anchor = button.getBoundingClientRect();
+        return { fits: rect.left >= 0 && rect.right <= innerWidth && rect.top >= 0 && rect.bottom <= innerHeight,
+          separate: rect.bottom <= anchor.top || rect.top >= anchor.bottom };
+      }, selector);
+      assert.ok(box.fits && box.separate, `${width} ${action}`);
+      await page.keyboard.press('Escape');
+      assert.ok(await page.evaluate(selector => document.activeElement.matches(selector), selector));
+    }
+  }
   await page.click(trigger);
   assert.equal(await page.evaluate(() => document.querySelector('.aipm-anno__toolmenu').getAttribute('aria-label')), '批注选项');
   assert.equal(await page.evaluate(() => Boolean(document.querySelector('.aipm-anno__toolmenu').closest('.rr-block'))), true);
