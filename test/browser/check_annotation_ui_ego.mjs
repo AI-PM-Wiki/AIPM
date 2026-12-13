@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { readFile, writeFile } from 'node:fs/promises';
+import { checkSelectionToolbar } from './check_selection_toolbar_ego.mjs';
 
 export async function checkAnnotationUi(configPath, phase) {
   const config = JSON.parse(await readFile(configPath, 'utf8'));
@@ -9,6 +10,9 @@ export async function checkAnnotationUi(configPath, phase) {
   result.spaceId = task.spaceId;
   console.log({ phase, spaceId: task.spaceId });
   const page = task.page('p1');
+  if (phase === 'empty') {
+    result.selectionToolbar = await checkSelectionToolbar({ page, site: config.site });
+  }
 
   async function ready() {
     await page.waitForFunction(() => window.__aipmIntegrityReady === true && window.__aipmAnnoAuth);

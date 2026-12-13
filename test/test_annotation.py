@@ -2824,14 +2824,6 @@ class TestTheFloatingToolbarNeverStrands(unittest.TestCase):
         self.assertIn("revealPanel()", fn)
         self.assertIn("clearSelection()", fn)
 
-    def test_the_floating_window_still_follows_the_selection_it_has(self):
-        """收归收,该出的时候还得照出:selectionchange 那条路一点没动 —— 选区内、
-        点空白、选区内 … 这套显隐仍然是它的本职。"""
-        handler = self.js[self.js.index('document.addEventListener("selectionchange"') :]
-        handler = handler[: handler.index("toolbar.addEventListener")]
-        self.assertIn("showToolbar(range)", handler)
-        self.assertIn("pendingSelection = { range: range", handler)
-
 
 class TestSmartbarNotificationsCanBeDismissed(unittest.TestCase):
     """通知条自己能收(issue #88)。
