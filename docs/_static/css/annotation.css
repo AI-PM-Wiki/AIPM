@@ -1878,19 +1878,36 @@ button.aipm-anno__vischip:focus-visible {
 
 /* ----------------------------------------------------------------------------
    8. 选中工具条(浮在正文上,层级高于面板)
-   画法、颜色、写批注、问助手和取消保持在同一行。
+   划线按钮展开画法和颜色。
    ---------------------------------------------------------------------------- */
 .aipm-anno__toolbar {
+  --aipm-toolbar-bg: #38383b;
+  --aipm-toolbar-shadow: 0 3px 12px rgb(0 0 0 / 20%), inset 0 0 0 1px rgb(255 255 255 / 8%);
   position: fixed;
   z-index: 80;
   display: flex;
-  align-items: center;
-  gap: .15rem;
-  padding: .3rem .35rem;
-  border: 1px solid var(--aipm-anno-line);
-  border-radius: .45rem;
-  background: var(--md-default-bg-color);
-  box-shadow: 0 3px 14px rgba(0, 0, 0, .22);
+  width: min(12rem, calc(100vw - 16px));
+  padding: 4px;
+  border-radius: 11px;
+  background: var(--aipm-toolbar-bg);
+  box-shadow: var(--aipm-toolbar-shadow);
+  color: #fff;
+  user-select: none;
+}
+.aipm-anno__toolbar::after {
+  content: "";
+  position: absolute;
+  left: clamp(16px, var(--aipm-anno-tip), 100% - 16px);
+  top: calc(100% - 1px);
+  margin-left: -8px;
+  border: 8px solid transparent;
+  border-top-color: var(--aipm-toolbar-bg);
+  border-bottom: 0;
+}
+.aipm-anno__toolbar.is-below::after {
+  top: auto;
+  bottom: calc(100% - 1px);
+  transform: rotate(180deg);
 }
 .aipm-anno__toolbar[hidden] {
   display: none;
@@ -1902,6 +1919,9 @@ button.aipm-anno__vischip:focus-visible {
   .aipm-anno__toolbar.is-below {
     --aipm-anno-toolbar-offset: -6px;
   }
+  .aipm-anno__tb-palette:not([hidden]) {
+    animation: aipm-anno-toolbar-in 120ms ease-out;
+  }
 }
 @keyframes aipm-anno-toolbar-in {
   from {
@@ -1909,16 +1929,66 @@ button.aipm-anno__vischip:focus-visible {
     transform: translateY(var(--aipm-anno-toolbar-offset, 6px));
   }
 }
-.aipm-anno__tb-group {
+.aipm-anno__toolbar > button {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  min-height: 48px;
+  padding: 0;
+  border-radius: 8px;
+  color: inherit;
+  font-size: .6rem;
+  font-weight: 500;
+  line-height: 1.3;
+  cursor: pointer;
+}
+.aipm-anno__toolbar > button svg {
+  width: 20px;
+  height: 20px;
+}
+.aipm-anno__toolbar > button svg:not([fill]) {
+  fill: currentColor;
+}
+.aipm-anno__toolbar > button:hover,
+.aipm-anno__toolbar > button[aria-expanded="true"] {
+  background: rgb(255 255 255 / 13%);
+}
+.aipm-anno__toolbar button:focus-visible {
+  outline: 2px solid white;
+  outline-offset: -3px;
+}
+.aipm-anno__tb-palette {
+  position: absolute;
+  bottom: calc(100% + 10px);
+  display: flex;
+  justify-content: space-between;
+  width: min(300px, calc(100vw - 16px));
+  pointer-events: none;
+}
+.aipm-anno__tb-palette[hidden] {
+  visibility: hidden;
+}
+.aipm-anno__toolbar.is-below .aipm-anno__tb-palette {
+  top: calc(100% + 10px);
+  bottom: auto;
+}
+.aipm-anno__tb-styles,
+.aipm-anno__tb-colors {
   display: flex;
   align-items: center;
-  gap: .1rem;
+  pointer-events: auto;
 }
-.aipm-anno__tb-sep {
-  width: 1px;
-  height: 1rem;
-  margin: 0 .15rem;
-  background: var(--aipm-anno-line);
+.aipm-anno__tb-styles {
+  gap: 5px;
+}
+.aipm-anno__tb-colors {
+  padding: 0 4px;
+  border-radius: 999px;
+  background: var(--aipm-toolbar-bg);
+  box-shadow: var(--aipm-toolbar-shadow);
 }
 /* 画法:三个小图示按钮,选中的那个有底色 */
 .aipm-anno__tb-style {
@@ -1947,77 +2017,41 @@ button.aipm-anno__vischip:focus-visible {
   color: var(--md-accent-fg-color);
   background: var(--md-default-fg-color--lightest);
 }
-.aipm-anno__toolbar .aipm-anno__swatch {
-  width: 1.35rem;
-  height: 1.35rem;
+.aipm-anno__tb-palette button {
+  width: min(34px, 10.625vw);
+  height: 34px;
+  border: 0;
+  border-radius: 50%;
+  color: white;
 }
-/* 笔 = 写批注,星 = 送进对话,叉 = 收起。三颗都与画法那几个一般大(1.6rem),
-   排成一条整齐的行;笔是主色,因为它是这一行里唯一「会开面板」的那个动作。 */
-.aipm-anno__tb-annotate,
-.aipm-anno__tb-ask,
-.aipm-anno__tb-cancel {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 1.6rem;
-  height: 1.6rem;
-  padding: 0;
-  border: 1px solid transparent;
-  border-radius: .25rem;
-  color: var(--md-default-fg-color);
-  background: transparent;
-  cursor: pointer;
+.aipm-anno__tb-styles .aipm-anno__tb-style {
+  background: var(--aipm-toolbar-bg);
+  box-shadow: var(--aipm-toolbar-shadow);
 }
-/* 笔和「收起」是悬浮窗上的两格,跟旁边那三颗画法芯片同一种写法:静息透明、
-   悬停才起一层浅底。笔原来铺一整块主色,是这条工具条上唯一一处实心块,比旁边
-   表示选中的芯片还抢眼 —— 主次交给图标本身就够了:笔是主色,叉是正文色。
-   星(送进对话)也走正文色:它不落在这一页上,不该与笔争主次。 */
-.aipm-anno__tb-annotate {
-  margin-left: .2rem;
-  color: var(--md-accent-fg-color);
-  background: transparent;
+.aipm-anno__tb-styles .aipm-anno__tb-style.is-active {
+  color: var(--aipm-toolbar-bg);
+  background: white;
 }
-.aipm-anno__tb-ask {
-  margin-left: .1rem;
+.aipm-anno__tb-styles .aipm-anno__tb-style.is-active:focus-visible {
+  outline-color: var(--aipm-toolbar-bg);
 }
-.aipm-anno__tb-annotate:hover,
-.aipm-anno__tb-ask:hover,
-.aipm-anno__tb-cancel:hover {
-  background: var(--md-default-fg-color--lightest);
+.aipm-anno__tb-palette button:hover {
+  filter: brightness(1.25);
 }
-.aipm-anno__tb-annotate svg,
-.aipm-anno__tb-ask svg,
-.aipm-anno__tb-cancel svg {
-  width: 1rem;
-  height: 1rem;
-  fill: currentColor;
+.aipm-anno__tb-palette .aipm-anno__swatch-dot {
+  display: grid;
+  place-items: center;
+  width: 21px;
+  height: 21px;
 }
-
-@media screen and (max-width: 30em) {
-  .aipm-anno__toolbar {
-    gap: .1rem;
-    padding: .25rem;
-  }
-  .aipm-anno__toolbar .aipm-anno__tb-style,
-  .aipm-anno__tb-annotate,
-  .aipm-anno__tb-ask,
-  .aipm-anno__tb-cancel {
-    width: 1.4rem;
-    height: 1.4rem;
-  }
-  .aipm-anno__toolbar .aipm-anno__swatch {
-    width: 1.1rem;
-    height: 1.1rem;
-  }
-  .aipm-anno__tb-sep {
-    margin: 0 .1rem;
-  }
-}
-@media screen and (max-width: 21.25em) {
-  .aipm-anno__toolbar,
-  .aipm-anno__tb-group {
-    gap: 0;
-  }
+.aipm-anno__tb-palette .is-active .aipm-anno__swatch-dot::after {
+  content: "";
+  width: 6px;
+  height: 11px;
+  border: solid white;
+  border-width: 0 2px 2px 0;
+  transform: translateY(-1px) rotate(45deg);
+  filter: drop-shadow(0 1px 1px rgb(0 0 0 / 45%));
 }
 
 /* 快速高亮的回执:面板没开的时候,提示只能落在页面上。 */

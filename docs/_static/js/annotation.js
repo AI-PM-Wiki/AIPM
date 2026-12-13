@@ -558,29 +558,21 @@
   var toolbar = document.createElement("div");
   toolbar.className = "aipm-anno__toolbar";
   toolbar.hidden = true;
-  /* 一行:挑画法、挑颜色,然后笔 = 写批注、星 = 送进对话、叉 = 收起。可见范围不在
-     这一行 —— 划词挑个颜色就是「把这段划出来」,犯不着每次先答一遍给谁看;真要选
-     范围的人走笔那条路,编辑卡里还留着那个菜单(见 buildVisPicker)。
-     「送进对话」贴着笔放:两者都是「对着刚划的这段做点什么」,一个落在页面上,
-     一个落进对话框。 */
+  toolbar.setAttribute("role", "group");
+  toolbar.setAttribute("aria-label", "选中文本操作");
   toolbar.innerHTML =
-    '<div class="aipm-anno__tb-group" role="radiogroup" aria-label="批注画法">' +
-    styleHtml() +
-    "</div>" +
-    '<span class="aipm-anno__tb-sep"></span>' +
-    '<div class="aipm-anno__tb-group" role="radiogroup" aria-label="颜色">' +
-    swatchHtml() +
-    "</div>" +
-    '<button type="button" class="aipm-anno__tb-annotate" title="写批注" aria-label="写批注">' +
-    ICON.pen +
-    "</button>" +
-    '<button type="button" class="aipm-anno__tb-ask" title="问助手" aria-label="问助手">' +
-    ICON.ask +
-    "</button>" +
-    '<button type="button" class="aipm-anno__tb-cancel" title="取消" aria-label="取消">' +
-    ICON.close +
-    "</button>";
+    '<button type="button" class="aipm-anno__tb-draw" aria-expanded="false" aria-controls="aipm-anno-palette">' +
+    '<svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 17 11 3h2l6 14M7.5 12h9M3 21h18"/></svg>划线</button>' +
+    '<button type="button" class="aipm-anno__tb-annotate">' + ICON.pen + '写批注</button>' +
+    '<button type="button" class="aipm-anno__tb-ask">' + ICON.ask + '问助手</button>' +
+    '<button type="button" class="aipm-anno__tb-cancel">' + ICON.close + '取消</button>' +
+    '<div id="aipm-anno-palette" class="aipm-anno__tb-palette" hidden>' +
+    '<div class="aipm-anno__tb-styles" role="group" aria-label="画法">' + styleHtml() + '</div>' +
+    '<div class="aipm-anno__tb-colors" role="group" aria-label="选择颜色完成划线">' + swatchHtml() + '</div>' +
+    '</div>';
   document.body.appendChild(toolbar);
+  var drawButton = toolbar.querySelector(".aipm-anno__tb-draw");
+  var palette = toolbar.querySelector(".aipm-anno__tb-palette");
 
   /* 快速高亮不开面板 —— 面板里的 hint / smartbar 这时都够不着,回执得落在页面上。
      一条自己会消失的小提示,挂在 body 上,不进面板。 */
@@ -2708,14 +2700,25 @@
 
   /** 悬浮窗上的选中态:画法、颜色各一组。 */
   function syncToolbar() {
-    var i;
-    var styles = toolbar.querySelectorAll(".aipm-anno__tb-style");
-    for (i = 0; i < styles.length; i++) {
-      styles[i].classList.toggle("is-active", styles[i].getAttribute("data-style") === activeStyle);
+    palette.querySelectorAll("button").forEach(function (button) {
+      var style = button.getAttribute("data-style");
+      var active = style ? style === activeStyle : button.getAttribute("data-color") === activeColor;
+      button.classList.toggle("is-active", active);
+      button.setAttribute(style ? "aria-pressed" : "aria-current", String(active));
+    });
+  }
+
+  function setPalette(expanded, focus) {
+    drawButton.setAttribute("aria-expanded", String(expanded));
+    palette.hidden = !expanded;
+    if (expanded) {
+      var left = toolbar.offsetLeft;
+      var centered = left + (toolbar.offsetWidth - palette.offsetWidth) / 2;
+      palette.style.left = Math.max(8, Math.min(centered, window.innerWidth - palette.offsetWidth - 8)) - left + "px";
     }
-    var sws = toolbar.querySelectorAll(".aipm-anno__swatch");
-    for (i = 0; i < sws.length; i++) {
-      sws[i].classList.toggle("is-active", sws[i].getAttribute("data-color") === activeColor);
+    if (focus) {
+      var target = expanded ? palette.querySelector(".aipm-anno__tb-style.is-active") : drawButton;
+      target.focus({ preventScroll: true });
     }
   }
 
@@ -2725,16 +2728,21 @@
     pendingSelection = { range: range, selectors: computeSelectors(range) };
     syncToolbar();
     toolbar.hidden = false;
-    // 先显示再量尺寸,免得取到 0
-    var tw = toolbar.offsetWidth || 260;
-    var th = toolbar.offsetHeight || 40;
-    var left = Math.min(
-      Math.max(8, rect.left + rect.width / 2 - tw / 2),
-      window.innerWidth - tw - 8
-    );
-    var top = rect.top - th - 8;
-    toolbar.classList.toggle("is-below", top < 8);
-    if (top < 8) top = rect.bottom + 8;
+    var tw = toolbar.offsetWidth;
+    var th = toolbar.offsetHeight;
+    var center = rect.left + rect.width / 2;
+    var left = Math.max(8, Math.min(center - tw / 2, window.innerWidth - tw - 8));
+    /* 为固定页头、指示箭头、画法与颜色预留空间，展开时保持首行按钮位置。 */
+    var header = document.querySelector(".md-header");
+    var minTop = 8 + (header ? Math.max(0, header.getBoundingClientRect().bottom) : 0);
+    var extra = palette.offsetHeight + 10;
+    var aboveSpace = rect.top - minTop;
+    var below = aboveSpace < th + extra + 14 && window.innerHeight - rect.bottom - 8 > aboveSpace;
+    var top = below ? rect.bottom + 14 : rect.top - th - 14;
+    var maxTop = window.innerHeight - th - 8 - (below ? extra : 0);
+    top = Math.max(minTop + (below ? 0 : extra), Math.min(top, maxTop));
+    toolbar.classList.toggle("is-below", below);
+    toolbar.style.setProperty("--aipm-anno-tip", center - left + "px");
     toolbar.style.left = left + "px";
     toolbar.style.top = top + "px";
   }
@@ -2749,6 +2757,7 @@
     toolbarTimer = 0;
     selectionChanged = false;
     toolbar.hidden = true;
+    if (!palette.hidden) setPalette(false, false);
     pendingSelection = null;
   }
 
@@ -2826,6 +2835,27 @@
     e.preventDefault();
   });
 
+  toolbar.addEventListener("keydown", function (e) {
+    if (e.target === drawButton && (e.key === "ArrowDown" || e.key === "ArrowUp")) {
+      e.preventDefault();
+      setPalette(true, true);
+      return;
+    }
+    if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(e.key)) return;
+    e.preventDefault();
+    var buttons = palette.contains(e.target)
+      ? palette.querySelectorAll("button") : toolbar.querySelectorAll(":scope > button");
+    var index = Array.prototype.indexOf.call(buttons, e.target);
+    if (e.key === "Home") index = 0;
+    else if (e.key === "End") index = buttons.length - 1;
+    else index = (index + (e.key === "ArrowRight" ? 1 : -1) + buttons.length) % buttons.length;
+    buttons[index].focus({ preventScroll: true });
+  });
+
+  toolbar.addEventListener("focusout", function (e) {
+    if (e.relatedTarget && !toolbar.contains(e.relatedTarget)) hideToolbar();
+  });
+
   /* 面板里的按钮同理:「重新锚定」的流程就是「先在正文里选好一段话,再回面板点
      这个按钮」,而 mousedown 的默认行为会把正文选区收掉 —— 等 click 跑到时
      selectionInContent() 已经是空的,用户只会看到「先在正文里选中一段话」。
@@ -2834,8 +2864,13 @@
     if (e.target && e.target.closest && e.target.closest("button")) e.preventDefault();
   });
   toolbar.addEventListener("click", function (e) {
+    if (drawButton.contains(e.target)) {
+      setPalette(palette.hidden, e.detail === 0);
+      return;
+    }
     if (e.target.closest(".aipm-anno__tb-cancel")) {
       hideToolbar();
+      clearSelection();
       return;
     }
     var style = e.target.closest(".aipm-anno__tb-style");
@@ -2847,9 +2882,6 @@
     }
     var swatch = e.target.closest(".aipm-anno__swatch");
     if (swatch) {
-      /* 选颜色 = 当场落这条高亮(用当前选中的画法)。这是「划词 → 挑个颜色」这条
-         最短路径:不打开面板、不要一个字,挑完这段就划上了。要给它配文字的人才
-         去点右边那支笔 —— 那条路才开编辑卡。 */
       activeColor = swatch.getAttribute("data-color");
       store.setLastColor(activeColor);
       quickHighlight();
@@ -5434,6 +5466,16 @@
      ================================================================ */
   document.addEventListener("keydown", function (e) {
     var escape = e.key === "Escape" && !e.isComposing;
+    if (escape && !palette.hidden) {
+      setPalette(false, toolbar.contains(document.activeElement));
+      return;
+    }
+    if (!toolbar.hidden && e.key === "Tab" && !e.shiftKey && !toolbar.contains(e.target) &&
+        (e.target === document.body || contentRoot().contains(e.target))) {
+      e.preventDefault();
+      drawButton.focus({ preventScroll: true });
+      return;
+    }
     if (escape && (!toolbar.hidden || toolbarTimer || selectionChanged)) {
       hideToolbar();
       return;
