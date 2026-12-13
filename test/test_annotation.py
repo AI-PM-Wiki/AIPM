@@ -508,8 +508,9 @@ class TestThreeVisibilities(unittest.TestCase):
 
     def test_all_three_paths_are_offered(self):
         options = self.js[self.js.index("var VIS_OPTIONS = ["):self.js.index("function visOptionOf(")]
-        for vis, label in (("public", "公开"), ("private", "私有"), ("local", "仅本机")):
-            self.assertIn(f'{{ id: "{vis}", label: "{label}"', options)
+        for vis, label, icon in (("public", "公开", "globe"), ("private", "私有", "lock"),
+                                 ("local", "仅本机", "device")):
+            self.assertRegex(options, rf'id: "{vis}", label: "{label}"[^}}]*icon: ICON\.{icon}\b')
         self.assertIn("data-vis=\"' + v.id + '\"", _block(self.js, "function visOptionsHtml("))
 
     def test_unknown_visibility_fails_fast(self):
@@ -1650,7 +1651,7 @@ class TestUiRoundFive(unittest.TestCase):
         self.assertIn('.querySelector(".aipm-anno__visicon").innerHTML = visOptionOf(vis).icon;', sync)
 
     def test_comment_card_shows_its_range_next_to_the_name(self):
-        """评论卡与批注卡一样,可见范围跟在名字后面;自己的那条点开就能改。"""
+        """评论卡的可见范围图标跟在作者名字后面。"""
         item = _block(self.js, "function renderCommentItem(anno)")
         self.assertIn('head.querySelector(".aipm-anno__cline").appendChild(visChip(anno));', item)
         self.assertNotIn('setAttribute("data-vis"', item)

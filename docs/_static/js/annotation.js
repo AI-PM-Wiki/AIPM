@@ -3171,31 +3171,25 @@
     return head;
   }
 
-  /** 可编辑记录提供可见范围菜单，其他记录只显示标签。 */
+  /** 卡片共用范围图标，可编辑的记录附带菜单箭头。 */
   function visChip(anno) {
     var v = visOptionOf(anno.visibility);
-    if (!canEdit(anno)) {
-      var tag = document.createElement("span");
-      tag.className = "aipm-anno__vischip is-" + v.id;
-      tag.title = v.hint;
-      tag.textContent = v.label;
-      return tag;
+    var editable = canEdit(anno);
+    var chip = document.createElement(editable ? "button" : "span");
+    chip.className = "aipm-anno__vischip is-" + v.id;
+    chip.title = "可见范围：" + v.label;
+    chip.setAttribute("aria-label", chip.title);
+    chip.innerHTML = v.icon + (editable ? ICON.chevron : "");
+    if (!editable) {
+      chip.setAttribute("role", "img");
+      return chip;
     }
     var wrap = document.createElement("span");
     wrap.className = "aipm-anno__viswrap";
-    var chip = document.createElement("button");
     chip.type = "button";
-    chip.className = "aipm-anno__vischip is-" + v.id;
     chip.setAttribute("data-action", "visibility");
     chip.setAttribute("aria-haspopup", "listbox");
     chip.setAttribute("aria-expanded", "false");
-    chip.setAttribute("aria-label", "可见范围：" + v.label);
-    chip.title = "可见范围：" + v.label;
-    chip.insertAdjacentHTML("beforeend", v.icon);
-    var label = document.createElement("span");
-    label.textContent = v.label;
-    chip.appendChild(label);
-    chip.insertAdjacentHTML("beforeend", ICON.caret);
     chip.addEventListener("click", function (e) {
       e.stopPropagation();
       toggleVisPop(wrap, chip, anno);

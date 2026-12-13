@@ -848,64 +848,51 @@ a.aipm-anno__reply-who:hover {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-/* 名字旁的可见范围。三档各有一种颜色:公开中性、私有蓝、仅本机紫。
-   自己的那条是一颗按钮(带箭头,点开三选一),别人的那条只是标签。 */
+/* 卡片的可见范围 */
 .aipm-anno__viswrap {
   position: relative;
   display: inline-flex;
   flex: none;
 }
-.aipm-anno__item .aipm-anno__vischip {
-  height: 1.65rem;
-  margin-inline-start: -.2rem;
-  padding: 0 .2rem;
-  color: var(--md-default-fg-color--light);
-  background: transparent;
-}
-button.aipm-anno__vischip svg:first-child {
-  display: none;
-}
-.aipm-anno__item button.aipm-anno__vischip:hover,
-.aipm-anno__item button.aipm-anno__vischip[aria-expanded="true"] {
-  background: var(--aipm-anno-soft);
-  box-shadow: none;
-}
 .aipm-anno__vischip {
   display: inline-flex;
   flex: none;
   align-items: center;
-  height: 1.25rem;
-  padding: 0 .35rem;
+  justify-content: center;
+  min-height: 1.6rem;
+  padding: 0 .2rem;
   border: 0;
   border-radius: .35rem;
   color: var(--md-default-fg-color--light);
-  background: var(--aipm-anno-soft);
-  font-family: inherit;
-  font-size: .625rem;
-  line-height: 1;
-  white-space: nowrap;
+  background: transparent;
 }
-.aipm-anno__comment .aipm-anno__vischip.is-private {
+.aipm-anno__vischip.is-private {
   color: color-mix(in srgb, var(--aipm-anno-blue) 70%, var(--md-default-fg-color));
-  background: color-mix(in srgb, var(--aipm-anno-blue) 12%, transparent);
 }
-.aipm-anno__comment .aipm-anno__vischip.is-local {
+.aipm-anno__vischip.is-local {
   color: color-mix(in srgb, var(--aipm-anno-purple) 70%, var(--md-default-fg-color));
-  background: color-mix(in srgb, var(--aipm-anno-purple) 12%, transparent);
+}
+.aipm-anno__vischip svg:first-child {
+  width: .9rem;
+  height: .9rem;
+  fill: currentColor;
 }
 button.aipm-anno__vischip {
-  padding-right: .15rem;
+  min-width: 2.1rem;
   cursor: pointer;
-  transition: box-shadow .15s ease;
+  transition: background-color .15s ease;
 }
-button.aipm-anno__vischip svg {
-  width: .8rem;
-  height: .8rem;
-  fill: currentColor;
+button.aipm-anno__vischip svg:last-child {
+  width: .7rem;
+  height: .7rem;
+  color: var(--md-default-fg-color--light);
 }
 button.aipm-anno__vischip:hover,
 button.aipm-anno__vischip[aria-expanded="true"] {
-  box-shadow: inset 0 0 0 1px currentColor;
+  background: var(--aipm-anno-soft);
+}
+button.aipm-anno__vischip[aria-expanded="true"] svg:last-child {
+  transform: rotate(180deg);
 }
 button.aipm-anno__vischip:focus-visible {
   outline: 2px solid var(--md-accent-fg-color);
@@ -1006,6 +993,10 @@ button.aipm-anno__vischip:focus-visible {
   background: color-mix(in srgb, currentColor 9%, transparent);
 }
 @media (pointer: coarse), (max-width: 48em) {
+  button.aipm-anno__vischip {
+    min-width: 44px;
+    min-height: 44px;
+  }
   .aipm-anno__toolmenu .aipm-anno__ibtn {
     min-height: 44px;
   }

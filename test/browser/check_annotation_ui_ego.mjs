@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { readFile, writeFile } from 'node:fs/promises';
 import { checkSelectionToolbar } from './check_selection_toolbar_ego.mjs';
+import { checkVisibilityIcon } from './check_action_menu_ego.mjs';
 
 export async function checkAnnotationUi(configPath, phase) {
   const config = JSON.parse(await readFile(configPath, 'utf8'));
@@ -213,6 +214,7 @@ export async function checkAnnotationUi(configPath, phase) {
         for (const scope of scopes) {
           await page.selectOption(filter, scope);
           await checkList('评论', scope, [scope]);
+          await checkVisibilityIcon(page, '.aipm-anno__comment', scope, true);
           await verifyUsernames(session.user.login);
           assert.deepEqual(await page.evaluate(() => [...document.querySelectorAll('.aipm-anno__reply-body')]
             .map(reply => reply.textContent)), ['Reply ' + scope]);
@@ -259,6 +261,10 @@ export async function checkAnnotationUi(configPath, phase) {
     result.beforeRename = await page.evaluate(() => window.__aipmAnnoStore.localList(location.pathname));
     result.renamedExistingSession = true;
     if (phase === 'recased') {
+      await page.click('.aipm-anno__account');
+      await page.click('.aipm-anno__logout');
+      await page.waitForSelector('.aipm-anno__comment span.aipm-anno__vischip.is-public', { state: 'visible' });
+      await checkVisibilityIcon(page, '.aipm-anno__comment', 'public', false);
       result.casePreserved = true;
       result.passed = true;
       delete result.originalToken;

@@ -1,6 +1,30 @@
 import assert from 'node:assert/strict';
 import { readFile, writeFile } from 'node:fs/promises';
 
+export async function checkVisibilityIcon(page, selector, visibility, editable) {
+  const labels = { public: '公开', private: '私有', local: '仅本机' };
+  const state = await page.evaluate(({ selector, visibility }) => {
+    const chip = document.querySelector(selector + ' .aipm-anno__vischip.is-' + visibility);
+    const icons = [...chip.querySelectorAll('svg')];
+    const rect = chip.getBoundingClientRect();
+    return {
+      label: chip.ariaLabel, title: chip.title, text: chip.textContent.trim(),
+      button: chip.matches('button[data-action="visibility"][aria-haspopup="listbox"]'),
+      image: chip.matches('span[role="img"]'), icons: icons.length,
+      visible: icons.every(svg => svg.getBoundingClientRect().width >= 12 && svg.ariaHidden === 'true'),
+      mobile: innerWidth <= 768, width: rect.width, height: rect.height,
+    };
+  }, { selector, visibility });
+  assert.equal(state.label, '可见范围：' + labels[visibility]);
+  assert.equal(state.title, state.label);
+  assert.equal(state.text, '');
+  assert.equal(state.button, editable);
+  assert.equal(state.image, !editable);
+  assert.equal(state.icons, editable ? 2 : 1);
+  assert.ok(state.visible);
+  if (editable && state.mobile) assert.ok(state.width >= 44 && state.height >= 44);
+}
+
 async function waitForPanel(page) {
   await page.waitForFunction(() => {
     const panel = document.querySelector('#aipm-annotations');
@@ -243,13 +267,10 @@ export async function checkAnnotationActionMenu({ directory, taskSpace, spaceId 
       first: card.firstElementChild === quote,
       order: quote.getBoundingClientRect().bottom <= body.getBoundingClientRect().top &&
         body.getBoundingClientRect().bottom <= actions.getBoundingClientRect().top,
-      visible: card.innerText, scope: actions.querySelector('[data-action="visibility"]').ariaLabel,
       time: actions.querySelector('time').dateTime,
     };
   });
   assert.ok(layout.first && layout.order && layout.time);
-  assert.equal(layout.scope, '可见范围：仅本机');
-  assert.equal(layout.visible.match(/本机/g)?.length, 1);
   const filter = '.aipm-anno__filter select';
   await page.selectOption(filter, 'public');
   assert.equal(await page.evaluate(() => document.querySelectorAll('.aipm-anno__item').length), 0);
@@ -259,6 +280,7 @@ export async function checkAnnotationActionMenu({ directory, taskSpace, spaceId 
   for (const width of [320, 390, 1280]) {
     await page.cdp('Emulation.setDeviceMetricsOverride', { width, height: 900, deviceScaleFactor: 1, mobile: false });
     await waitForPanel(page);
+    await checkVisibilityIcon(page, '.aipm-anno__item', 'local', true);
     for (const action of ['recolor', 'visibility', 'options']) {
       const selector = `.aipm-anno__item button[data-action="${action}"]`;
       await page.click(selector);
@@ -271,6 +293,10 @@ export async function checkAnnotationActionMenu({ directory, taskSpace, spaceId 
           separate: rect.bottom <= anchor.top || rect.top >= anchor.bottom };
       }, selector);
       assert.ok(box.fits && box.separate, `${width} ${action}`);
+      if (action === 'visibility') {
+        assert.deepEqual(await page.evaluate(() => [...document.querySelectorAll('.aipm-anno__vispop [data-vis]')]
+          .map(option => option.innerText.trim())), ['公开', '私有', '仅本机']);
+      }
       await page.keyboard.press('Escape');
       assert.ok(await page.evaluate(selector => document.activeElement.matches(selector), selector));
     }
@@ -305,6 +331,7 @@ export async function checkAnnotationActionMenu({ directory, taskSpace, spaceId 
   await page.click('.aipm-anno__item button[data-action="visibility"]');
   await page.click('.aipm-anno__vispop button[data-vis="private"]');
   await page.waitForSelector('.aipm-anno__item .aipm-anno__vischip.is-private', { state: 'visible' });
+  await checkVisibilityIcon(page, '.aipm-anno__item', 'private', true);
   await page.click(trigger);
   assert.deepEqual(await page.evaluate(() => [...document.querySelectorAll('.aipm-anno__toolmenu button')].map(button => button.dataset.action)), ['ask', 'reply', 'edit', 'delete']);
   assert.equal(await page.evaluate(() => document.querySelector('.aipm-anno__toolmenu button[data-action="ask"]').disabled), false);
@@ -312,6 +339,7 @@ export async function checkAnnotationActionMenu({ directory, taskSpace, spaceId 
   await page.click('.aipm-anno__item button[data-action="visibility"]');
   await page.click('.aipm-anno__vispop button[data-vis="public"]');
   await page.waitForSelector('.aipm-anno__item .aipm-anno__vischip.is-public', { state: 'visible' });
+  await checkVisibilityIcon(page, '.aipm-anno__item', 'public', true);
   const own = await page.evaluate(() => {
     const mark = document.querySelector('mark.aipm-anno-mark');
     return [mark.dataset.style, mark.dataset.color];
@@ -321,6 +349,7 @@ export async function checkAnnotationActionMenu({ directory, taskSpace, spaceId 
   await page.click('.aipm-anno__logout');
   await page.waitForFunction(() => !window.__aipmAnnoAuth.isLoggedIn());
   await page.waitForSelector('.aipm-anno__item span.aipm-anno__vischip.is-public', { state: 'visible' });
+  await checkVisibilityIcon(page, '.aipm-anno__item', 'public', false);
   await page.waitForSelector('mark.aipm-anno-mark[data-color="reader"]');
   const reader = await page.evaluate(() => {
     const mark = document.querySelector('mark.aipm-anno-mark');
