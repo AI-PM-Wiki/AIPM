@@ -249,7 +249,13 @@ export async function checkAnnotationActionMenu({ directory, taskSpace, spaceId 
   });
   assert.ok(layout.first && layout.order && layout.time);
   assert.equal(layout.scope, '可见范围：仅本机');
-  assert.ok(!layout.visible.includes('本机'));
+  assert.equal(layout.visible.match(/本机/g)?.length, 1);
+  const filter = '.aipm-anno__filter select';
+  await page.selectOption(filter, 'public');
+  assert.equal(await page.evaluate(() => document.querySelectorAll('.aipm-anno__item').length), 0);
+  assert.equal(await page.evaluate(() => document.querySelector('mark.aipm-anno-mark').tabIndex), -1);
+  await page.selectOption(filter, 'all');
+  assert.equal(await page.evaluate(() => document.querySelector('mark.aipm-anno-mark').tabIndex), 0);
   for (const width of [320, 390, 1280]) {
     await page.cdp('Emulation.setDeviceMetricsOverride', { width, height: 900, deviceScaleFactor: 1, mobile: false });
     await waitForPanel(page);
@@ -306,14 +312,28 @@ export async function checkAnnotationActionMenu({ directory, taskSpace, spaceId 
   await page.click('.aipm-anno__item button[data-action="visibility"]');
   await page.click('.aipm-anno__vispop button[data-vis="public"]');
   await page.waitForSelector('.aipm-anno__item .aipm-anno__vischip.is-public', { state: 'visible' });
+  const own = await page.evaluate(() => {
+    const mark = document.querySelector('mark.aipm-anno-mark');
+    return [mark.dataset.style, mark.dataset.color];
+  });
+  assert.deepEqual(own, ['highlight', 'yellow']);
   await page.click('.aipm-anno__account');
   await page.click('.aipm-anno__logout');
   await page.waitForFunction(() => !window.__aipmAnnoAuth.isLoggedIn());
   await page.waitForSelector('.aipm-anno__item span.aipm-anno__vischip.is-public', { state: 'visible' });
+  await page.waitForSelector('mark.aipm-anno-mark[data-color="reader"]');
+  const reader = await page.evaluate(() => {
+    const mark = document.querySelector('mark.aipm-anno-mark');
+    const style = getComputedStyle(mark);
+    return [mark.dataset.style, style.borderBottomStyle, style.borderBottomWidth,
+      style.backgroundColor, !!document.querySelector('.aipm-anno__item [data-action="recolor"]')];
+  });
+  assert.deepEqual(reader, ['underline', 'dashed', '1px', 'rgba(0, 0, 0, 0)', false]);
   await page.click(trigger);
   assert.deepEqual(await page.evaluate(() => [...document.querySelectorAll('.aipm-anno__toolmenu button')].map(button => button.dataset.action)), ['ask', 'reply-login']);
   assert.equal(await page.evaluate(() => document.querySelector('.aipm-anno__toolmenu button[data-action="reply-login"]').textContent.trim()), '登录后回复');
   await page.keyboard.press('Escape');
+  await checkSentenceDiscussion(page, directory);
   await page.evaluate(async annotation => {
     const response = await fetch(`${annotation}/api/auth/dev`, { method: 'POST',
       headers: { 'content-type': 'application/json' }, body: '{}' });
@@ -348,4 +368,60 @@ export async function checkAnnotationActionMenu({ directory, taskSpace, spaceId 
   await writeFile(`${directory}/annotation-action-menu-results.json`, JSON.stringify(result, null, 2));
   console.log(result);
   return result;
+}
+
+async function checkSentenceDiscussion(page, directory) {
+  const item = '.aipm-anno__item';
+  const filter = '.aipm-anno__filter select';
+  const count = () => page.evaluate(selector => document.querySelectorAll(selector).length, item);
+  for (const [target, body] of [
+    ['.md-content__inner > p:nth-of-type(2) strong', '检索和生成可以分别评估。'],
+    ['mark.aipm-anno-mark[data-color="reader"]', '先查资料，再组织答案。'],
+  ]) {
+    await page.evaluate(selector => {
+      const range = document.createRange();
+      range.selectNodeContents(document.querySelector(selector));
+      getSelection().removeAllRanges();
+      getSelection().addRange(range);
+    }, target);
+    await page.waitForSelector('.aipm-anno__tb-annotate', { state: 'visible' });
+    await page.click('.aipm-anno__tb-annotate');
+    await page.fill('form[data-editor="create"] textarea', body);
+    await page.click('form[data-editor="create"] button[type="submit"]');
+    await page.waitForFunction(text => [...document.querySelectorAll('.aipm-anno__item-body')]
+      .some(node => node.textContent === text), body);
+  }
+  assert.equal(await count(), 3);
+  const layout = await page.evaluate(() => {
+    const cards = [...document.querySelectorAll('.aipm-anno__item')];
+    const boxes = cards.map(node => node.getBoundingClientRect());
+    return {
+      shared: cards[0].querySelector('.aipm-anno__item-quote').innerText ===
+        cards[1].querySelector('.aipm-anno__item-quote').innerText,
+      separate: boxes.slice(1).every((rect, index) => rect.top - boxes[index].bottom >= 8),
+      borders: cards.every(card => parseFloat(getComputedStyle(card).borderTopWidth) > 0),
+      unlocated: cards.some(card => card.innerText.includes('未定位')),
+    };
+  });
+  assert.deepEqual(layout, { shared: true, separate: true, borders: true, unlocated: false });
+  await page.screenshot({ path: directory + '/annotation-list.png' });
+  await page.click('mark.aipm-anno-mark[data-group="local"] >> nth=0');
+  assert.equal(await count(), 2);
+  await page.selectOption(filter, 'public');
+  assert.equal(await count(), 1);
+  assert.equal(await page.evaluate(() => document.querySelector('mark.aipm-anno-mark').dataset.color), 'reader');
+  await page.selectOption(filter, 'all');
+  await page.click('.aipm-anno__all-passages');
+  assert.equal(await count(), 3);
+  await page.press('mark.aipm-anno-mark[data-group="local"] >> nth=1', 'Enter');
+  assert.equal(await count(), 1);
+  await page.click('.aipm-anno__all-passages');
+  await page.selectOption(filter, 'local');
+  for (const remaining of [1, 0]) {
+    await page.click('.aipm-anno__item button[data-action="options"] >> nth=0');
+    await page.click('.aipm-anno__toolmenu:popover-open button[data-action="delete"]');
+    await page.click('.aipm-anno__delete-confirm');
+    await page.waitForFunction(n => document.querySelectorAll('.aipm-anno__item').length === n, remaining);
+  }
+  await page.selectOption(filter, 'all');
 }

@@ -322,8 +322,7 @@ html.aipm-anno-mode--sheet .aipm-anno__head {
 .aipm-anno__title:active {
   transform: translateY(1px);
 }
-.aipm-anno__count,
-.aipm-anno__group-count {
+.aipm-anno__count {
   min-width: 1.05rem;
   padding: 0 .3rem;
   border-radius: .32rem;
@@ -377,23 +376,17 @@ html.aipm-anno-mode--sheet .aipm-anno__head {
 .aipm-anno__list {
   flex: 1 1 auto;
   min-height: 0;
-  padding: .5rem .8rem calc(1rem + env(safe-area-inset-bottom));
-  background: var(--md-default-bg-color);
+  padding: .65rem .7rem calc(1rem + env(safe-area-inset-bottom));
+  background: color-mix(in srgb, var(--md-default-fg-color) 3%, var(--md-default-bg-color));
   scrollbar-width: thin;
   overflow-y: auto;
   overscroll-behavior: contain;
-  /* 滚动条槽位常驻。列表从「够长、能滚」变成「不用滚」时,overflow-y: auto 会把
-     整条滚动条撤掉,内容区当场宽出那一条 —— 眼睛收掉一栏是走到这一步最短的路:
-     收一栏本意只是「这几条先不看了」,结果卡片、分组头、输入框一起右移(实测
-     1440×900 收掉「公开」栏:.aipm-anno__list 的 clientWidth 387 → 402,卡片
-     357 → 372)。stable 让槽位一直占着,有没有滚动条内容宽度都是同一个值;代价
-     是列表短的时候右边也留一条空槽,那比整栏文字横跳一次要安静。
-     认不得 scrollbar-gutter 的浏览器退回今天的样子(照跳),不比现在更坏。 */
   scrollbar-gutter: stable;
 }
 .aipm-anno__empty {
   margin: 0;
-  padding: .55rem .6rem;
+  padding: 1.25rem .6rem;
+  text-align: center;
   color: var(--md-default-fg-color--light);
   font-size: .6875rem;
   line-height: 1.65;
@@ -503,6 +496,7 @@ html.aipm-anno-mode--sheet .aipm-anno__head {
    事:谁、什么时候、说了什么。头像是它的锚点,时间戳是它的顺序感。写评论的编辑卡
    用的是同一个骨架(.is-draft),所以「写的时候看到的排版 = 发出去之后的排版」。
    ---------------------------------------------------------------------------- */
+.aipm-anno__item,
 .aipm-anno__comment,
 .aipm-anno__draft {
   position: relative;
@@ -648,69 +642,60 @@ a.aipm-anno__reply-who:hover {
   margin-top: .45rem;
 }
 
-.aipm-anno__group-head {
+.aipm-anno__filters {
   display: flex;
-  flex-wrap: wrap;
+  flex: none;
   align-items: center;
-  gap: .3rem;
-  min-height: 1.9rem;
-  margin: 0;
-  padding: .05rem .18rem .05rem .42rem;
-  border-radius: .42rem;
-  background: color-mix(in srgb, var(--md-default-fg-color) 4%, transparent);
+  justify-content: space-between;
+  padding: .25rem .7rem;
+  border-bottom: 1px solid var(--aipm-anno-divider);
 }
-.aipm-anno__group-head ~ .aipm-anno__group-head {
-  margin-top: .4rem;
-}
-.aipm-anno__group-head .aipm-anno__empty {
-  padding: 0;
-  font-size: .625rem;
-}
-.aipm-anno__group-head + .aipm-anno__comment,
-.aipm-anno__group-head + .aipm-anno__composer {
-  margin-top: .45rem;
-}
-.aipm-anno__group-fold {
+.aipm-anno__filter {
+  position: relative;
   display: inline-flex;
   align-items: center;
-  gap: .35rem;
-  min-width: 0;
-  min-height: 1.9rem;
-  padding: 0;
-  border: 0;
-  border-radius: .3rem;
   color: var(--md-default-fg-color);
-  background: transparent;
+}
+.aipm-anno__filter svg {
+  position: absolute;
+  left: .35rem;
+  width: .85rem;
+  height: .85rem;
+  pointer-events: none;
+}
+.aipm-anno__filter svg:last-child {
+  left: auto;
+  right: .22rem;
+  fill: currentColor;
+}
+.aipm-anno__filter select {
+  appearance: none;
+  min-height: 1.75rem;
+  padding: 0 1.18rem 0 1.5rem;
+  border: 0;
+  border-radius: .4rem;
+  color: inherit;
+  background: var(--aipm-anno-soft);
   font-family: inherit;
-  font-size: .7rem;
-  font-weight: 600;
+  font-size: .68rem;
+  font-weight: 500;
   cursor: pointer;
 }
-.aipm-anno__group-count {
-  padding: 0;
-  min-width: 0;
-  background: transparent;
-  font-size: .65rem;
-  font-weight: 400;
+.aipm-anno__filter option {
+  color: var(--md-default-fg-color);
+  background: var(--md-default-bg-color);
 }
-.aipm-anno__group-fold:hover {
+.aipm-anno__filter:hover {
   color: var(--aipm-anno-accent);
 }
-.aipm-anno__group-caret {
-  display: inline-flex;
-  color: var(--md-default-fg-color--light);
-  transition: transform .15s ease;
+.aipm-anno__filter select:focus-visible {
+  outline: 2px solid var(--md-accent-fg-color);
+  outline-offset: 2px;
 }
-.aipm-anno__group-caret svg {
-  width: .8rem;
-  height: .8rem;
+.aipm-anno__filters [hidden] {
+  display: none;
 }
-.aipm-anno__group-head.is-collapsed .aipm-anno__group-caret {
-  transform: rotate(-90deg);
-}
-.aipm-anno__group-title {
-  white-space: nowrap;
-}
+.aipm-anno__all-passages,
 .aipm-anno__group-smart {
   display: inline-flex;
   flex: none;
@@ -728,6 +713,7 @@ a.aipm-anno__reply-who:hover {
   white-space: nowrap;
   cursor: pointer;
 }
+.aipm-anno__all-passages:hover,
 .aipm-anno__group-smart:hover {
   background: var(--aipm-anno-tint);
 }
@@ -740,44 +726,8 @@ a.aipm-anno__reply-who:hover {
   height: .8rem;
   fill: currentColor;
 }
-.aipm-anno__group-eye {
-  display: inline-flex;
-  flex: none;
-  align-items: center;
-  justify-content: center;
-  width: 1.9rem;
-  height: 1.9rem;
-  margin: 0;
-  padding: 0;
-  border: 0;
-  border-radius: .4rem;
-  color: var(--md-default-fg-color--light);
-  background: transparent;
-  cursor: pointer;
-}
-.aipm-anno__group-eye:hover {
-  color: var(--md-default-fg-color);
-  background: var(--aipm-anno-soft);
-}
-.aipm-anno__group-eye svg {
-  width: .9rem;
-  height: .9rem;
-  fill: currentColor;
-}
-.aipm-anno__group-head.is-off .aipm-anno__group-title,
-.aipm-anno__group-head.is-off .aipm-anno__group-count {
-  opacity: .55;
-}
-.aipm-anno__group-head.is-orphan .aipm-anno__group-title {
-  color: var(--aipm-anno-pink);
-}
 .aipm-anno__item {
-  position: relative;
-  padding: .72rem .6rem .48rem;
-  overflow-wrap: anywhere;
-}
-.aipm-anno__item + .aipm-anno__item {
-  border-top: 1px solid var(--aipm-anno-divider);
+  padding-bottom: .4rem;
 }
 .aipm-anno__draft {
   border-left: 3px solid var(--aipm-mark-ink);
@@ -823,9 +773,6 @@ a.aipm-anno__reply-who:hover {
 .aipm-anno__item .aipm-anno__dot:hover {
   color: var(--md-default-fg-color);
   background: var(--aipm-anno-soft);
-}
-.aipm-anno__item .aipm-anno__dot.is-readonly {
-  display: none;
 }
 .aipm-anno__pop {
   gap: .15rem;
@@ -915,8 +862,7 @@ a.aipm-anno__reply-who:hover {
   color: var(--md-default-fg-color--light);
   background: transparent;
 }
-.aipm-anno__item button.aipm-anno__vischip span,
-.aipm-anno__comment button.aipm-anno__vischip svg:first-child {
+button.aipm-anno__vischip svg:first-child {
   display: none;
 }
 .aipm-anno__item button.aipm-anno__vischip:hover,
@@ -1923,8 +1869,7 @@ button.aipm-anno__vischip:focus-visible {
 @media (max-width: 24rem) {
   .aipm-anno__list { padding-inline: .6rem; }
   .aipm-anno__item, .aipm-anno__comment, .aipm-anno__draft { padding: .55rem; }
-  .aipm-anno__group-head { gap: .15rem; }
-  .aipm-anno__group-fold { gap: .25rem; }
+  .aipm-anno__filters { padding-inline: .6rem; }
   .aipm-anno__actions { gap: .3rem; }
   .aipm-anno__actions .aipm-anno__vismenu { flex: 1 0 100%; }
   .aipm-anno__actions .aipm-anno__visbtn { width: 100%; justify-content: space-between; }
@@ -2130,6 +2075,16 @@ button.aipm-anno__vischip:focus-visible {
   cursor: pointer;
   transition: background-color .15s ease;
 }
+.aipm-anno-mark[data-color="reader"],
+.aipm-anno__item[data-color="reader"] {
+  --aipm-mark-ink: color-mix(in srgb, currentColor 32%, transparent);
+  --aipm-mark-wash: color-mix(in srgb, currentColor 6%, transparent);
+}
+.aipm-anno-mark[data-color="reader"],
+.aipm-anno__item[data-color="reader"] .aipm-anno__quote-ink {
+  border-bottom-width: 1px;
+  border-bottom-style: dashed;
+}
 .aipm-anno-mark[data-color="yellow"],
 .aipm-anno__item[data-color="yellow"],
 .aipm-anno__draft[data-color="yellow"] {
@@ -2190,14 +2145,7 @@ button.aipm-anno__vischip:focus-visible {
   outline: 2px solid var(--md-accent-fg-color);
   outline-offset: 1px;
 }
-/* 眼睛收走的那一栏(见 syncGroupVisibility),正文里对应的高亮也跟着收 ——
-   收的是画上去的那一笔,不是那段文字:<mark> 仍旧裹着原文,只把底色与下划线
-   撤掉,所以收走一栏不会把正文挖出几个洞,字号行距也不动。
-   隐藏态挂在 <html> 上:正文里的 <mark> 与面板里的眼睛在两棵子树里,只有根节点
-   同时罩得住两边。
-   收走的那条也不该再吃悬停与点击,pointer-events 一撤就都不接了 —— 还接的话,
-   点一段没有任何标记的文字会弹出面板并去找一张根本没排出来的卡片。
-   位置放在所有 mark 规则之后:hover 那几条同为三档特异性,靠顺序定胜负。 */
+/* 隐藏筛选范围之外的标记，保留正文。 */
 .aipm-anno-hide-public .aipm-anno-mark[data-group="public"],
 .aipm-anno-hide-private .aipm-anno-mark[data-group="private"],
 .aipm-anno-hide-local .aipm-anno-mark[data-group="local"] {

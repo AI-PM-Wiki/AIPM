@@ -653,10 +653,13 @@ class TestSharedPanelContracts(unittest.TestCase):
         self.assertIn("privateList = mine.filter(", self.js)
 
     def test_orphans_are_not_listed_twice(self):
-        """未定位的批注只在未定位分组里出现一次。"""
-        self.assertIn("orphanIds[a.id] = true;", self.js)
-        self.assertIn("var visible = g.list.filter(", self.js)
-        self.assertIn("return !orphanIds[anno.id];", self.js)
+        """每条批注在统一列表中渲染一次，未定位标识由卡片展示。"""
+        apply = _block(self.js, "function applyAll()")
+        self.assertIn("orphanIds[anno.id] = true;", _block(apply, "if (range === null)"))
+        self.assertEqual(apply.count("orphanIds[anno.id] = true;"), 1)
+        render = _block(self.js, "function render()")
+        self.assertIn("renderItem(anno, !!orphanIds[anno.id])", render)
+        self.assertEqual(render.count("renderItem("), 1)
 
     def test_uploaded_local_copy_is_not_reanchored(self):
         """本地那条上传后不再重复渲染高亮(服务端那份负责),也不该变成孤儿。"""
@@ -958,7 +961,7 @@ class TestUiReviewRound(unittest.TestCase):
 
 
 class TestUiRoundThree(unittest.TestCase):
-    """第三轮验收:分栏折叠与筛选 / 全页评论 / 卡片一致性 / 内联编辑卡。"""
+    """可见范围筛选、全页评论、卡片一致性和内联编辑卡。"""
 
     @classmethod
     def setUpClass(cls):
@@ -966,41 +969,49 @@ class TestUiRoundThree(unittest.TestCase):
         cls.css = ANNO_CSS.read_text(encoding="utf-8")
         cls.store = STORE_JS.read_text(encoding="utf-8")
 
-    # ---- 分栏:折叠与整栏显示是两件事 ----
+    def test_filter_offers_all_and_each_visibility(self):
+        """筛选菜单提供全部、公开、私有和仅本机。"""
+        start = self.js.index('class="aipm-anno__filter"')
+        menu = self.js[start:self.js.index("</select>", start)]
+        self.assertIn('<option value="all">全部</option>', menu)
+        self.assertIn("VIS_OPTIONS.map(", menu)
+        self.assertIn("v.id", menu)
+        self.assertIn("v.label", menu)
+        self.assertIn('panel.querySelector(".aipm-anno__filter select")', self.js)
 
-    def test_group_head_has_a_fold_and_an_eye(self):
-        head = _block(self.js, "function groupHead(")
-        self.assertIn('"fold-group"', head)
-        self.assertIn('"toggle-group"', head)
-        self.assertIn('"aria-expanded"', head)
-        self.assertIn('"aria-pressed"', head)
-
-    def test_both_states_are_persisted(self):
-        """折叠态与「整栏不显示」都落进 prefs,刷新后保持。"""
-        self.assertIn("collapsedLocal:", self.store)
-        self.assertIn("collapsedPrivate:", self.store)
-        self.assertIn("collapsedPublic:", self.store)
-        prefs = _block(self.store, "function prefs()")
-        self.assertIn("showLocal:", prefs)
-        # 默认展开:不是 === true 就当展开
-        self.assertIn("=== true", prefs)
+    def test_filter_defaults_and_membership_are_mode_specific(self):
+        """批注列表与评论列表各自默认展示全部记录。"""
+        self.assertIn('var filters = { annotations: "all", comments: "all" }', self.js)
+        match = _block(self.js, "function matchesFilter(")
+        self.assertIn('filters[panelMode] === "all" || filters[panelMode] === groupOf(anno)', match)
+        group = _block(self.js, "function groupOf(")
+        self.assertIn('if (isLocal(anno)) return "local"', group)
+        self.assertIn('anno.visibility === "private" ? "private" : "public"', group)
 
     def test_position_key_falls_back_in_three_steps(self):
+        apply = _block(self.js, "function applyAll()")
+        self.assertIn("offsetOf(nodes, range.startContainer, range.startOffset)", apply)
+        self.assertIn("offsetOf(nodes, range.endContainer, range.endOffset)", apply)
+        self.assertLess(apply.index("positions.set(anno.id, { start: start, end: end })"),
+                        apply.index("markRange(range, anno, nodes)"))
         block = _block(self.js, "function positionKey(")
-        self.assertIn("offsetOf(", block)
-        self.assertIn('"TextPositionSelector"', block)
-        self.assertIn("Infinity", block)
+        self.assertIn("positions.get(anno.id)", block)
+        self.assertLess(block.index("return position.start"), block.index('"TextPositionSelector"'))
+        self.assertLess(block.index("return sels[i].start"), block.index("return Infinity"))
 
-    def test_orphans_are_excluded_from_the_sort_key(self):
-        """applyAll 先写 resolved 再 markRange,孤儿两处都在 —— 排序前必须先排除。"""
-        self.assertIn("if (!orphanIds[anno.id])", _block(self.js, "function positionKey("))
-        # orphanIds 由 applyAll 维护,render 只读
+    def test_orphans_sort_after_located_annotations(self):
+        """定位失败的批注统一排在已定位的批注之后。"""
+        compare = _block(self.js, "function byPosition(")
+        self.assertIn("!!orphanIds[a.id] !== !!orphanIds[b.id]", compare)
+        self.assertLess(compare.index("return orphanIds[a.id] ? 1 : -1"),
+                        compare.index("return positionKey(a) - positionKey(b)"))
         self.assertIn("orphanIds = {};", _block(self.js, "function applyAll()"))
 
     def test_list_is_sorted_by_document_position(self):
         """批注按正文位置排;评论另有一套排序比较器(见 TestUiRoundFour)。"""
         block = _block(self.js, "function render()")
-        self.assertIn("visible.sort(panelMode === \"comments\" ? commentComparator(commentSort) : byPosition)", block)
+        self.assertIn('var inComments = panelMode === "comments"', block)
+        self.assertIn("items.sort(inComments ? commentComparator(store.prefs().commentSort) : byPosition)", block)
 
     # ---- 全页评论 ----
 
@@ -1171,11 +1182,13 @@ class TestUiRoundThree(unittest.TestCase):
     # ---- 样式 ----
 
     def test_card_is_a_positioning_context(self):
-        self.assertIn("position: relative;", _block(self.css, ".aipm-anno__item {"))
+        cards = _block(self.css, ".aipm-anno__item,\n.aipm-anno__comment,\n.aipm-anno__draft {")
+        self.assertIn("position: relative;", cards)
+        self.assertIn("border: 1px solid", cards)
+        self.assertIn("margin-bottom:", cards)
 
 class TestUiRoundFour(unittest.TestCase):
-    """第四轮验收:任意显隐 / 三类画法 / 悬浮窗完整选择 / 评论排序 /
-    回复的回复与权限 / 点赞。"""
+    """列表筛选、三类画法、悬浮窗、评论排序、回复权限和点赞。"""
 
     @classmethod
     def setUpClass(cls):
@@ -1183,39 +1196,54 @@ class TestUiRoundFour(unittest.TestCase):
         cls.css = ANNO_CSS.read_text(encoding="utf-8")
         cls.store = STORE_JS.read_text(encoding="utf-8")
 
-    # ---- 分栏:随意的显隐 ----
-
-    def test_the_eye_guard_is_gone(self):
-        """第三轮那道「至少留一栏」的护栏按验收意见撤掉 —— 支持随意显隐。"""
-        block = self.js[self.js.index('els.list.addEventListener("click"') :]
-        block = block[: block.index("els.account.addEventListener")]
-        self.assertNotIn("left.length === 0", block)
-        self.assertNotIn("orphansShown", block)
-        self.assertIn("setPrefs(showPatch)", block)
-
-    def test_the_eye_hides_the_items_not_the_group(self):
-        """眼睛收走的是这一栏的**内容**,不是这一栏本身:标题、条数与那只眼睛都留在
-        原地(标题变淡)。连标题一起收的话,点过的那只眼睛会跟着标题一起没了 ——
-        它自己就长在标题上,那一栏再也叫不回来。"""
+    def test_unified_list_filters_before_sorting(self):
+        """统一列表先筛选记录和模式，再对符合可见范围的内容排序。"""
         block = _block(self.js, "function render()")
-        self.assertNotIn("if (!shown && !draftHere) return;", block)
-        self.assertIn("var hidden = prefs[groupShownKey(g.key)] === false;", block)
-        self.assertLess(
-            block.index("appendChild(groupHead("), block.index("if (hidden ||")
-        )
+        sequence = ("publicList.concat(privateList).concat(localList)", ".filter(listed)",
+                    ".filter(inMode)", ".filter(matchesFilter)", ".filter(inPassage)",
+                    "items.sort(", "items.forEach(")
+        positions = [block.index(step) for step in sequence]
+        self.assertEqual(positions, sorted(positions))
+        self.assertEqual(block.count("items.sort("), 1)
 
-    def test_every_column_keeps_its_head_even_when_empty(self):
-        """公开、私有和本机栏目持续显示标题与计数。"""
-        block = _block(self.js, "function render()")
-        self.assertNotIn("if (visible.length === 0 && !draftHere", block)
-        self.assertIn("appendChild(groupHead(g.key, visible.length", block)
+    def test_filter_change_updates_the_active_mode(self):
+        change = _block(self.js, 'els.filter.addEventListener("change"')
+        self.assertIn("filters[panelMode] = els.filter.value", change)
+        self.assertIn('if (panelMode === "annotations") applyAll()', change)
+        self.assertIn("render()", change)
+        self.assertIn("els.filter.value = filters[panelMode]", self.js)
+        self.assertIn('els.filter.setAttribute("aria-label", "筛选" + label)', _block(self.js, "function syncMode()"))
 
-    def test_empty_columns_show_their_visibility_and_login_state(self):
-        """展开的空栏目说明当前可见范围，私有栏目提示登录。"""
-        body = _block(self.js, "function render(")
-        self.assertIn("if (visible.length === 0 && pending === null)", body)
-        self.assertIn('empty.setAttribute("data-group", g.key)', body)
-        self.assertIn('g.key === "private" && !auth.isLoggedIn()', body)
+    def test_same_sentence_uses_overlapping_document_positions(self):
+        """同句批注按正文位置相交判定，其他位置的相同文本独立显示。"""
+        sentence = _block(self.js, "function sentenceAt(")
+        self.assertIn('granularity: "sentence"', sentence)
+        self.assertIn("base + sentence.index", sentence)
+        self.assertIn("start + sentence.segment.length", sentence)
+        scope = _block(self.js, "function inPassage(")
+        self.assertIn('!passage || panelMode === "comments" || anno.id === passage.id', scope)
+        self.assertIn("positions.get(anno.id)", scope)
+        self.assertIn("pos.start < passage.end && pos.end > passage.start", scope)
+
+    def test_mark_opens_passage_and_return_keeps_visibility_selection(self):
+        self.assertIn('document.addEventListener("click", openPassage)', self.js)
+        self.assertIn('document.addEventListener("keydown", openPassage)', self.js)
+        action = _block(self.js, "function openPassage(")
+        self.assertIn("mark.tabIndex < 0", action)
+        self.assertIn('e.key !== "Enter" && e.key !== " "', action)
+        self.assertIn("passage = sentenceAt(mark, e)", action)
+        restore = _block(self.js, 'els.allPassages.addEventListener("click"')
+        self.assertLess(restore.index("passage = null"), restore.index("render()"))
+        self.assertNotIn("filters[", restore)
+        self.assertIn("els.filter.focus(", restore)
+
+    def test_private_empty_state_offers_login(self):
+        """未登录时，私有范围的空列表提供登录入口。"""
+        empty = _block(self.js, "function emptyState(")
+        self.assertIn('=== "private" && !auth.isLoggedIn()', empty)
+        self.assertIn('addEventListener("click", openAccount)', empty)
+        self.assertIn("if (!items.length && !editorDraft) els.list.appendChild(emptyState())",
+                      _block(self.js, "function render()"))
 
     # ---- 三类画法 ----
 
@@ -1233,23 +1261,13 @@ class TestUiRoundFour(unittest.TestCase):
         self.assertIn("st.icon +", builder)
         self.assertIn('"</button>"', builder)
 
-    def test_the_show_all_button_is_gone(self):
-        """「显示全部」是第三轮那颗「回来的路」的补丁 —— 那时三栏收光后面板上只剩
-        一句空白,因为眼睛自己长在被收走的标题上。现在标题一直留着,点哪只眼睛都能
-        回来,那颗按钮没得可走了,不许回潮。"""
-        block = _strip_comments(_block(self.js, "function render()"))
-        self.assertNotIn('"show-all"', block)
-        self.assertNotIn("显示全部", _strip_comments(self.js))
-
-    def test_hiding_a_column_also_takes_its_page_highlights(self):
-        """眼睛收走的那一栏,正文里对应的高亮也跟着收。收的是**画上去的那一笔**,
-        不是那段文字:mark 仍旧裹着原文,只把底色与下划线撤掉 —— display/visibility
-        一类的规则会把正文挖出几个洞,行高也跟着跳。"""
+    def test_annotation_filter_hides_ink_and_keeps_text_readable(self):
+        """筛选时同步隐藏正文的底色和下划线，保留正文与排版。"""
         mark = _block(self.js, "function markRange(")
         self.assertIn('setAttribute("data-group", groupOf(anno))', mark)
         sync = _block(self.js, "function syncGroupVisibility(")
         self.assertIn('cl.toggle("aipm-anno-hide-" + g, off)', sync)
-        self.assertIn('prefs[prefKey("show", g)] === false', sync)
+        self.assertIn('filters.annotations !== "all" && filters.annotations !== g', sync)
         self.assertIn('document.querySelectorAll', sync)
         render = _block(self.js, "function render()")
         self.assertIn("syncGroupVisibility();", render)
@@ -1271,36 +1289,20 @@ class TestUiRoundFour(unittest.TestCase):
         self.assertIn('setAttribute("tabindex", off ? "-1" : "0")', sync)
         self.assertNotIn("aria-hidden", _strip_comments(sync))
 
-    def test_a_hidden_column_takes_its_orphans_with_it(self):
-        """未在正文中定位的那些也属于它原来那一栏,眼睛收走一栏时不许从这里漏回来。"""
+    def test_count_and_sort_controls_follow_the_filter(self):
+        """计数、排序和折叠入口根据筛选后的评论更新。"""
         block = _block(self.js, "function render(")
-        self.assertIn("shownOrphans", block)
-        self.assertIn("prefs[groupShownKey(groupOf(anno))] !== false", block)
-        self.assertNotIn("String(orphans.length)", block)
+        self.assertLess(block.index(".filter(matchesFilter)"), block.index("els.count.textContent"))
+        self.assertIn("items.length ? String(items.length)", block)
+        self.assertIn('panelMode === "comments" && items.length > 0', block)
+        self.assertIn('if (!items.some(repliesOf)) sorting.querySelector(".aipm-anno__foldall").remove()', block)
 
-    def test_the_comments_eye_never_touches_the_page(self):
-        """评论不锚正文,评论那一栏的眼睛只管列表 —— 它不该碰正文里的高亮。
-        两边因此各存一份键:在评论面板里收掉一栏,文章该怎么画还怎么画。"""
-        key = _block(self.js, "function groupShownKey(")
-        self.assertIn('panelMode === "comments" ? "showComments" : "show"', key)
-        # 正文那一侧读的始终是批注那份键,不看当前在哪个模式
-        sync = _block(self.js, "function syncGroupVisibility(")
-        self.assertIn('prefs[prefKey("show", g)] === false', sync)
-        self.assertNotIn("groupShownKey", _strip_comments(sync))
-        self.assertNotIn("panelMode", _strip_comments(sync))
-        # 分组头 / 列表 / 未定位组 / 眼睛的点击:四处都走模式各自的那份键
-        for marker in ("function groupHead(", "function render()",
-                       'els.list.addEventListener("click"'):
-            block = _block(self.js, marker)
-            self.assertNotIn('prefKey("show"', _strip_comments(block))
-
-    def test_both_eyes_persist_under_their_own_keys(self):
-        """两份键都要落进 store 的白名单 —— prefs() 只回列出来的那几个,
-        漏掉的话 setPrefs 写进去、读出来就没了(点完眼睛像没反应)。"""
-        prefs = _block(self.store, "function prefs()")
-        for name in ("showLocal", "showPrivate", "showPublic",
-                     "showCommentsLocal", "showCommentsPrivate", "showCommentsPublic"):
-            self.assertIn(f"{name}: p.{name} !== false", prefs)
+    def test_comment_filter_leaves_page_highlights_alone(self):
+        """正文标记始终按批注视图的筛选条件显示。"""
+        sync = _strip_comments(_block(self.js, "function syncGroupVisibility("))
+        self.assertIn("filters.annotations", sync)
+        self.assertNotIn("filters.comments", sync)
+        self.assertNotIn("panelMode", sync)
 
     def test_store_owns_the_style_whitelist(self):
         self.assertIn('ANNO_STYLES = ["underline", "highlight", "both"]', self.store)
@@ -1318,6 +1320,26 @@ class TestUiRoundFour(unittest.TestCase):
         # 墨色与底色两个变量,画法决定用哪个
         self.assertIn("--aipm-mark-wash", self.css)
         self.assertIn("--aipm-mark-ink", self.css)
+
+    def test_other_readers_public_annotations_share_one_underline(self):
+        """他人的公开批注使用同一套淡下划线，自己的批注保留颜色和画法。"""
+        self.assertIn('anno.visibility === "public" && !canEdit(anno)', _block(self.js, "function isReaderMark("))
+        style = _block(self.js, "function styleOf(")
+        self.assertIn('if (isReaderMark(anno)) return "underline"', style)
+        self.assertIn("anno.style", style)
+        self.assertIn('isReaderMark(anno) ? "reader" : anno.color || store.DEFAULT_COLOR',
+                      _block(self.js, "function markColor("))
+        self.assertIn('mark.setAttribute("data-color", markColor(anno))', _block(self.js, "function markRange("))
+        self.assertIn("var color = markColor(anno)", _block(self.js, "function renderItem("))
+        reader = _block(self.css, '.aipm-anno-mark[data-color="reader"],\n.aipm-anno__item[data-color="reader"] {')
+        self.assertIn("--aipm-mark-ink: color-mix(", reader)
+        self.assertIn("transparent", reader)
+
+    def test_matching_marks_have_priority_then_own_marks(self):
+        priority = _block(self.js, "function markPriority(")
+        self.assertIn('filters.annotations !== "all" && filters.annotations !== groupOf(anno)', priority)
+        self.assertIn("(hidden ? 2 : 0) + (isReaderMark(anno) ? 1 : 0)", priority)
+        self.assertIn("return markPriority(a) - markPriority(b)", _block(self.js, "function applyAll()"))
 
     # ---- 悬浮窗 ----
 
@@ -1410,15 +1432,10 @@ class TestUiRoundFour(unittest.TestCase):
     def test_new_comment_editor_lands_on_the_button_slot(self):
         """评论入口和新建编辑器位于评论内容后方。"""
         block = _block(self.js, "function render()")
-        self.assertIn("editorDraft.page === true ? materializeEditor()", block)
-        self.assertIn('"new-comment"', block)
-        self.assertLess(block.index("els.list.appendChild(empty)"),
-                        block.index('"new-comment"'))
-        # 整页评论编辑器独立于批注分组。
-        slot = _block(self.js, "function draftSlot()")
-        self.assertIn('if (panelMode === "comments") return null;', slot)
-        # 于是 render 里不再需要「评论钉在最上面」那个特例
-        self.assertNotIn("-Infinity", block)
+        composer = block.index("editorDraft.page === true ? materializeEditor()")
+        self.assertLess(block.index("renderCommentItem(anno)"), composer)
+        self.assertLess(block.index("emptyState()"), composer)
+        self.assertLess(composer, block.index('"new-comment"'))
 
     # ---- 评论排序 ----
 
@@ -1457,7 +1474,7 @@ class TestUiRoundFour(unittest.TestCase):
         self.assertIn('store.setPrefs({ commentSort: s.id })', row)
         self.assertIn("is-active", row)
         # 批注不参与评论排序
-        self.assertIn("commentComparator(commentSort) : byPosition", _block(self.js, "function render()"))
+        self.assertIn("commentComparator(store.prefs().commentSort) : byPosition", _block(self.js, "function render()"))
 
     # ---- 回复 ----
 
@@ -2035,11 +2052,10 @@ class TestCommentPanelFoldsAllOriginalComments(unittest.TestCase):
         self.assertLess(self.row.index('group.setAttribute("role", "radiogroup")'),
                         self.row.index('"全部展开"'))
 
-    def test_it_covers_every_original_comment_not_the_annotations(self):
-        """只认全页评论(原始评论)。批注卡不归评论面板这一行管 —— 它们有自己的
-        默认收起,被这两颗顺手改了才是怪事。"""
+    def test_it_covers_only_comments_in_the_selected_scope(self):
+        """全部展开和全部折叠仅作用于当前筛选范围内的整页评论。"""
         self.assertIn("publicList.concat(privateList).concat(localList)", self.fn)
-        self.assertIn("if (!isPageComment(anno)) return;", self.fn)
+        self.assertIn("if (!isPageComment(anno) || !matchesFilter(anno)) return;", self.fn)
         self.assertIn("replyViewOf(anno.id).folded = folded;", self.fn)
 
     def test_it_reuses_the_per_card_state(self):
@@ -2693,8 +2709,7 @@ class TestUiRoundSeven(unittest.TestCase):
 
     def test_enter_and_space_jump_too(self):
         """role="button" 就得配键盘:回车与空格都要算数,否则那颗按钮只有鼠标能用。"""
-        i = self.js.index("键盘走同一条路")
-        block = self.js[i : self.js.index("反方向", i)]
+        block = _block(self.js, 'els.list.addEventListener("keydown"')
         self.assertIn('e.key !== "Enter"', block)
         self.assertIn('e.key !== " "', block)
         self.assertIn("jumpFromQuote(q)", block)
