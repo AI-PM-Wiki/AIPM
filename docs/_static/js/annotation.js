@@ -2884,6 +2884,7 @@
   function showToolbar(range) {
     var rect = range.getBoundingClientRect();
     if (rect.width === 0 && rect.height === 0) return;
+    pendingSelection = { range: range, selectors: computeSelectors(range) };
     syncToolbar();
     toolbar.hidden = false;
     // 先显示再量尺寸,免得取到 0
@@ -2894,12 +2895,21 @@
       window.innerWidth - tw - 8
     );
     var top = rect.top - th - 8;
+    toolbar.classList.toggle("is-below", top < 8);
     if (top < 8) top = rect.bottom + 8;
     toolbar.style.left = left + "px";
     toolbar.style.top = top + "px";
   }
 
+  var selectionPointer = null;
+  var selectingWithKeyboard = false;
+  var selectionChanged = false;
+  var toolbarTimer = 0;
+
   function hideToolbar() {
+    clearTimeout(toolbarTimer);
+    toolbarTimer = 0;
+    selectionChanged = false;
     toolbar.hidden = true;
     pendingSelection = null;
   }
@@ -2920,16 +2930,57 @@
     if (sel && sel.removeAllRanges) sel.removeAllRanges();
   }
 
+  /* 松开后等待浏览器提交末次选区变化。触屏调整选区手柄时也可能只收到
+     selectionchange，连续事件共用一次计时。 */
+  function scheduleToolbar() {
+    if (!selectionChanged || selectionPointer !== null || selectingWithKeyboard) return;
+    selectionChanged = false;
+    toolbarTimer = setTimeout(function () {
+      toolbarTimer = 0;
+      if (locked()) return;
+      var range = selectionInContent();
+      if (range) showToolbar(range);
+    }, 60);
+  }
+
   document.addEventListener("selectionchange", function () {
-    if (!open && toolbar.hidden === false) hideToolbar();
-    if (locked() && open) return;
-    var range = selectionInContent();
-    if (range === null) {
-      hideToolbar();
-      return;
+    hideToolbar();
+    var selection = window.getSelection();
+    if (locked() || !selection || selection.isCollapsed) return;
+    selectionChanged = true;
+    scheduleToolbar();
+  });
+
+  document.addEventListener("pointerdown", function (e) {
+    if (!e.isPrimary || e.button !== 0 || toolbar.contains(e.target)) return;
+    if (!contentRoot().contains(e.target)) return;
+    hideToolbar();
+    selectionPointer = e.pointerId;
+  }, true);
+
+  function endSelectionPointer(e) {
+    if (selectionPointer !== e.pointerId) return;
+    selectionPointer = null;
+    if (e.type === "pointercancel") hideToolbar();
+    else scheduleToolbar();
+  }
+  window.addEventListener("pointerup", endSelectionPointer, true);
+  window.addEventListener("pointercancel", endSelectionPointer, true);
+
+  document.addEventListener("keydown", function (e) {
+    if (e.shiftKey && /^(Arrow(Up|Down|Left|Right)|Home|End|PageUp|PageDown)$/.test(e.key)) {
+      selectingWithKeyboard = true;
     }
-    pendingSelection = { range: range, selectors: computeSelectors(range) };
-    showToolbar(range);
+  });
+  document.addEventListener("keyup", function (e) {
+    if (!selectingWithKeyboard || e.shiftKey) return;
+    selectingWithKeyboard = false;
+    scheduleToolbar();
+  });
+  window.addEventListener("blur", function () {
+    selectionPointer = null;
+    selectingWithKeyboard = false;
+    hideToolbar();
   });
 
   toolbar.addEventListener("mousedown", function (e) {
@@ -5515,12 +5566,13 @@
      Escape 与焦点环
      ================================================================ */
   document.addEventListener("keydown", function (e) {
+    var escape = e.key === "Escape" && !e.isComposing;
+    if (escape && (!toolbar.hidden || toolbarTimer || selectionChanged)) {
+      hideToolbar();
+      return;
+    }
     if (!open) return;
-    if (e.key === "Escape" && !e.isComposing) {
-      if (!toolbar.hidden) {
-        hideToolbar();
-        return;
-      }
+    if (escape) {
       if (document.activeElement && panel.contains(document.activeElement) &&
           document.activeElement.tagName === "TEXTAREA") {
         document.activeElement.blur();
@@ -5625,14 +5677,14 @@
   window.addEventListener(
     "scroll",
     function (e) {
-      if (toolbar.hidden || !pendingSelection) return;
+      if (!toolbarTimer && !pendingSelection) return;
       var target = e.target;
       if (target === document || target === window) {
         hideToolbar();
         return;
       }
       if (!target || target.nodeType !== 1) return;
-      var anchor = pendingSelection.range.startContainer;
+      var anchor = pendingSelection ? pendingSelection.range.startContainer : window.getSelection().anchorNode;
       if (target === anchor || target.contains(anchor)) hideToolbar();
     },
     { capture: true, passive: true }
