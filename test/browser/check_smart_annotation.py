@@ -66,6 +66,7 @@ class SmartAnnotationCase(unittest.TestCase):
             selection.removeAllRanges();
             selection.addRange(range);
         }""")
+        self.page.locator('.aipm-anno__tb-draw').click()
         self.page.locator('.aipm-anno__toolbar button[data-color="yellow"]').click()
         manual = self.page.evaluate("() => window.__aipmAnnoStore.localList(location.pathname)[0]")
         self.assertNotIn("origin", manual)

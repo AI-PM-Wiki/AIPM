@@ -1321,18 +1321,16 @@ class TestUiRoundFour(unittest.TestCase):
 
     # ---- 悬浮窗 ----
 
-    def test_toolbar_is_one_row_of_style_colour_pen_and_close(self):
-        """一行:画法 / 颜色 / 写批注 / 收起。顺序即视觉顺序。"""
+    def test_toolbar_keeps_styles_and_colours_in_the_draw_palette(self):
+        """工具条首行显示四个操作，划线菜单包含画法与颜色。"""
         bar = self.js[self.js.index("toolbar.innerHTML =") :]
         bar = bar[: bar.index("document.body.appendChild(toolbar)")]
-        self.assertIn("styleHtml()", bar)
-        self.assertIn("swatchHtml()", bar)
-        self.assertLess(bar.index("styleHtml()"), bar.index("swatchHtml()"))
-        self.assertLess(bar.index("swatchHtml()"), bar.index("aipm-anno__tb-annotate"))
-        self.assertLess(bar.index("aipm-anno__tb-annotate"), bar.index("aipm-anno__tb-cancel"))
-        # 一行:没有第二行的那种行容器
-        self.assertNotIn("aipm-anno__tb-row", bar)
-        self.assertNotIn("aipm-anno__tb-spacer", bar)
+        sequence = ("aipm-anno__tb-draw", "aipm-anno__tb-annotate", "aipm-anno__tb-ask",
+                    "aipm-anno__tb-cancel", 'class="aipm-anno__tb-palette" hidden',
+                    "styleHtml()", "swatchHtml()")
+        order = [bar.index(step) for step in sequence]
+        self.assertEqual(order, sorted(order))
+        self.assertIn('aria-expanded="false" aria-controls="aipm-anno-palette"', bar)
 
     def test_toolbar_drops_the_visibility_chips(self):
         """可见范围不在这条悬浮窗上问了 —— 划词挑颜色是「把这段划出来」,
@@ -1345,16 +1343,11 @@ class TestUiRoundFour(unittest.TestCase):
         for vis in ("公开", "私有", "仅本机"):
             self.assertNotIn(vis, bar)
 
-    def test_the_pen_button_is_icon_only(self):
-        """「写批注」三个字去掉,只留一支笔 —— 但它仍要能被读到、被悬停解释。"""
+    def test_toolbar_actions_have_visible_labels(self):
         bar = self.js[self.js.index("toolbar.innerHTML =") :]
         bar = bar[: bar.index("document.body.appendChild(toolbar)")]
-        pen = bar[bar.index("aipm-anno__tb-annotate") :]
-        pen = pen[: pen.index("</button>")]
-        self.assertIn("ICON.pen", pen)
-        self.assertNotIn("<span>", pen)
-        self.assertIn('aria-label="写批注"', pen)
-        self.assertIn('title="写批注"', pen)
+        for label in ("划线", "写批注", "问助手", "取消"):
+            self.assertIn(label + "</button>", bar)
 
     def test_picking_a_colour_highlights_without_opening_the_editor(self):
         """选色 = 当场落这条高亮:不开面板,也不要一个字。"""

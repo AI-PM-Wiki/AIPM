@@ -2,6 +2,35 @@ import assert from 'node:assert/strict';
 
 export async function checkSelectionToolbar({ page, site }) {
   const toolbar = '.aipm-anno__toolbar';
+  const draw = '.aipm-anno__tb-draw';
+  const palette = '.aipm-anno__tb-palette';
+  async function checkPalette(expanded) {
+    const state = await page.evaluate(({ draw, palette }) => {
+      const picker = document.querySelector(palette);
+      return [document.querySelector(draw).getAttribute('aria-expanded'),
+        picker.hidden, getComputedStyle(picker).visibility];
+    }, { draw, palette });
+    assert.deepEqual(state, [String(expanded), !expanded, expanded ? 'visible' : 'hidden']);
+  }
+  async function checkBounds(below) {
+    await page.waitForFunction(selector => document.querySelector(selector)
+      .getAnimations({ subtree: true }).length === 0, toolbar);
+    const fits = await page.evaluate(({ toolbar, palette, below }) => {
+      const bar = document.querySelector(toolbar);
+      const tools = document.querySelector(palette);
+      const top = document.querySelector('.md-header').getBoundingClientRect().bottom;
+      const row = bar.getBoundingClientRect();
+      const menu = tools.getBoundingClientRect();
+      const buttons = [...bar.querySelectorAll('button')];
+      return buttons.length === 12 && buttons.every(button => {
+        const box = button.getBoundingClientRect();
+        return box.left >= 8 && box.right <= innerWidth - 8 && box.top >= top &&
+          box.bottom <= innerHeight - 8 && button.contains(document.elementFromPoint(
+            box.left + box.width / 2, box.top + box.height / 2));
+      }) && (below ? menu.top > row.bottom : menu.bottom < row.top);
+    }, { toolbar, palette, below });
+    assert.ok(fits, 'The toolbar and all palette controls must be reachable');
+  }
   const visible = () => page.waitForSelector(toolbar, { state: 'visible', timeout: 3000 });
   const hidden = () => page.evaluate(selector => document.querySelector(selector).hidden, toolbar);
   const width = value => page.cdp('Emulation.setDeviceMetricsOverride',
@@ -35,7 +64,27 @@ export async function checkSelectionToolbar({ page, site }) {
   await visible();
   await page.waitForFunction(() => window.toolbarAnimations.length > 0);
   assert.deepEqual(await page.evaluate(() => window.toolbarAnimations), [.15]);
-  await page.click('.aipm-anno__tb-style.is-active');
+  const quote = await page.evaluate(() => getSelection().toString());
+  assert.deepEqual(await page.evaluate(selector => [...document.querySelector(selector)
+    .querySelectorAll(':scope > button')].map(button => button.innerText.trim()), toolbar),
+  ['划线', '写批注', '问助手', '取消']);
+  await checkPalette(false);
+  await page.click(draw);
+  await checkPalette(true);
+  await checkBounds(false);
+  await page.click(palette + ' .aipm-anno__tb-style.is-active');
+  await page.click(draw);
+  await checkPalette(false);
+  assert.equal(await page.evaluate(() => getSelection().toString()), quote);
+  await page.keyboard.press('Tab');
+  assert.equal(await page.evaluate(selector => document.activeElement.matches(selector), draw), true);
+  await page.keyboard.press('Enter');
+  await checkPalette(true);
+  await page.keyboard.press('End');
+  assert.ok(await page.evaluate(() => document.activeElement.matches('.aipm-anno__swatch:last-child')));
+  await page.keyboard.press('Escape');
+  await checkPalette(false);
+  assert.equal(await page.evaluate(selector => document.activeElement.matches(selector), draw), true);
   assert.equal(await hidden(), false);
   await page.keyboard.press('Escape');
   assert.equal(await hidden(), true);
@@ -50,6 +99,7 @@ export async function checkSelectionToolbar({ page, site }) {
   await visible();
   await page.click('.aipm-anno__tb-cancel');
   assert.equal(await hidden(), true);
+  assert.equal(await page.evaluate(() => getSelection().isCollapsed), true);
 
   await motion('reduce');
   await width(320);
@@ -77,14 +127,32 @@ export async function checkSelectionToolbar({ page, site }) {
   }, toolbar);
   assert.equal(result.inside, true);
   assert.equal(result.animation, 'none');
+  await page.click(draw);
+  await checkPalette(true);
+  await checkBounds(false);
   await page.evaluate(() => getSelection().removeAllRanges());
   await page.waitForSelector(toolbar, { state: 'hidden' });
+  await checkPalette(false);
+  await page.evaluate(() => {
+    const rect = document.querySelector('.md-content__inner p').getBoundingClientRect();
+    scrollBy(0, rect.top - 105);
+  });
+  await page.waitForFunction(() => document.querySelector('.md-content__inner p').getBoundingClientRect().top < 110);
+  await page.evaluate(() => {
+    const node = document.querySelector('.md-content__inner p').firstChild;
+    getSelection().setBaseAndExtent(node, 0, node, 15);
+  });
+  await visible();
+  await page.click(draw);
+  await checkBounds(true);
+  await page.click('.aipm-anno__tb-cancel');
+  const initialScroll = await page.evaluate(() => window.scrollY);
   await page.evaluate(() => {
     const node = document.querySelector('.md-content__inner p').firstChild;
     getSelection().setBaseAndExtent(node, 1, node, 20);
     document.addEventListener('selectionchange', () => window.scrollBy(0, 60), { once: true });
   });
-  await page.waitForFunction(() => window.scrollY > 0);
+  await page.waitForFunction(initial => window.scrollY > initial, initialScroll);
   await page.waitForTimeout(250);
   assert.equal(await hidden(), true);
   assert.equal(await page.evaluate(() => getSelection().isCollapsed), false);
