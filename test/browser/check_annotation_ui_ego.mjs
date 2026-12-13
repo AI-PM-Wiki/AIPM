@@ -30,6 +30,26 @@ export async function checkAnnotationUi(configPath, phase) {
   }
   const filter = '.aipm-anno__filter select';
   const options = [['all', '全部'], ['public', '公开'], ['private', '私有'], ['local', '仅本机']];
+  async function checkFilterDivider() {
+    await page.evaluate(() => scrollTo({ top: 0, behavior: 'instant' }));
+    await page.waitForFunction(() => !document.querySelector('.md-container').getAnimations()
+      .some(animation => animation.playState === 'running'));
+    const lines = await page.evaluate(() => {
+      const nav = document.querySelector('.md-header__line');
+      const filters = document.querySelector('.aipm-anno__filters');
+      const left = nav.getBoundingClientRect();
+      const right = filters.getBoundingClientRect();
+      const panel = document.querySelector('.aipm-anno').getBoundingClientRect();
+      const border = getComputedStyle(filters);
+      return {
+        gap: panel.left - left.right,
+        nav: [left.top, left.bottom, getComputedStyle(nav).borderTopColor],
+        filters: [right.bottom - parseFloat(border.borderBottomWidth), right.bottom, border.borderBottomColor],
+      };
+    });
+    assert.ok(Math.abs(lines.gap) < 0.5, JSON.stringify(lines));
+    assert.deepEqual(lines.filters, lines.nav);
+  }
   async function checkList(mode, visibility, comments = []) {
     const state = await page.evaluate(selector => {
       const panel = document.querySelector('.aipm-anno');
@@ -163,6 +183,7 @@ export async function checkAnnotationUi(configPath, phase) {
         await page.evaluate(scheme => document.body.setAttribute('data-md-color-scheme', scheme), scheme);
         for (const mode of ['批注', '评论']) {
           await open(mode);
+          if (width === 1280) await checkFilterDivider();
           await checkList(mode, 'all');
           for (const value of ['public', 'private', 'local', 'all']) {
             await page.selectOption(filter, value);
@@ -292,6 +313,7 @@ export async function checkAnnotationUi(configPath, phase) {
     result.renamedExistingSession = true;
     if (phase === 'recased') {
       await page.click('.aipm-anno__account');
+      await checkFilterDivider();
       await page.click('.aipm-anno__logout');
       await page.waitForSelector('.aipm-anno__comment span.aipm-anno__vischip.is-public', { state: 'visible' });
       await checkVisibilityIcon(page, '.aipm-anno__comment', 'public', false);

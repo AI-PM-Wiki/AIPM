@@ -650,6 +650,10 @@ a.aipm-anno__reply-who:hover {
   padding: .25rem .7rem;
   border-bottom: 1px solid var(--aipm-anno-divider);
 }
+html.aipm-anno-mode--dock .aipm-anno__filters {
+  min-height: var(--pm-header-h);
+  border-bottom-color: var(--aipm-anno-line);
+}
 .aipm-anno__filter {
   position: relative;
   display: inline-flex;

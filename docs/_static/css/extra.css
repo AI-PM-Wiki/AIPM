@@ -302,6 +302,11 @@
   border-bottom: 0;
 }
 
+/* 二级导航与停靠侧栏的筛选行共用页头行高。 */
+.md-tabs__item {
+  height: var(--pm-header-h);
+}
+
 .md-tabs__link {
   color: var(--pm-muted);
   border-radius: 999px;

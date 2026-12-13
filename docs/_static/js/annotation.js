@@ -534,11 +534,6 @@
     ICON.close +
     "</button>" +
     "</header>" +
-    '<div class="aipm-anno__acct" hidden>' +
-    '<span class="aipm-anno__acct-name"></span>' +
-    '<button type="button" class="aipm-anno__logout">退出登录</button>' +
-    "</div>" +
-    '<div class="aipm-anno__smartbar" hidden></div>' +
     '<div class="aipm-anno__filters">' +
     '<label class="aipm-anno__filter">' +
     '<svg viewBox="0 0 20 20" aria-hidden="true" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><path d="M2 5h16M5 10h10M8 15h4"/></svg>' +
@@ -550,6 +545,11 @@
     '<button type="button" class="aipm-anno__group-smart">' + ICON.spark + '智能批注</button>' +
     '<button type="button" class="aipm-anno__all-passages" hidden>查看全篇</button>' +
     '</div>' +
+    '<div class="aipm-anno__acct" hidden>' +
+    '<span class="aipm-anno__acct-name"></span>' +
+    '<button type="button" class="aipm-anno__logout">退出登录</button>' +
+    "</div>" +
+    '<div class="aipm-anno__smartbar" hidden></div>' +
     /* 列表是面板里唯一的滚动区,编辑卡也长在里面 —— 新建/编辑/回复三种编辑器都由
        render() 按当前状态现场产出,不再有固定在底部的编辑条。 */
     '<div class="aipm-anno__list" role="log" aria-live="polite"></div>';
