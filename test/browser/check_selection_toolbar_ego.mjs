@@ -133,11 +133,13 @@ export async function checkSelectionToolbar({ page, site }) {
   await page.evaluate(() => getSelection().removeAllRanges());
   await page.waitForSelector(toolbar, { state: 'hidden' });
   await checkPalette(false);
-  await page.evaluate(() => {
+  await page.evaluate(() => new Promise(resolve => {
     const rect = document.querySelector('.md-content__inner p').getBoundingClientRect();
-    scrollBy(0, rect.top - 105);
-  });
-  await page.waitForFunction(() => document.querySelector('.md-content__inner p').getBoundingClientRect().top < 110);
+    document.addEventListener('scrollend', () => resolve(true), { once: true });
+    scrollBy({ top: rect.top - 105, behavior: 'instant' });
+  }));
+  assert.ok(await page.evaluate(() =>
+    Math.abs(document.querySelector('.md-content__inner p').getBoundingClientRect().top - 105) < 2));
   await page.evaluate(() => {
     const node = document.querySelector('.md-content__inner p').firstChild;
     getSelection().setBaseAndExtent(node, 0, node, 15);
