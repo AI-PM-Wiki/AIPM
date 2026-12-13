@@ -1878,7 +1878,7 @@ button.aipm-anno__vischip:focus-visible {
 
 /* ----------------------------------------------------------------------------
    8. 选中工具条(浮在正文上,层级高于面板)
-   划线按钮展开画法和颜色。
+   划线后可修改画法和颜色，或直接删除本次划线。
    ---------------------------------------------------------------------------- */
 .aipm-anno__toolbar {
   --aipm-toolbar-bg: #38383b;
@@ -1952,8 +1952,14 @@ button.aipm-anno__vischip:focus-visible {
 .aipm-anno__toolbar > button svg:not([fill]) {
   fill: currentColor;
 }
+.aipm-anno__tb-draw:not([aria-pressed="true"]) .aipm-anno__tb-strike {
+  display: none;
+}
+.aipm-anno__tb-draw {
+  white-space: nowrap;
+}
 .aipm-anno__toolbar > button:hover,
-.aipm-anno__toolbar > button[aria-expanded="true"] {
+.aipm-anno__toolbar > button[aria-pressed="true"] {
   background: rgb(255 255 255 / 13%);
 }
 .aipm-anno__toolbar button:focus-visible {

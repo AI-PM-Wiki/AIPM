@@ -126,6 +126,8 @@ await checkLocalConfirmation({ directory: '/absolute/repo/meta/local-confirmatio
 
 `uv run python3 test/browser/run.py annotation_ui` 使用 ego-browser 与隔离批注服务，
 在 1280、390、320 CSS 像素宽度和明暗主题下，检查批注与评论的 12 组空列表视图。
+划词测试检查点击「划线」立即创建记录，调整画法和颜色时沿用同一条记录，
+再次点击「删除划线」将其移除。另会检查再次选中原文、为划线补充笔记和键盘操作。
 两个模式分别选择全部、公开、私有、仅本机，检查私有内容的登录入口、智能批注按钮的显示范围、
 模式切换时的独立选择与刷新后恢复全部。
 用例通过界面创建三种可见范围的评论和回复，核对筛选结果、键盘排序、卡片边框、

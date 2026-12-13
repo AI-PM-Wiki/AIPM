@@ -4,6 +4,34 @@ export async function checkSelectionToolbar({ page, site }) {
   const toolbar = '.aipm-anno__toolbar';
   const draw = '.aipm-anno__tb-draw';
   const palette = '.aipm-anno__tb-palette';
+  const local = () => page.evaluate(() => window.__aipmAnnoStore.localList(location.pathname));
+  async function checkDrawn(quote) {
+    const records = await local();
+    assert.equal(records.length, 1);
+    const [record] = records;
+    assert.equal(record.body, '');
+    assert.equal(record.visibility, 'local');
+    const state = await page.evaluate(draw => {
+      const marks = [...document.querySelectorAll('mark.aipm-anno-mark[data-group="local"]')];
+      const button = document.querySelector(draw);
+      return {
+        text: marks.map(mark => mark.textContent).join(''),
+        ids: [...new Set(marks.map(mark => mark.dataset.annoId))],
+        color: marks[0].dataset.color, style: marks[0].dataset.style,
+        label: button.innerText.trim(), pressed: button.getAttribute('aria-pressed'),
+        panel: document.querySelector('.aipm-anno').getAttribute('aria-hidden'),
+        collapsed: getSelection().isCollapsed,
+      };
+    }, draw);
+    assert.deepEqual(state, { text: quote, ids: [record.id], color: record.color, style: record.style,
+      label: '删除划线', pressed: 'true', panel: 'true', collapsed: true });
+    return record;
+  }
+  async function checkRemoved() {
+    await page.waitForSelector('mark.aipm-anno-mark[data-group="local"]', { state: 'detached' });
+    assert.deepEqual(await local(), []);
+    assert.equal(await hidden(), true);
+  }
   async function checkPalette(expanded) {
     const state = await page.evaluate(({ draw, palette }) => {
       const picker = document.querySelector(palette);
@@ -70,25 +98,45 @@ export async function checkSelectionToolbar({ page, site }) {
   ['划线', '写批注', '问助手', '取消']);
   await checkPalette(false);
   await page.click(draw);
+  const firstMark = await checkDrawn(quote);
   await checkPalette(true);
   await checkBounds(false);
-  await page.click(palette + ' .aipm-anno__tb-style.is-active');
+  await page.click(palette + ' button[data-style="both"]');
+  await page.click(palette + ' button[data-color="blue"]');
+  const changed = await checkDrawn(quote);
+  assert.deepEqual([changed.id, changed.style, changed.color], [firstMark.id, 'both', 'blue']);
   await page.click(draw);
+  await checkRemoved();
   await checkPalette(false);
-  assert.equal(await page.evaluate(() => getSelection().toString()), quote);
+  await page.evaluate(() => {
+    const node = document.querySelector('.md-content__inner p').firstChild;
+    getSelection().setBaseAndExtent(node, 2, node, 14);
+  });
+  await visible();
+  const keyboardQuote = await page.evaluate(() => getSelection().toString());
   await page.keyboard.press('Tab');
   assert.equal(await page.evaluate(selector => document.activeElement.matches(selector), draw), true);
   await page.keyboard.press('Enter');
   await checkPalette(true);
+  const keyboardMark = await checkDrawn(keyboardQuote);
+  assert.deepEqual([keyboardMark.style, keyboardMark.color], ['both', 'blue']);
+  await page.keyboard.press('ArrowDown');
   await page.keyboard.press('End');
   assert.ok(await page.evaluate(() => document.activeElement.matches('.aipm-anno__swatch:last-child')));
   await page.keyboard.press('Escape');
   await checkPalette(false);
   assert.equal(await page.evaluate(selector => document.activeElement.matches(selector), draw), true);
   assert.equal(await hidden(), false);
+  await page.keyboard.press('Enter');
+  await checkRemoved();
+
+  await page.evaluate(() => {
+    const node = document.querySelector('.md-content__inner p').firstChild;
+    getSelection().setBaseAndExtent(node, 2, node, 12);
+  });
+  await visible();
   await page.keyboard.press('Escape');
   assert.equal(await hidden(), true);
-
   const before = await page.evaluate(() => getSelection().toString());
   await page.keyboard.down('Shift');
   await page.keyboard.press('ArrowRight');
@@ -100,6 +148,31 @@ export async function checkSelectionToolbar({ page, site }) {
   await page.click('.aipm-anno__tb-cancel');
   assert.equal(await hidden(), true);
   assert.equal(await page.evaluate(() => getSelection().isCollapsed), true);
+
+  await page.evaluate(() => getSelection().selectAllChildren(document.querySelector('.md-content__inner p strong')));
+  await visible();
+  await page.click(draw);
+  const saved = await local();
+  await page.click('.aipm-anno__tb-annotate');
+  const editor = 'form[data-editor="edit"]';
+  await page.waitForSelector(editor, { state: 'visible' });
+  await page.fill(editor + ' textarea', '给划线添加笔记');
+  await page.click(editor + ' button[type="submit"]');
+  const updated = await local();
+  assert.equal(updated.length, 1);
+  assert.equal(updated[0].id, saved[0].id);
+  assert.equal(updated[0].body, '给划线添加笔记');
+  await page.waitForFunction(() => !document.querySelector('.aipm-anno').getAnimations().length);
+  await page.evaluate(() => getSelection().selectAllChildren(document.querySelector('mark.aipm-anno-mark')));
+  await visible();
+  assert.equal(await page.evaluate(selector => document.querySelector(selector).innerText.trim(), draw), '划线');
+  await page.click('.aipm-anno__tb-cancel');
+  await page.click('.aipm-anno__item button[data-action="options"]');
+  await page.click('.aipm-anno__toolmenu:popover-open button[data-action="delete"]');
+  await page.click('.aipm-anno__delete-confirm');
+  await checkRemoved();
+  await page.click('.aipm-anno__close');
+  await page.waitForFunction(() => !document.querySelector('.aipm-anno').getAnimations().length);
 
   await motion('reduce');
   await width(320);
@@ -127,11 +200,13 @@ export async function checkSelectionToolbar({ page, site }) {
   }, toolbar);
   assert.equal(result.inside, true);
   assert.equal(result.animation, 'none');
+  const touchQuote = await page.evaluate(() => getSelection().toString());
   await page.click(draw);
+  await checkDrawn(touchQuote);
   await checkPalette(true);
   await checkBounds(false);
-  await page.evaluate(() => getSelection().removeAllRanges());
-  await page.waitForSelector(toolbar, { state: 'hidden' });
+  await page.click(draw);
+  await checkRemoved();
   await checkPalette(false);
   await page.evaluate(() => new Promise(resolve => {
     const rect = document.querySelector('.md-content__inner p').getBoundingClientRect();
@@ -148,6 +223,15 @@ export async function checkSelectionToolbar({ page, site }) {
   await page.click(draw);
   await checkBounds(true);
   await page.click('.aipm-anno__tb-cancel');
+  assert.equal((await local()).length, 1);
+  await page.evaluate(() => {
+    const mark = document.querySelector('mark.aipm-anno-mark');
+    getSelection().selectAllChildren(mark);
+  });
+  await visible();
+  await checkPalette(true);
+  await page.click(draw);
+  await checkRemoved();
   const initialScroll = await page.evaluate(() => window.scrollY);
   await page.evaluate(() => {
     const node = document.querySelector('.md-content__inner p').firstChild;

@@ -1371,23 +1371,26 @@ class TestUiRoundFour(unittest.TestCase):
         for label in ("划线", "写批注", "问助手", "取消"):
             self.assertIn(label + "</button>", bar)
 
-    def test_picking_a_colour_highlights_without_opening_the_editor(self):
-        """选色 = 当场落这条高亮:不开面板,也不要一个字。"""
-        handler = self.js[self.js.index('toolbar.addEventListener("click"') :]
-        handler = handler[: handler.index("\n  /*")]
-        swatch_branch = handler[handler.index('closest(".aipm-anno__swatch")') :]
-        swatch_branch = swatch_branch[: swatch_branch.index("return;")]
-        self.assertIn("quickHighlight()", swatch_branch)
-        self.assertIn("store.setLastColor(activeColor)", swatch_branch)
-        self.assertNotIn("startCreate()", swatch_branch)
-        self.assertNotIn("beginEditor", swatch_branch)
+    def test_palette_changes_the_same_highlight(self):
+        handler = _block(self.js, 'toolbar.addEventListener("click"')
+        self.assertIn("quickHighlight()", _block(handler, "if (drawButton.contains(e.target))"))
+        self.assertEqual(handler.count("quickHighlight()"), 1)
+        self.assertIn("store.setLastColor(activeColor)", handler)
+        self.assertIn("updateHighlight({ color: activeColor })", handler)
+        self.assertIn("updateHighlight({ style: activeStyle })", handler)
+        update = _block(self.js, "function updateHighlight(")
+        self.assertIn("selection.highlight.then(", update)
+        self.assertIn("patchAnnotation(anno, patch)", update)
 
-    def test_quick_highlight_lands_an_empty_body_annotation(self):
-        """纯高亮没有文字,这是服务端明确允许的(annotations.ts 的 allowEmpty),
-        所以这条路没有绕开任何校验。"""
+    def test_draw_immediately_creates_or_removes_one_empty_annotation(self):
         fn = _block(self.js, "function quickHighlight()")
-        self.assertIn('submitAnnotation(selectors, "", visibility, false)', fn)
-        self.assertIn("hideToolbar()", fn)
+        self.assertIn('submitAnnotation(selection.selectors, "", visibility, false,', fn)
+        self.assertIn('setPalette(true, false)', fn)
+        self.assertIn("removeAnnotation(anno)", _block(fn, "if (selection.highlight)"))
+        guard = _block(self.js, "function editableHighlight(")
+        for check in ("!canEdit(anno)", "isShadow(anno)", "anno.body", "repliesOf(anno)",
+                      'anno.origin === "smart"', "isPageComment(anno)"):
+            self.assertIn(check, guard)
         self.assertNotIn("beginEditor", fn)
         self.assertNotIn("openPanel", fn)
         for vis in ("public", "private", "local"):
@@ -2799,15 +2802,13 @@ class TestTheFloatingToolbarNeverStrands(unittest.TestCase):
         # 反过来:重新锚定读的是**活着的**正文选区,不是工具条那份 pendingSelection
         self.assertIn("selectionInContent()", _block(self.js, "function reanchor("))
 
-    # ---- 落完的那一笔:不能原地弹回来 ----
-
-    def test_the_quick_highlight_drops_the_selection(self):
-        """挑完颜色它还赖着不走:落高亮要往正文里插 <mark>,而选区就在被插的节点
-        之间 —— DOM 一变,浏览器再报一次 selectionchange,handler 又把工具条摆回
-        同一个位置。撤掉选区,这条回路才断;留着的话顺手再点一下还会叠出第二条。"""
+    def test_the_quick_highlight_keeps_the_controls_after_clearing_selection(self):
         fn = _block(self.js, "function quickHighlight()")
-        self.assertIn("hideToolbar()", fn)
         self.assertIn("clearSelection()", fn)
+        self.assertIn("selection.highlight = submitAnnotation(", fn)
+        handler = _block(self.js, 'document.addEventListener("selectionchange"')
+        self.assertLess(handler.index("pendingSelection.highlight"), handler.index("hideToolbar()"))
+        self.assertIn("selection.isCollapsed", handler)
         helper = _block(self.js, "function clearSelection()")
         self.assertIn("removeAllRanges()", helper)
 
