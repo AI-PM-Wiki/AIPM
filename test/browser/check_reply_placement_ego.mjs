@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { readFile, writeFile } from 'node:fs/promises';
+import { waitForEditorLayout } from './editor_input_trace.mjs';
 
 export async function checkReplyPlacement({ directory, taskSpace, spaceId }) {
   const config = JSON.parse(await readFile(`${directory}/runtime-config.json`, 'utf8'));
@@ -131,6 +132,8 @@ export async function checkReplyPlacement({ directory, taskSpace, spaceId }) {
           await page.click(`${card} .aipm-anno__replies-fold`);
         }
         const trigger = target ? `${card} [data-reply-id="${target.id}"] .aipm-anno__reply-tools > button[data-action="options"]` : rootTrigger;
+        const layout = await waitForEditorLayout(page, trigger);
+        assert.ok(layout.ready, '回复菜单按钮位置未稳定');
         await page.click(trigger);
         await page.click(`${menu} button[data-action="reply"]`);
         await page.waitForSelector(`${form} textarea`, { state: 'visible' });
