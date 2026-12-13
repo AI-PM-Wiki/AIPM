@@ -562,13 +562,13 @@
   toolbar.setAttribute("aria-label", "选中文本操作");
   toolbar.innerHTML =
     '<button type="button" class="aipm-anno__tb-draw" aria-expanded="false" aria-controls="aipm-anno-palette">' +
-    '<svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 17 11 3h2l6 14M7.5 12h9M3 21h18"/></svg>划线</button>' +
+    '<svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 17 11 3h2l6 14M7.5 12h9M3 21h18"/><path class="aipm-anno__tb-strike" d="M3 3 21 21"/></svg>划线</button>' +
     '<button type="button" class="aipm-anno__tb-annotate">' + ICON.pen + '写批注</button>' +
     '<button type="button" class="aipm-anno__tb-ask">' + ICON.ask + '问助手</button>' +
     '<button type="button" class="aipm-anno__tb-cancel">' + ICON.close + '取消</button>' +
     '<div id="aipm-anno-palette" class="aipm-anno__tb-palette" hidden>' +
     '<div class="aipm-anno__tb-styles" role="group" aria-label="画法">' + styleHtml() + '</div>' +
-    '<div class="aipm-anno__tb-colors" role="group" aria-label="选择颜色完成划线">' + swatchHtml() + '</div>' +
+    '<div class="aipm-anno__tb-colors" role="group" aria-label="划线颜色">' + swatchHtml() + '</div>' +
     '</div>';
   document.body.appendChild(toolbar);
   var drawButton = toolbar.querySelector(".aipm-anno__tb-draw");
@@ -950,7 +950,7 @@
   var localList = [];
   var resolved = {}; // annoId → Range
   var positions = new Map();
-  var pendingSelection = null; // 工具条当前对应的选区 {range, selectors}
+  var pendingSelection = null;
   /* 开始写批注时把选区**锁定**一份到这里。工具条一收起(点「批注」就会收起,
      而且收起的同一步会把 pendingSelection 置空),待提交的这条批注就再没有
      选区可用了 —— 之前因此永远走到「先在正文里选中一段话」这句提示上,
@@ -2700,6 +2700,9 @@
 
   /** 悬浮窗上的选中态:画法、颜色各一组。 */
   function syncToolbar() {
+    var marked = !!pendingSelection.highlight;
+    drawButton.setAttribute("aria-pressed", String(marked));
+    drawButton.lastChild.nodeValue = marked ? "删除划线" : "划线";
     palette.querySelectorAll("button").forEach(function (button) {
       var style = button.getAttribute("data-style");
       var active = style ? style === activeStyle : button.getAttribute("data-color") === activeColor;
@@ -2725,7 +2728,15 @@
   function showToolbar(range) {
     var rect = range.getBoundingClientRect();
     if (rect.width === 0 && rect.height === 0) return;
-    pendingSelection = { range: range, selectors: computeSelectors(range) };
+    var quote = range.toString();
+    var selectors = computeSelectors(range);
+    var existing = selectedHighlight(range, selectors, quote);
+    pendingSelection = { range: range, selectors: selectors, quote: quote,
+      highlight: existing ? Promise.resolve(existing.id) : null };
+    if (existing) {
+      activeColor = existing.color;
+      activeStyle = styleOf(existing);
+    }
     syncToolbar();
     toolbar.hidden = false;
     var tw = toolbar.offsetWidth;
@@ -2745,6 +2756,7 @@
     toolbar.style.setProperty("--aipm-anno-tip", center - left + "px");
     toolbar.style.left = left + "px";
     toolbar.style.top = top + "px";
+    if (existing) setPalette(true, false);
   }
 
   var selectionPointer = null;
@@ -2761,17 +2773,7 @@
     pendingSelection = null;
   }
 
-  /**
-   * 收工具条的**同时**把正文选区撤掉。
-   *
-   * 光 hideToolbar() 挡不住它在原地弹回来:划词那一步的收尾是往正文里插一层
-   * 高亮 <mark>,而选区就在被插的那几个节点之间 —— DOM 一变,浏览器会再报一次
-   * selectionchange,选中范围还在正文里,handler 于是又把工具条摆回同一个位置。
-   * 用户看到的「挑完颜色它还赖着不走」就是这条回路。
-   *
-   * 只在动作**已经落地**的地方用(落高亮、开面板);滚页面收工具条时绝不能撤选区,
-   * 「重新锚定」靠的就是手里那份还活着的正文选区。
-   */
+  /** 绘制之前清除浏览器选区，工具条通过记录 id 管理后续操作。 */
   function clearSelection() {
     var sel = window.getSelection();
     if (sel && sel.removeAllRanges) sel.removeAllRanges();
@@ -2791,8 +2793,9 @@
   }
 
   document.addEventListener("selectionchange", function () {
-    hideToolbar();
     var selection = window.getSelection();
+    if (pendingSelection && pendingSelection.highlight && selection && selection.isCollapsed) return;
+    hideToolbar();
     if (locked() || !selection || selection.isCollapsed) return;
     selectionChanged = true;
     scheduleToolbar();
@@ -2800,8 +2803,8 @@
 
   document.addEventListener("pointerdown", function (e) {
     if (!e.isPrimary || e.button !== 0 || toolbar.contains(e.target)) return;
-    if (!contentRoot().contains(e.target)) return;
     hideToolbar();
+    if (!contentRoot().contains(e.target)) return;
     selectionPointer = e.pointerId;
   }, true);
 
@@ -2836,7 +2839,7 @@
   });
 
   toolbar.addEventListener("keydown", function (e) {
-    if (e.target === drawButton && (e.key === "ArrowDown" || e.key === "ArrowUp")) {
+    if (e.target === drawButton && pendingSelection?.highlight && (e.key === "ArrowDown" || e.key === "ArrowUp")) {
       e.preventDefault();
       setPalette(true, true);
       return;
@@ -2864,8 +2867,9 @@
     if (e.target && e.target.closest && e.target.closest("button")) e.preventDefault();
   });
   toolbar.addEventListener("click", function (e) {
+    if (!pendingSelection) return;
     if (drawButton.contains(e.target)) {
-      setPalette(palette.hidden, e.detail === 0);
+      quickHighlight();
       return;
     }
     if (e.target.closest(".aipm-anno__tb-cancel")) {
@@ -2875,20 +2879,23 @@
     }
     var style = e.target.closest(".aipm-anno__tb-style");
     if (style) {
+      if (activeStyle === style.dataset.style) return;
       activeStyle = style.getAttribute("data-style");
       store.setPrefs({ lastStyle: activeStyle });
-      syncToolbar();
+      updateHighlight({ style: activeStyle });
       return;
     }
     var swatch = e.target.closest(".aipm-anno__swatch");
     if (swatch) {
+      if (activeColor === swatch.dataset.color) return;
       activeColor = swatch.getAttribute("data-color");
       store.setLastColor(activeColor);
-      quickHighlight();
+      updateHighlight({ color: activeColor });
       return;
     }
     if (e.target.closest(".aipm-anno__tb-annotate")) {
-      startCreate();
+      if (pendingSelection.highlight) editHighlight(pendingSelection);
+      else startCreate();
       return;
     }
     if (e.target.closest(".aipm-anno__tb-ask")) {
@@ -3493,7 +3500,7 @@
     if (!pendingSelection) return;
     composerSelection = {
       selectors: pendingSelection.selectors,
-      quote: pendingSelection.range.toString()
+      quote: pendingSelection.quote
     };
     /* 在「评论」视图里划词加批注:先把视图切回「批注」。否则这条新建的批注落在
        一个只列整页评论的列表里 —— 卡片会被筛掉,用户看到的就是「点了没反应」。 */
@@ -3501,26 +3508,87 @@
     beginEditor({ kind: "create", quote: composerSelection.quote });
   }
 
-  /**
-   * 划词之后直接挑了个颜色:当场落一条**只有高亮、没有文字**的批注。不开面板,
-   * 也不要用户输一个字 —— 「把这段划出来」本身就是完整的动作。
-   *
-   * 正文为空是服务端明确允许的(见 annotations.ts 的 normalizeBody:智能高亮落的
-   * 就是这种批注),所以这条路没有绕开任何校验。想给这段配文字的人走笔那条路
-   * (startCreate → 编辑卡),落库前还能改颜色、改范围。
-   */
+  /** 工具栏只允许直接删除本人没有笔记、回复的手动划线。 */
+  function editableHighlight(id) {
+    var anno = annoById(id);
+    if (!anno || anno.page !== pagePath() || !canEdit(anno) || isShadow(anno) ||
+        anno.origin === "smart" || anno.body || repliesOf(anno) || isPageComment(anno)) return null;
+    return anno;
+  }
+
+  function selectedHighlight(range, selectors, quote) {
+    var position = selectors.find(function (s) { return s.type === "TextPositionSelector"; });
+    var marks = contentRoot().querySelectorAll('mark.aipm-anno-mark[tabindex="0"]');
+    for (var i = 0; i < marks.length; i++) {
+      if (!range.intersectsNode(marks[i])) continue;
+      var id = marks[i].dataset.annoId;
+      var pos = positions.get(id);
+      if (position && (!pos || pos.start !== position.start || pos.end !== position.end)) continue;
+      if (!position && !range.isPointInRange(marks[i].firstChild, 0)) continue;
+      var anno = editableHighlight(id);
+      if (anno && quoteOf(anno) === quote) return anno;
+    }
+    return null;
+  }
+
   function quickHighlight() {
-    if (!pendingSelection) return;
-    var selectors = pendingSelection.selectors;
+    var selection = pendingSelection;
+    clearSelection();
+    if (selection.highlight) {
+      hideToolbar();
+      selection.highlight.then(function (id) {
+        var anno = editableHighlight(id);
+        if (anno) removeAnnotation(anno);
+      });
+      return;
+    }
+    showInAnnotations();
     var visibility = defaultVisibility();
-    hideToolbar();
-    /* 这一条是**已经完成**的动作,选区留着只会把工具条再招回来(见 clearSelection),
-       顺手点第二下的人还会在同一段上叠出第二条。 */
+    var requestId;
+    if (visibility !== "local") {
+      requestId = store.uid();
+      /* 服务端确认前先在原文显示本次划线。 */
+      markRange(selection.range, {
+        id: requestId, visibility: visibility, author: meAuthor(), color: activeColor, style: activeStyle
+      }, collectTextNodes(contentRoot())).forEach(function (mark) {
+        mark.setAttribute("aria-busy", "true");
+        mark.tabIndex = -1;
+      });
+    }
+    selection.highlight = submitAnnotation(selection.selectors, "", visibility, false,
+      activeColor, activeStyle, requestId).then(function (result) {
+      if (result.ok) return result.id;
+      if (selection === pendingSelection) hideToolbar();
+      if (visibility !== "local" && currentPage === pagePath()) {
+        applyAll();
+        syncGroupVisibility();
+      }
+      return null;
+    });
+    syncToolbar();
+    setPalette(true, false);
+  }
+
+  /** 创建、连续修改和删除共用同一条记录，按点击顺序提交。 */
+  function updateHighlight(patch) {
+    var selection = pendingSelection;
+    clearSelection();
+    syncToolbar();
+    selection.highlight = selection.highlight.then(async function (id) {
+      var anno = editableHighlight(id);
+      if (!anno) return null;
+      var ok = await patchAnnotation(anno, patch);
+      if (!ok && selection === pendingSelection) hideToolbar();
+      return id;
+    });
+  }
+
+  async function editHighlight(selection) {
+    var anno = editableHighlight(await selection.highlight);
+    if (selection !== pendingSelection || !anno) return;
     clearSelection();
     showInAnnotations();
-    /* 落上了就落上了,不再弹一条「已高亮 · 仅本机」的道贺:高亮当场画在正文里,
-       看得见,那句话只是把视线从被划的那段拉到屏幕底下去。 */
-    submitAnnotation(selectors, "", visibility, false);
+    startEdit(anno);
   }
 
   /* ================================================================
@@ -3570,7 +3638,7 @@
         : ctxItem.forSelection({
             page: pagePath(),
             title: pageTitle(),
-            quote: pendingSelection.range.toString(),
+            quote: pendingSelection.quote,
             selectors: pendingSelection.selectors
           });
     hideToolbar();
@@ -3929,7 +3997,7 @@
     }
     if (visibility === "local") {
       setBusy(true);
-      submitAnnotation(selectors, body, visibility, isPage, undefined, undefined, undefined, true)
+      submitAnnotation(selectors, body, visibility, isPage)
         .then(function (result) {
           setBusy(false);
           if (result.ok) {
@@ -3978,7 +4046,7 @@
     render();
     setBusy(true);
     submitAnnotation(
-      selectors, body, visibility, isPage, draft.color, draft.style, draft.requestId, true
+      selectors, body, visibility, isPage, draft.color, draft.style, draft.requestId
     ).then(function (result) {
       setBusy(false);
       if (result.ok) {
@@ -4080,7 +4148,7 @@
    * color / style 不给时用面板当前选中的那一对(手写批注走的就是这条路);
    * Agent 建议那条路把它们显式带进来 —— 颜色是那条建议的一部分。
    */
-  function submitAnnotation(selectors, body, visibility, pageScope, color, style, requestId, detailed) {
+  function submitAnnotation(selectors, body, visibility, pageScope, color, style, requestId) {
     var page = pagePath();
     var now = new Date().toISOString();
     var annoColor = colorOf(color);
@@ -4107,16 +4175,16 @@
         store.localAdd(anno);
       } catch (err) {
         setHint(err.message);
-        return Promise.resolve(detailed ? { ok: false, code: "write_failed" } : false);
+        return Promise.resolve({ ok: false, code: "write_failed" });
       }
       revealVisibility(pageScope ? "comments" : "annotations", visibility);
       refreshLocal();
-      return Promise.resolve(detailed ? { ok: true } : true);
+      return Promise.resolve({ ok: true, id: anno.id });
     }
 
     if (!auth || !auth.token()) {
       setHint("登录已过期,请重新登录。");
-      return Promise.resolve(detailed ? { ok: false, code: "write_failed" } : false);
+      return Promise.resolve({ ok: false, code: "write_failed" });
     }
     var token = auth.token();
     var payload = {
@@ -4135,17 +4203,16 @@
       .then(function (res) {
         if (res.status === 401) {
           setHint("登录已过期,请重新登录。");
-          return detailed ? { ok: false, code: "write_failed" } : false;
+          return { ok: false, code: "write_failed" };
         }
         if (res.outcome !== "succeeded") {
           setHint(serverFailText("保存失败", res));
-          if (detailed) return { ok: false, code: res.outcome === "unknown" ? "unknown" : "write_failed" };
-          return false;
+          return { ok: false, code: res.outcome === "unknown" ? "unknown" : "write_failed" };
         }
         revealVisibility(pageScope ? "comments" : "annotations", visibility);
         invalidate();
         return ensureAnnotationsLoaded().then(function () {
-          return detailed ? { ok: true } : true;
+          return { ok: true, id: res.body.annotation.id };
         });
       });
   }
@@ -4990,7 +5057,7 @@
       composerSelection !== null
         ? composerSelection
         : pendingSelection !== null
-          ? { selectors: pendingSelection.selectors, quote: pendingSelection.range.toString() }
+          ? { selectors: pendingSelection.selectors, quote: pendingSelection.quote }
           : null;
     var editing = editorDraft && editorDraft.kind === "edit";
     return {
@@ -5097,7 +5164,7 @@
       submitAnnotation(
         current.selectors || [], current.body, current.visibility,
         current.scope === "page", current.color, current.style,
-        current.requestId, true
+        current.requestId
       ).then(function (result) {
         restoringDraft = false;
         setBusy(false);

@@ -98,6 +98,35 @@ export async function checkAnnotationUi(configPath, phase) {
     await page.waitForFunction(text => [...document.querySelectorAll('.aipm-anno__reply-body')]
       .some(node => node.textContent.includes(text)), text);
   }
+  async function checkQuickHighlight(visibility) {
+    const draw = '.aipm-anno__tb-draw';
+    const mark = 'mark.aipm-anno-mark[data-group="' + visibility + '"]:not([aria-busy])';
+    const quote = await page.evaluate(() => {
+      const node = document.querySelector('.md-content__inner p strong');
+      getSelection().selectAllChildren(node);
+      return node.textContent;
+    });
+    await page.waitForSelector(draw, { state: 'visible' });
+    await page.click(draw);
+    await page.waitForSelector(mark, { state: 'visible' });
+    assert.equal(await page.evaluate(selector => document.querySelector(selector).textContent, mark), quote);
+    const id = await page.evaluate(selector => document.querySelector(selector).dataset.annoId, mark);
+    const palette = '.aipm-anno__tb-palette';
+    const color = visibility === 'private' ? 'green' : 'pink';
+    const style = visibility === 'private' ? 'highlight' : 'underline';
+    await page.click(palette + ' button[data-style="' + style + '"]');
+    await page.click(palette + ' button[data-color="' + color + '"]');
+    await page.waitForFunction(({ mark, color, style }) => {
+      const node = document.querySelector(mark);
+      return node && node.dataset.color === color && node.dataset.style === style;
+    }, { mark, color, style });
+    assert.deepEqual(await page.evaluate(() => [...document.querySelectorAll('.aipm-anno__item')]
+      .map(card => card.dataset.annoId)), [id]);
+    await page.click(draw);
+    await page.waitForSelector(mark, { state: 'detached' });
+    assert.equal(await page.evaluate(() => document.querySelectorAll('.aipm-anno__item').length), 0);
+    await open('评论');
+  }
   async function verifyUsernames(login) {
     const names = await page.evaluate(() => [...document.querySelectorAll(
       '.aipm-anno__cname, .aipm-anno__iname, .aipm-anno__reply-who')]
@@ -195,6 +224,7 @@ export async function checkAnnotationUi(configPath, phase) {
       assert.equal(await page.evaluate(() => document.querySelectorAll('.aipm-anno__foldall button').length), 2);
       await verifyUsernames(session.user.login);
       if (visibility !== 'local') {
+        await checkQuickHighlight(visibility);
         const records = await page.evaluate(async api => {
           const response = await fetch(api + '/api/annotations?page=/ai/rag/&scope=mine', {
             headers: { Authorization: 'Bearer ' + window.__aipmAnnoAuth.token() },

@@ -67,7 +67,7 @@ class SmartAnnotationCase(unittest.TestCase):
             selection.addRange(range);
         }""")
         self.page.locator('.aipm-anno__tb-draw').click()
-        self.page.locator('.aipm-anno__toolbar button[data-color="yellow"]').click()
+        expect(self.page.locator('.aipm-anno__tb-draw')).to_have_text('删除划线')
         manual = self.page.evaluate("() => window.__aipmAnnoStore.localList(location.pathname)[0]")
         self.assertNotIn("origin", manual)
         manual_marks = self.page.locator(f'mark.aipm-anno-mark[data-anno-id="{manual["id"]}"]')
