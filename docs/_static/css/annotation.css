@@ -1869,10 +1869,7 @@ button.aipm-anno__vischip:focus-visible {
 
 /* ----------------------------------------------------------------------------
    8. 选中工具条(浮在正文上,层级高于面板)
-   划词之后就一行:画法 / 颜色 / 写批注 / 收起。挑颜色即落这条高亮(不写字),
-   挑笔才开编辑卡写字 —— 可见范围归编辑卡管,不在这条上问。
-   宽度:3 画法 + 5 色 + 2 图标 ≈ 346px(Material 的根字号是 20px,1rem 不是 16px),
-   桌面与平板都够;窄屏靠文件末尾那条媒体查询缩尺寸,不换行。
+   画法、颜色、写批注、问助手和取消保持在同一行。
    ---------------------------------------------------------------------------- */
 .aipm-anno__toolbar {
   position: fixed;
@@ -1888,6 +1885,20 @@ button.aipm-anno__vischip:focus-visible {
 }
 .aipm-anno__toolbar[hidden] {
   display: none;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .aipm-anno__toolbar {
+    animation: aipm-anno-toolbar-in 150ms cubic-bezier(.2, .8, .2, 1);
+  }
+  .aipm-anno__toolbar.is-below {
+    --aipm-anno-toolbar-offset: -6px;
+  }
+}
+@keyframes aipm-anno-toolbar-in {
+  from {
+    opacity: 0;
+    transform: translateY(var(--aipm-anno-toolbar-offset, 6px));
+  }
 }
 .aipm-anno__tb-group {
   display: flex;
@@ -1973,8 +1984,6 @@ button.aipm-anno__vischip:focus-visible {
   fill: currentColor;
 }
 
-/* 窄屏:一行是这一版的要求,所以收的是尺寸。320px 的屏留给工具条的就 304px,
-   按桌面那套尺寸量出来约 346px —— 缩到 1.4rem/1.1rem 之后约 295px,放得下。 */
 @media screen and (max-width: 30em) {
   .aipm-anno__toolbar {
     gap: .1rem;
@@ -1993,6 +2002,12 @@ button.aipm-anno__vischip:focus-visible {
   }
   .aipm-anno__tb-sep {
     margin: 0 .1rem;
+  }
+}
+@media screen and (max-width: 21.25em) {
+  .aipm-anno__toolbar,
+  .aipm-anno__tb-group {
+    gap: 0;
   }
 }
 
