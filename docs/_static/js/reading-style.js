@@ -145,6 +145,7 @@
           <label><input type="radio" name="width" value="standard"><span>标准</span></label>
           <label><input type="radio" name="width" value="wide"><span>宽阔</span></label>
         </div></div>
+        <div class="aipm-reading-sidebars" role="group" aria-label="正文布局"></div>
         <div class="aipm-reading-style__row" role="group" aria-label="首行样式"><span>首行样式</span><div class="aipm-reading-style__options">
           <label><input type="radio" name="indent" value="none"><span>首行顶格</span></label>
           <label><input type="radio" name="indent" value="first"><span>首行缩进</span></label>
@@ -227,6 +228,8 @@
   panel.querySelector("#aipm-settings-scheme").addEventListener("change", (event) => setScheme(event.target.value));
   panel.querySelector(".aipm-reading-style__reset").addEventListener("click", () => {
     settings = { ...defaults };
+    plugin?.setAllVisibility(true, true);
+    syncSidebars();
     save();
     setScheme("auto");
   });
@@ -293,6 +296,7 @@
     panel.querySelector(".aipm-reading-style__preview-scroll").scrollTop = 0;
   };
   const motion = matchMedia("(prefers-reduced-motion: reduce)");
+  let readingAnchor = null;
   let closing = false;
   const close = async (animate = true) => {
     if (!panel.open || closing) return;
@@ -307,6 +311,11 @@
     panel.close();
     restoreDiagrams();
     root.classList.remove("aipm-settings-open");
+    if (animate && readingAnchor && readingAnchor.article.clientWidth !== readingAnchor.width) {
+      const after = readingAnchor.caret.getClientRect();
+      if (after) window.scrollBy({ top: after.top - readingAnchor.top, behavior: "instant" });
+    }
+    readingAnchor = null;
     entry.setAttribute("aria-expanded", "false");
     panel.querySelector(".aipm-reading-style__window").getAnimations().forEach((animation) => animation.cancel());
     delete panel.dataset.closing;
@@ -314,6 +323,8 @@
     if (animate) entry.focus({ preventScroll: true });
   };
   entry.addEventListener("click", () => {
+    readingAnchor = readingPosition();
+    syncSidebars();
     refreshPreview();
     syncScheme();
     panel.showModal();
@@ -352,82 +363,62 @@
       if (media !== document.body.dataset.mdColorMedia) setScheme(schemeForMedia(media));
     }
   });
-  const sidebarTools = document.createElement("div");
-  sidebarTools.className = "aipm-reading-sidebars";
-  sidebarTools.setAttribute("role", "group");
-  sidebarTools.setAttribute("aria-label", "正文布局");
-
-  // 正文重新换行时，保持页头下方正在阅读的文字位置。
+  // 在设置面板遮住正文之前记录当前阅读位置。
   const readingPosition = () => {
     if (!window.scrollY) return null;
     const article = document.querySelector(".md-content__inner");
     const bounds = article.getBoundingClientRect();
     const top = document.querySelector(".md-header").getBoundingClientRect().bottom;
     const caret = document.caretPositionFromPoint?.(bounds.left + 32, top + 32);
-    return caret && article.contains(caret.offsetNode) ? caret : null;
+    const rect = caret?.getClientRect();
+    if (!rect || !article.contains(caret.offsetNode)) return null;
+    return { article, caret, top: rect.top, width: article.clientWidth };
   };
 
-  const sidebarButton = (type, label, key, minWidth, setVisible) => {
+  const sidebarTools = panel.querySelector(".aipm-reading-sidebars");
+  const sidebarSwitch = (type, label, minWidth, setVisible) => {
     const media = matchMedia(`screen and (min-width: ${minWidth})`);
     const button = document.createElement("button");
     button.type = "button";
     button.dataset.sidebar = type;
-    button.setAttribute("aria-keyshortcuts", key);
-    button.innerHTML = `<svg viewBox="0 0 24 24" aria-hidden="true">
+    button.setAttribute("role", "switch");
+    button.innerHTML = `<svg class="aipm-reading-style__icon" viewBox="0 0 24 24" aria-hidden="true">
       <rect x="2.5" y="4" width="19" height="16" rx="2.5"/>
       <path class="aipm-reading-sidebars__pane" d="M5 4h3.5v16H5a2.5 2.5 0 0 1-2.5-2.5v-11A2.5 2.5 0 0 1 5 4Z"/>
       <path d="M8.5 4v16"/>
-      <path class="aipm-reading-sidebars__arrow" d="m16.5 9-3 3 3 3"/>
-    </svg>`;
+    </svg>${label}<span aria-hidden="true"></span>`;
     sidebarTools.append(button);
-    let sidebar;
     const sync = () => {
-      button.hidden = !media.matches || !sidebar;
-      if (button.hidden) return;
-      const expanded = sidebar.getClientRects().length > 0;
-      const action = (expanded ? "收起" : "展开") + label;
-      button.setAttribute("aria-expanded", String(expanded));
-      button.setAttribute("aria-label", action);
-      button.title = `${action}（${key}）`;
+      const sidebar = document.querySelector(`.md-sidebar[data-md-type="${type}"]:not([hidden])`);
+      button.hidden = !media.matches || !sidebar || (type === "toc" && !sidebar.querySelector('[data-md-component="toc"]'));
+      if (button.hidden) {
+        button.removeAttribute("aria-controls");
+        return;
+      }
+      sidebar.id ||= `aipm-sidebar-${type}`;
+      button.setAttribute("aria-controls", sidebar.id);
+      button.setAttribute("aria-checked", String(sidebar.getClientRects().length > 0));
     };
     button.addEventListener("click", () => {
-      const caret = readingPosition();
-      const before = caret?.getClientRect();
-      setVisible(!sidebar.getClientRects().length);
-      sync();
-      const after = caret?.getClientRect();
-      if (before && after && after.top !== before.top) {
-        window.scrollBy({ top: after.top - before.top, behavior: "instant" });
-      }
+      setVisible(button.getAttribute("aria-checked") !== "true");
+      syncSidebars();
     });
-    // MkDocs 快捷键也会改变侧栏的显示状态。
-    const observer = new ResizeObserver(sync);
     media.addEventListener("change", sync);
-    return () => {
-      observer.disconnect();
-      sidebar = document.querySelector(`.md-sidebar[data-md-type="${type}"]:not([hidden])`);
-      if (type === "toc" && !sidebar?.querySelector('[data-md-component="toc"]')) sidebar = null;
-      if (sidebar) {
-        sidebar.id ||= `aipm-sidebar-${type}`;
-        button.setAttribute("aria-controls", sidebar.id);
-        observer.observe(sidebar);
-      } else {
-        button.removeAttribute("aria-controls");
-      }
-      sync();
-    };
+    return sync;
   };
   const plugin = window.MkdocsToggleSidebarPlugin;
   const sidebars = plugin ? [
-    sidebarButton("navigation", "章节导航", "M", "76.25em", plugin.setNavigationVisibility),
-    sidebarButton("toc", "文章目录", "T", "60em", plugin.setTocVisibility),
+    sidebarSwitch("navigation", "章节导航", "76.25em", plugin.setNavigationVisibility),
+    sidebarSwitch("toc", "文章目录", "60em", plugin.setTocVisibility),
   ] : [];
+  const syncSidebars = () => {
+    for (const syncSidebar of sidebars) syncSidebar();
+  };
   const attach = () => {
     close(false);
     const search = document.querySelector('.md-header__inner > label[for="__search"]');
     if (!search) return;
-    search.before(sidebarTools, entry);
-    for (const attachSidebar of sidebars) attachSidebar();
+    search.before(entry);
     syncScheme();
   };
   attach();

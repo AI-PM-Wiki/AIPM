@@ -26,62 +26,8 @@ html.aipm-settings-open { overflow: hidden; overflow-anchor: none; scrollbar-gut
   display: none;
 }
 
-.aipm-reading-sidebars {
-  display: inline-flex;
-  flex: none;
-  align-items: center;
-  gap: 2px;
-  padding: 2px;
-  border-radius: 9px;
-  background: color-mix(in srgb, var(--md-default-fg-color) 5%, transparent);
-}
-
-.aipm-reading-sidebars:not(:has(button:not([hidden]))),
-[data-md-toggle="search"]:checked ~ .md-header .aipm-reading-sidebars,
 .md-sidebar.md-sidebar--secondary:not(:has([data-md-component="toc"])) {
   display: none;
-}
-
-.aipm-reading-sidebars button:not([hidden]) {
-  display: grid;
-  place-items: center;
-  width: 36px;
-  height: 32px;
-  padding: 0;
-  border-radius: 7px;
-  color: var(--pm-muted);
-  cursor: pointer;
-}
-
-.aipm-reading-sidebars button[aria-expanded="true"] { color: var(--pm-ink); }
-.aipm-reading-sidebars button:is(:hover, :focus-visible) {
-  color: var(--md-typeset-a-color);
-  background: var(--md-default-bg-color);
-  box-shadow: 0 1px 3px #0002;
-}
-.aipm-reading-sidebars button:focus-visible {
-  outline: 2px solid var(--md-typeset-a-color);
-  outline-offset: -2px;
-}
-.aipm-reading-sidebars svg {
-  width: 21px;
-  height: 21px;
-  fill: none;
-  stroke: currentColor;
-  stroke-width: 1.7;
-  stroke-linecap: round;
-  stroke-linejoin: round;
-}
-.aipm-reading-sidebars [data-sidebar="toc"] svg { transform: scaleX(-1); }
-.aipm-reading-sidebars__pane { stroke: none; fill: currentColor; opacity: .22; }
-[aria-expanded="false"] .aipm-reading-sidebars__pane { opacity: 0; }
-[aria-expanded="false"] .aipm-reading-sidebars__arrow {
-  transform: scaleX(-1);
-  transform-origin: 15px 12px;
-}
-
-@media (pointer: coarse) {
-  .aipm-reading-sidebars button:not([hidden]) { width: 44px; height: 44px; }
 }
 
 /* Material 根据滚动区的 offsetTop 扣除上下间距。把间距计入滚动区，
@@ -251,6 +197,41 @@ html.aipm-settings-open { overflow: hidden; overflow-anchor: none; scrollbar-gut
 
 .aipm-reading-style__row > :first-child { flex: none; }
 
+.aipm-reading-sidebars:not(:has(button:not([hidden]))) { display: none; }
+.aipm-reading-sidebars button:not([hidden]) {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  width: 100%;
+  min-height: 48px;
+  padding: 0;
+  border-radius: 8px;
+  font-size: 13px;
+}
+.aipm-reading-sidebars svg { color: var(--md-default-fg-color--light); }
+.aipm-reading-sidebars [data-sidebar="toc"] svg { transform: scaleX(-1); }
+.aipm-reading-sidebars__pane { fill: currentColor; stroke: none; opacity: .2; }
+.aipm-reading-sidebars [aria-checked="true"] svg { color: var(--md-typeset-a-color); }
+.aipm-reading-sidebars button > span {
+  width: 36px;
+  height: 22px;
+  margin-inline-start: auto;
+  padding: 3px;
+  border-radius: 999px;
+  background: var(--md-default-fg-color--lighter);
+}
+.aipm-reading-sidebars button > span::before {
+  content: "";
+  display: block;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  background: var(--md-default-bg-color);
+  box-shadow: 0 1px 3px #0003;
+}
+.aipm-reading-sidebars [aria-checked="true"] > span { background: var(--md-typeset-a-color); }
+.aipm-reading-sidebars [aria-checked="true"] > span::before { transform: translateX(14px); }
+
 .aipm-reading-style__options {
   display: flex;
   flex: none;
@@ -409,7 +390,7 @@ html.aipm-settings-open { overflow: hidden; overflow-anchor: none; scrollbar-gut
 .aipm-reading-style__preview-scroll { flex: 1; min-height: 0; padding: 0 24px 24px; overflow: auto; overscroll-behavior: contain; scrollbar-width: thin; }
 .aipm-reading-style .aipm-reading-style__preview {
   box-sizing: border-box;
-  width: 100%;
+  max-width: var(--preview-width, 100%);
   min-height: 100%;
   margin: 0 auto;
   padding: 30px 36px;
@@ -422,8 +403,23 @@ html.aipm-settings-open { overflow: hidden; overflow-anchor: none; scrollbar-gut
 }
 
 .aipm-reading-style__preview > h1 { margin-top: 0; font-size: calc(1.75rem * var(--aipm-reading-scale, 1)); }
-[data-reading-width="compact"] .aipm-reading-style__preview { max-width: 460px; }
-[data-reading-width="standard"] .aipm-reading-style__preview { max-width: 620px; }
+[data-reading-width="compact"] .aipm-reading-style__preview { --preview-width: 460px; }
+[data-reading-width="standard"] .aipm-reading-style__preview { --preview-width: 620px; }
+
+/* 预览与正文向同一侧展开。 */
+@media screen and (min-width: 60em) {
+  .aipm-reading-style__layout:has([data-sidebar]:not([hidden])) .aipm-reading-style__preview {
+    --preview-inset: max(3%, (100% - var(--preview-width, 100%)) / 2);
+    max-width: none;
+    margin-inline: var(--preview-inset);
+  }
+  .aipm-reading-style__layout:has([data-sidebar="navigation"][aria-checked="false"]:not([hidden])) .aipm-reading-style__preview {
+    margin-inline-start: calc(var(--preview-inset) / 4);
+  }
+  .aipm-reading-style__layout:has([data-sidebar="toc"][aria-checked="false"]:not([hidden])) .aipm-reading-style__preview {
+    margin-inline-end: calc(var(--preview-inset) / 4);
+  }
+}
 .aipm-reading-style__preview a { pointer-events: none; cursor: default; }
 .aipm-reading-style__preview img { max-width: 100%; height: auto; cursor: default; }
 .aipm-reading-style__preview :is(figure, pre, table) { max-width: 100%; }
@@ -442,7 +438,8 @@ html.aipm-settings-open { overflow: hidden; overflow-anchor: none; scrollbar-gut
 }
 
 @media (prefers-reduced-motion: no-preference) {
-  .aipm-reading-sidebars button,
+  .aipm-reading-sidebars button > span::before { transition: transform 140ms ease, background-color 140ms ease; }
+  .aipm-reading-sidebars button > span,
   .aipm-reading-style button,
   .aipm-reading-style select,
   .aipm-reading-style__options span {

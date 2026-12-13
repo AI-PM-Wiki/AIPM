@@ -15,7 +15,7 @@ HEADER_CONTROLS = """() => {
     return style.display !== 'none' && style.visibility !== 'hidden' && node.getBoundingClientRect().width > 0;
   };
   const selectors = ['.md-logo', 'label.md-header__button[for="__drawer"]', '.aipm-site-switcher__trigger',
-    '.aipm-reading-sidebars', '.aipm-reading-entry', '.md-search__inner', '.md-header__source',
+    '.aipm-reading-entry', '.md-search__inner', '.md-header__source',
     '.aipm-summary-entry', '.aipm-anno-entry'];
   const header = document.querySelector('.md-header').getBoundingClientRect();
   return {
@@ -111,7 +111,7 @@ class SearchCase(unittest.TestCase):
         selectors = [control["selector"] for control in controls]
         self.assertIn(".md-search__inner", selectors)
         self.assertIn(".aipm-site-switcher__trigger", selectors)
-        self.assertEqual(".aipm-reading-sidebars" in selectors, not searching)
+        self.assertIn(".aipm-reading-entry", selectors)
         for control in controls:
             self.assertGreaterEqual(control["left"], layout["header"]["left"] - .5, control)
             self.assertLessEqual(control["right"], layout["header"]["right"] + .5, control)
