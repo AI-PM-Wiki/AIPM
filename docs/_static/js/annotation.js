@@ -1679,8 +1679,21 @@
       closePop();
       if (trigger.isConnected) trigger.focus({ preventScroll: true });
     }
-    function onScroll(e) {
-      if (!pop.contains(e.target)) dismiss();
+    function position() {
+      var anchor = trigger.getBoundingClientRect();
+      var bounds = els.list.getBoundingClientRect();
+      if (anchor.bottom <= bounds.top || anchor.top >= bounds.bottom) {
+        dismiss();
+        return;
+      }
+      var left = Math.max(0, bounds.left) + 8;
+      var right = Math.min(window.innerWidth, bounds.right) - 8;
+      var rect = pop.getBoundingClientRect();
+      var x = alignEnd ? anchor.right - rect.width : anchor.left;
+      var below = anchor.bottom + 4;
+      var y = below + rect.height <= window.innerHeight - 8 ? below : anchor.top - rect.height - 4;
+      pop.style.left = Math.max(left, Math.min(x, right - rect.width)) + "px";
+      pop.style.top = Math.max(8, y) + "px";
     }
     function onFocusOut(e) {
       if (!wrap.contains(e.relatedTarget)) closePop();
@@ -1690,26 +1703,17 @@
     trigger.setAttribute("aria-expanded", "true");
     openPop = { wrap: wrap, node: pop, trigger: trigger, cleanup: function () {
       wrap.removeEventListener("focusout", onFocusOut);
-      document.removeEventListener("scroll", onScroll, true);
+      els.list.removeEventListener("scroll", position);
       window.removeEventListener("resize", dismiss);
     } };
     pop.showPopover();
-    var anchor = trigger.getBoundingClientRect();
-    var bounds = panel.getBoundingClientRect();
-    var left = Math.max(0, bounds.left) + 8;
-    var right = Math.min(window.innerWidth, bounds.right) - 8;
-    var rect = pop.getBoundingClientRect();
-    var x = alignEnd ? anchor.right - rect.width : anchor.left;
-    var below = anchor.bottom + 4;
-    var y = below + rect.height <= window.innerHeight - 8 ? below : anchor.top - rect.height - 4;
-    pop.style.left = Math.max(left, Math.min(x, right - rect.width)) + "px";
-    pop.style.top = Math.max(8, y) + "px";
     pop.addEventListener("keydown", function (e) {
       menuKeys(e, pop, dismiss);
     });
     wrap.addEventListener("focusout", onFocusOut);
-    document.addEventListener("scroll", onScroll, true);
+    els.list.addEventListener("scroll", position, { passive: true });
     window.addEventListener("resize", dismiss);
+    position();
     return dismiss;
   }
 
