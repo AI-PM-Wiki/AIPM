@@ -6,7 +6,7 @@ export async function checkAnnotationUi(configPath, phase) {
   const config = JSON.parse(await readFile(configPath, 'utf8'));
   const resultPath = `${config.directory}/results.json`;
   const result = phase === 'empty' ? { emptyViews: 0 } : JSON.parse(await readFile(resultPath, 'utf8'));
-  const task = await taskSpace(result.spaceId ?? 'annotation UI usernames 20261023');
+  const task = await taskSpace(result.spaceId ?? `Annotation filters and profiles ${new URL(config.site).port}`);
   result.spaceId = task.spaceId;
   console.log({ phase, spaceId: task.spaceId });
   const page = task.page('p1');
