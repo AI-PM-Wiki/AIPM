@@ -1337,16 +1337,28 @@
     group.className = "aipm-anno__sort-group";
     group.setAttribute("role", "radiogroup");
     group.setAttribute("aria-label", "评论排序");
-    COMMENT_SORTS.forEach(function (s) {
+    COMMENT_SORTS.forEach(function (s, index) {
       var b = document.createElement("button");
       b.type = "button";
       b.className = "aipm-anno__sort-btn";
       b.setAttribute("data-sort", s.id);
       b.textContent = s.label;
-      b.classList.toggle("is-active", prefs.commentSort === s.id);
+      var checked = prefs.commentSort === s.id;
+      b.classList.toggle("is-active", checked);
+      b.setAttribute("role", "radio");
+      b.setAttribute("aria-checked", String(checked));
+      b.tabIndex = checked ? 0 : -1;
+      b.addEventListener("keydown", function (e) {
+        var next = e.key === "ArrowRight" || e.key === "ArrowDown";
+        if (!next && e.key !== "ArrowLeft" && e.key !== "ArrowUp") return;
+        e.preventDefault();
+        var count = COMMENT_SORTS.length;
+        group.children[(index + (next ? 1 : -1) + count) % count].click();
+      });
       b.addEventListener("click", function () {
         store.setPrefs({ commentSort: s.id });
         render();
+        els.list.querySelector(".aipm-anno__sort-btn.is-active").focus({ preventScroll: true });
       });
       group.appendChild(b);
     });
@@ -1387,10 +1399,7 @@
     fold.setAttribute("data-group", key);
     fold.setAttribute("aria-expanded", collapsed ? "false" : "true");
     fold.title = collapsed ? "展开这一栏" : "折叠这一栏";
-    var caret = document.createElement("span");
-    caret.className = "aipm-anno__group-caret";
-    caret.innerHTML = ICON.caret;
-    fold.appendChild(caret);
+    fold.innerHTML = visOptionOf(key).icon;
     var label = document.createElement("span");
     label.className = "aipm-anno__group-title";
     label.textContent = groupTitle(key);
@@ -1399,6 +1408,10 @@
     num.className = "aipm-anno__group-count";
     num.textContent = String(count);
     fold.appendChild(num);
+    var caret = document.createElement("span");
+    caret.className = "aipm-anno__group-caret";
+    caret.innerHTML = ICON.caret;
+    fold.appendChild(caret);
     head.appendChild(fold);
 
     var spacer = document.createElement("span");
@@ -1421,6 +1434,7 @@
     eye.setAttribute("data-action", "toggle-group");
     eye.setAttribute("data-group", key);
     eye.setAttribute("aria-pressed", shown ? "true" : "false");
+    eye.setAttribute("aria-label", "显示" + groupTitle(key) + (panelMode === "comments" ? "评论" : "批注"));
     eye.title = shown ? "这一栏先不显示" : "重新显示这一栏";
     eye.innerHTML = shown ? ICON.eye : ICON.eyeOff;
     head.appendChild(eye);
@@ -1511,8 +1525,10 @@
     els.count.hidden = items.length === 0;
     els.list.textContent = "";
 
-    if (panelMode === "comments") {
-      els.list.appendChild(sortRow());
+    if (panelMode === "comments" && items.length > 0) {
+      var sorting = sortRow();
+      if (!items.some(repliesOf)) sorting.querySelector(".aipm-anno__foldall").remove();
+      els.list.appendChild(sorting);
     }
 
     var draft = draftSlot();
@@ -1553,9 +1569,17 @@
         empty.className = "aipm-anno__empty";
         empty.setAttribute("data-group", g.key);
         var kind = panelMode === "comments" ? "评论" : "批注";
-        empty.textContent = g.key === "private" && !auth.isLoggedIn()
-          ? "登录 GitHub 后查看私有" + kind + "。"
-          : "暂无" + groupTitle(g.key) + kind + "。";
+        if (g.key === "private" && !auth.isLoggedIn()) {
+          var login = document.createElement("button");
+          login.type = "button";
+          login.textContent = "登录 GitHub";
+          login.addEventListener("click", openAccount);
+          empty.append(login, " 后查看私有" + kind + "。");
+        } else if (g.key === "local" && panelMode === "annotations") {
+          empty.textContent = "选中正文，点击铅笔即可添加批注。";
+        } else {
+          empty.textContent = "暂无" + groupTitle(g.key) + kind + "。";
+        }
         els.list.appendChild(empty);
       }
       var inComments = panelMode === "comments";
@@ -5018,33 +5042,32 @@
     if (!btn) return;
     var action = btn.getAttribute("data-action");
     var group = btn.getAttribute("data-group");
-    if (!group) return;
+    if (!group || (action !== "fold-group" && action !== "toggle-group")) return;
     var prefs = store.prefs();
     if (action === "fold-group") {
       var foldPatch = {};
       foldPatch[prefKey("collapsed", group)] = !prefs[prefKey("collapsed", group)];
       store.setPrefs(foldPatch);
-      render();
-      return;
-    }
-    if (action === "toggle-group") {
+    } else {
       var showPatch = {};
       showPatch[groupShownKey(group)] = prefs[groupShownKey(group)] === false;
       /* 随意显隐,不做「至少留一栏」的拦截:眼睛收走的是栏的**内容**而不是栏本身,
          三个标题与眼睛一直留在那儿(见 render 的分组循环),点哪只都能回来。 */
       store.setPrefs(showPatch);
-      render();
     }
+    render();
+    els.list.querySelector('[data-action="' + action + '"][data-group="' + group + '"]').focus({ preventScroll: true });
   });
 
   /* 账号按钮提供登录与账号管理入口。 */
-  els.account.addEventListener("click", function () {
+  function openAccount() {
     if (auth && auth.isLoggedIn()) {
       els.acct.hidden = !els.acct.hidden;
       return;
     }
     if (auth) auth.loginForDraft(draftForLogin());
-  });
+  }
+  els.account.addEventListener("click", openAccount);
   els.logout.addEventListener("click", function () {
     if (!auth) return;
     els.acct.hidden = true;

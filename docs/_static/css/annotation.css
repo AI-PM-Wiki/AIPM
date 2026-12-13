@@ -88,6 +88,11 @@ html.aipm-anno-locked {
    3. 面板骨架
    ---------------------------------------------------------------------------- */
 .aipm-anno {
+  --aipm-anno-accent: var(--md-typeset-a-color);
+  --aipm-anno-soft: color-mix(in srgb, var(--md-default-fg-color) 6%, transparent);
+  --aipm-anno-tint: color-mix(in srgb, var(--aipm-anno-accent) 10%, transparent);
+  --aipm-anno-surface: var(--md-default-bg-color);
+  --aipm-anno-divider: color-mix(in srgb, var(--aipm-anno-line) 70%, transparent);
   position: fixed;
   top: 0;
   right: var(--aipm-anno-sbw);
@@ -106,6 +111,10 @@ html.aipm-anno-locked {
   transform: translateX(100%);
   transition: transform var(--aipm-anno-dur) var(--aipm-anno-ease),
               visibility 0s linear var(--aipm-anno-dur);
+}
+[data-md-color-scheme="slate"] .aipm-anno {
+  --aipm-anno-accent: #a5b4ff;
+  --aipm-anno-surface: var(--md-code-bg-color);
 }
 html.aipm-anno-open .aipm-anno {
   visibility: visible;
@@ -257,14 +266,14 @@ html.aipm-anno-mode--sheet .aipm-anno__grip {
   display: flex;
   flex: none;
   align-items: center;
-  gap: .4rem;
+  gap: .15rem;
   /* 与站点页头 .md-header 等高(extra.css 的 --pm-header-h)。
      末尾 +1px 是这条分隔线本身:全站 box-sizing: border-box(主题在 html 上定死、
      后代 inherit),只写 height: 2.4rem 会把 border 算进这 2.4rem 里 —— 面板的分隔线
      落在 47–48;而页头的下缘线是 box-shadow、画在 2.4rem **之外**,落在 48–49。
      实测(DPR4)两条线差一行,并排接不上。补这 1px 才对得齐。 */
   height: calc(var(--pm-header-h, 2.4rem) + 1px);
-  padding: 0 .5rem 0 .9rem;
+  padding: 0 .45rem;
   border-bottom: 1px solid var(--aipm-anno-line);
   cursor: default;
 }
@@ -276,9 +285,9 @@ html.aipm-anno-mode--sheet .aipm-anno__head {
   display: inline-flex;
   flex: none;
   align-items: center;
-  gap: .4rem;
-  height: 1.6rem;
-  padding: 0 .5rem;
+  gap: .3rem;
+  height: 1.9rem;
+  padding: 0 .35rem;
   border: 0;
   border-radius: .2rem;
   color: inherit;
@@ -292,8 +301,8 @@ html.aipm-anno-mode--sheet .aipm-anno__head {
 }
 /* 箭头比文字矮一档、颜色也轻一档:它是副手,当前模式才是主角。 */
 .aipm-anno__title svg {
-  width: .78rem;
-  height: .78rem;
+  width: .95rem;
+  height: .95rem;
   fill: var(--md-default-fg-color--light);
   transition: fill .15s ease;
 }
@@ -313,13 +322,17 @@ html.aipm-anno-mode--sheet .aipm-anno__head {
 .aipm-anno__title:active {
   transform: translateY(1px);
 }
-.aipm-anno__count {
-  min-width: 1.2rem;
-  padding: 0 .32rem;
-  border-radius: 999px;
+.aipm-anno__count,
+.aipm-anno__group-count {
+  min-width: 1.05rem;
+  padding: 0 .3rem;
+  border-radius: .32rem;
   color: var(--md-default-fg-color--light);
-  background: var(--md-default-fg-color--lightest);
-  font-size: .6875rem;
+  background: var(--aipm-anno-soft);
+  font-size: .625rem;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  line-height: 1rem;
   text-align: center;
 }
 /* 标题与条数靠左，账号与关闭按钮靠右。 */
@@ -364,7 +377,9 @@ html.aipm-anno-mode--sheet .aipm-anno__head {
 .aipm-anno__list {
   flex: 1 1 auto;
   min-height: 0;
-  padding: .5rem .75rem 1rem;
+  padding: .5rem .8rem calc(1rem + env(safe-area-inset-bottom));
+  background: color-mix(in srgb, var(--md-code-bg-color) 45%, var(--md-default-bg-color));
+  scrollbar-width: thin;
   overflow-y: auto;
   overscroll-behavior: contain;
   /* 滚动条槽位常驻。列表从「够长、能滚」变成「不用滚」时,overflow-y: auto 会把
@@ -377,27 +392,42 @@ html.aipm-anno-mode--sheet .aipm-anno__head {
   scrollbar-gutter: stable;
 }
 .aipm-anno__empty {
-  margin: .45rem .25rem .9rem;
+  margin: 0 0 .6rem 1.3rem;
+  padding: .1rem 0 .45rem;
   color: var(--md-default-fg-color--light);
-  font-size: .75rem;
-  line-height: 1.7;
+  font-size: .6875rem;
+  line-height: 1.65;
 }
-/* 分组头:左边箭头折叠、右边眼睛整栏不显示 —— 两件事分开,别混成一颗开关。 */
-/* 评论排序:两颗芯片(最热 / 最新)。只出现在「评论」视图 —— 批注按正文位置排,
-   没有可选项。没有「排序」这个提示语:芯片自己写着「最热 / 最新」,再挂一个标签
-   只是占掉一行里最金贵的那几个字宽;语义由 radiogroup 的 aria-label 承担。 */
+.aipm-anno__empty button {
+  padding: 0;
+  color: var(--aipm-anno-accent);
+  font: inherit;
+  font-weight: 500;
+  cursor: pointer;
+}
+.aipm-anno__empty button:hover {
+  text-decoration: underline;
+}
+.aipm-anno :where(button):focus-visible {
+  outline: 2px solid var(--md-accent-fg-color);
+  outline-offset: 2px;
+}
+/* 评论排序与回复展开操作。 */
 .aipm-anno__sort {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: .25rem;
-  margin: 0 0 .5rem;
+  margin: .15rem 0 .5rem;
 }
 /* 排序芯片是单选组,「全部展开 / 全部折叠」是旁边两颗动作 —— 分两格摆,
    中间用 spacer 顶开:左边管顺序,右边管收放。 */
 .aipm-anno__sort-group {
   display: flex;
   align-items: center;
-  gap: .25rem;
+  padding: .15rem;
+  border-radius: .45rem;
+  background: var(--aipm-anno-soft);
 }
 .aipm-anno__foldall {
   display: flex;
@@ -408,13 +438,21 @@ html.aipm-anno-mode--sheet .aipm-anno__head {
 /* 这两颗在一条 flex 横排里,不要 .aipm-anno__replies-fold 那套块级外边距。 */
 .aipm-anno__foldall .aipm-anno__replies-fold {
   margin: 0;
+  min-height: 1.75rem;
+  color: var(--md-default-fg-color--light);
+  font-weight: 500;
+}
+.aipm-anno__foldall .aipm-anno__replies-fold:hover {
+  color: var(--aipm-anno-accent);
+  text-decoration: none;
 }
 .aipm-anno__sort-btn {
-  padding: .12rem .55rem;
-  border: 1px solid transparent;
-  border-radius: 999px;
+  min-height: 1.5rem;
+  padding: .15rem .6rem;
+  border: 0;
+  border-radius: .32rem;
   color: var(--md-default-fg-color--light);
-  background: var(--md-default-fg-color--lightest);
+  background: transparent;
   font-family: inherit;
   font-size: .6875rem;
   white-space: nowrap;
@@ -425,8 +463,10 @@ html.aipm-anno-mode--sheet .aipm-anno__head {
   color: var(--md-default-fg-color);
 }
 .aipm-anno__sort-btn.is-active {
-  color: var(--md-accent-bg-color);
-  background: var(--md-accent-fg-color);
+  color: var(--aipm-anno-accent);
+  background: var(--aipm-anno-surface);
+  box-shadow: 0 1px 3px rgb(0 0 0 / 12%);
+  font-weight: 600;
 }
 
 /* 评论模式下的新建入口 —— 那里没有划词这个动作,得有一颗看得见的按钮。 */
@@ -436,19 +476,20 @@ html.aipm-anno-mode--sheet .aipm-anno__head {
   justify-content: center;
   gap: .3rem;
   width: 100%;
-  margin: .6rem 0 0;
-  padding: .5rem;
-  border: 1px dashed var(--aipm-anno-line);
-  border-radius: .3rem;
-  color: var(--md-default-fg-color--light);
-  background: transparent;
+  min-height: 2.2rem;
+  margin: .85rem 0 0;
+  padding: .45rem;
+  border: 1px solid transparent;
+  border-radius: .5rem;
+  color: var(--aipm-anno-accent);
+  background: var(--aipm-anno-tint);
   font-family: inherit;
   font-size: .75rem;
+  font-weight: 600;
   cursor: pointer;
 }
 .aipm-anno__newbtn:hover {
-  border-color: var(--md-accent-fg-color);
-  color: var(--md-accent-fg-color);
+  border-color: currentColor;
 }
 .aipm-anno__newbtn svg {
   width: .9rem;
@@ -462,15 +503,20 @@ html.aipm-anno-mode--sheet .aipm-anno__head {
    事:谁、什么时候、说了什么。头像是它的锚点,时间戳是它的顺序感。写评论的编辑卡
    用的是同一个骨架(.is-draft),所以「写的时候看到的排版 = 发出去之后的排版」。
    ---------------------------------------------------------------------------- */
-.aipm-anno__comment {
+.aipm-anno__comment,
+.aipm-anno__draft,
+.aipm-anno__item {
   position: relative;
-  margin-bottom: .5rem;
-  padding: .5rem .6rem;
-  border: 1px solid var(--aipm-anno-line);
-  border-left: 3px solid var(--md-default-fg-color--lightest);
-  border-radius: .3rem;
-  background: var(--md-code-bg-color);
-  /* 底色过渡统一由上面那条「列表内容」规则给(卡片是列表的直接子元素) */
+  margin-bottom: .55rem;
+  padding: .65rem .7rem;
+  border: 1px solid var(--aipm-anno-divider);
+  border-radius: .6rem;
+  background: var(--aipm-anno-surface);
+  box-shadow: 0 1px 3px rgb(0 0 0 / 4%);
+  overflow-wrap: anywhere;
+}
+.aipm-anno__comment {
+  border-left-width: 3px;
 }
 /* 自己写的那些留一条主色左边线 —— 评论没有颜色那套语言,这条线是它唯一的「属性」。
    正在写的那张(草稿)也走这条,于是「这条是我的」在看与写两个状态下是同一件事。 */
@@ -478,8 +524,9 @@ html.aipm-anno-mode--sheet .aipm-anno__head {
 .aipm-anno__comment.is-draft {
   border-left-color: var(--md-accent-fg-color);
 }
-.aipm-anno__comment.is-flash {
-  background: var(--md-default-fg-color--lightest);
+.aipm-anno__comment.is-flash,
+.aipm-anno__item.is-flash {
+  background: color-mix(in srgb, var(--aipm-anno-accent) 13%, var(--aipm-anno-surface));
 }
 .aipm-anno__chead {
   display: flex;
@@ -519,7 +566,8 @@ html.aipm-anno-mode--sheet .aipm-anno__head {
 }
 /* 没有 GitHub 账号的作者画一个图示:本机记录是一台电脑,智能高亮是助手那颗星。 */
 .aipm-anno__cavatar.is-icon {
-  color: var(--md-default-fg-color--light);
+  color: var(--aipm-anno-accent);
+  background: var(--aipm-anno-tint);
 }
 .aipm-anno__cavatar.is-smart {
   color: var(--md-accent-fg-color);
@@ -560,6 +608,7 @@ a.aipm-anno__reply-who:hover {
   display: flex;
   flex-direction: column;
   min-width: 0;
+  gap: .12rem;
   line-height: 1.3;
 }
 .aipm-anno__cline {
@@ -581,7 +630,8 @@ a.aipm-anno__reply-who:hover {
   font-size: .625rem;
 }
 .aipm-anno__cbody {
-  margin: .4rem 0 0;
+  margin: .5rem 0 0;
+  line-height: 1.65;
   white-space: pre-wrap;
   word-break: break-word;
 }
@@ -603,35 +653,47 @@ a.aipm-anno__reply-who:hover {
   display: flex;
   align-items: center;
   gap: .3rem;
-  margin: 1rem 0 .4rem;
+  min-height: 1.9rem;
+  margin: 0 0 .3rem;
+}
+.aipm-anno__group-head ~ .aipm-anno__group-head {
+  margin-top: .55rem;
+  padding-top: .55rem;
+  border-top: 1px solid var(--aipm-anno-divider);
 }
 .aipm-anno__group-fold {
   display: inline-flex;
   align-items: center;
-  gap: .2rem;
+  gap: .35rem;
   min-width: 0;
+  min-height: 1.9rem;
   padding: 0;
   border: 0;
-  color: var(--md-default-fg-color--light);
+  border-radius: .3rem;
+  color: var(--md-default-fg-color);
   background: transparent;
   font-family: inherit;
-  font-size: .6875rem;
+  font-size: .75rem;
   font-weight: 600;
-  letter-spacing: .04em;
-  text-transform: uppercase;
   cursor: pointer;
 }
-.aipm-anno__group-fold:hover,
-.aipm-anno__group-eye:hover {
-  color: var(--md-default-fg-color);
+.aipm-anno__group-fold > svg {
+  flex: none;
+  width: .95rem;
+  height: .95rem;
+  fill: var(--md-default-fg-color--light);
+}
+.aipm-anno__group-fold:hover {
+  color: var(--aipm-anno-accent);
 }
 .aipm-anno__group-caret {
   display: inline-flex;
+  color: var(--md-default-fg-color--light);
   transition: transform .15s ease;
 }
 .aipm-anno__group-caret svg {
-  width: .8rem;
-  height: .8rem;
+  width: .95rem;
+  height: .95rem;
   fill: currentColor;
 }
 .aipm-anno__group-head.is-collapsed .aipm-anno__group-caret {
@@ -640,30 +702,25 @@ a.aipm-anno__reply-who:hover {
 .aipm-anno__group-title {
   white-space: nowrap;
 }
-.aipm-anno__group-count {
-  font-weight: 400;
-}
 .aipm-anno__group-smart {
   display: inline-flex;
   flex: none;
   align-items: center;
   gap: .2rem;
   min-height: 1.6rem;
-  margin-inline-end: .25rem;
-  padding: 0 .4rem;
-  border: 1px solid var(--aipm-anno-line);
-  border-radius: .2rem;
-  color: var(--md-default-fg-color--light);
-  background: transparent;
+  padding: 0 .45rem;
+  border: 1px solid transparent;
+  border-radius: .4rem;
+  color: var(--aipm-anno-accent);
+  background: var(--aipm-anno-tint);
   font-family: inherit;
   font-size: .6875rem;
+  font-weight: 500;
   white-space: nowrap;
   cursor: pointer;
 }
 .aipm-anno__group-smart:hover {
-  border-color: var(--md-accent-fg-color);
-  color: var(--md-accent-fg-color);
-  background: var(--md-default-fg-color--lightest);
+  border-color: currentColor;
 }
 .aipm-anno__group-smart:focus-visible {
   outline: 2px solid var(--md-accent-fg-color);
@@ -676,11 +733,22 @@ a.aipm-anno__reply-who:hover {
 }
 .aipm-anno__group-eye {
   display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 1.9rem;
+  height: 1.9rem;
+  margin-right: -.4rem;
   padding: 0;
   border: 0;
+  border-radius: .4rem;
   color: var(--md-default-fg-color--light);
   background: transparent;
   cursor: pointer;
+}
+.aipm-anno__group-eye:hover {
+  color: var(--md-default-fg-color);
+  background: var(--aipm-anno-soft);
 }
 .aipm-anno__group-eye svg {
   width: .9rem;
@@ -694,24 +762,9 @@ a.aipm-anno__reply-who:hover {
 .aipm-anno__group-head.is-orphan .aipm-anno__group-title {
   color: var(--aipm-anno-pink);
 }
-.aipm-anno__item {
-  position: relative;
-  margin-bottom: .5rem;
-  padding: .55rem .6rem;
-  border: 1px solid var(--aipm-anno-line);
-  border-left: 3px solid var(--md-default-fg-color--lightest);
-  border-radius: .3rem;
-  background: var(--md-code-bg-color);
-  /* 色过渡统一写在上面那条「列表内容」规则里(卡片是列表的直接子元素,会被它覆盖),
-     这里不再重复一份,免得两处时长各改各的。 */
-}
-.aipm-anno__item[data-color="yellow"] { border-left-color: var(--aipm-anno-yellow); }
-.aipm-anno__item[data-color="green"]  { border-left-color: var(--aipm-anno-green); }
-.aipm-anno__item[data-color="blue"]   { border-left-color: var(--aipm-anno-blue); }
-.aipm-anno__item[data-color="pink"]   { border-left-color: var(--aipm-anno-pink); }
-.aipm-anno__item[data-color="purple"] { border-left-color: var(--aipm-anno-purple); }
-.aipm-anno__item.is-flash {
-  background: var(--md-default-fg-color--lightest);
+.aipm-anno__item,
+.aipm-anno__draft {
+  border-left: 3px solid var(--aipm-mark-ink);
 }
 .aipm-anno__item-top {
   display: flex;
@@ -728,19 +781,20 @@ a.aipm-anno__reply-who:hover {
 }
 .aipm-anno__dot {
   flex: none;
-  width: .7rem;
-  height: .7rem;
+  width: 1.3rem;
+  height: 1.3rem;
   padding: 0;
-  border: 0;
+  border: .3rem solid transparent;
   border-radius: 999px;
-  background: var(--aipm-anno-yellow);
+  background-color: var(--aipm-mark-ink);
+  background-clip: padding-box;
   cursor: pointer;
 }
 .aipm-anno__dot.is-readonly {
   cursor: default;
 }
 .aipm-anno__dot:not(.is-readonly):hover {
-  box-shadow: 0 0 0 3px var(--md-default-fg-color--lightest);
+  border-color: var(--aipm-mark-wash);
 }
 /* 点左上角圆点弹出:画法 + 颜色。两件事都是「这条怎么画」,合成一个浮层,
    卡片顶栏就不必再排一排按钮。 */
@@ -810,11 +864,6 @@ a.aipm-anno__reply-who:hover {
   color: var(--aipm-anno-pink);
   background: var(--aipm-anno-pink-bg);
 }
-.aipm-anno__dot[data-color="yellow"] { background: var(--aipm-anno-yellow); }
-.aipm-anno__dot[data-color="green"]  { background: var(--aipm-anno-green); }
-.aipm-anno__dot[data-color="blue"]   { background: var(--aipm-anno-blue); }
-.aipm-anno__dot[data-color="pink"]   { background: var(--aipm-anno-pink); }
-.aipm-anno__dot[data-color="purple"] { background: var(--aipm-anno-purple); }
 /* 批注卡顶栏:色点、头像、名字、可见范围。头像比评论卡那颗小一档,顶栏还要
    放下右侧那一排图标。 */
 .aipm-anno__item-top .aipm-anno__cavatar {
@@ -843,24 +892,24 @@ a.aipm-anno__reply-who:hover {
   display: inline-flex;
   flex: none;
   align-items: center;
-  height: 1.15rem;
+  height: 1.25rem;
   padding: 0 .35rem;
   border: 0;
-  border-radius: 999px;
+  border-radius: .35rem;
   color: var(--md-default-fg-color--light);
-  background: var(--md-default-fg-color--lightest);
+  background: var(--aipm-anno-soft);
   font-family: inherit;
   font-size: .625rem;
   line-height: 1;
   white-space: nowrap;
 }
 .aipm-anno__vischip.is-private {
-  color: var(--aipm-anno-blue);
-  background: var(--aipm-anno-blue-bg);
+  color: color-mix(in srgb, var(--aipm-anno-blue) 70%, var(--md-default-fg-color));
+  background: color-mix(in srgb, var(--aipm-anno-blue) 12%, transparent);
 }
 .aipm-anno__vischip.is-local {
-  color: var(--aipm-anno-purple);
-  background: var(--aipm-anno-purple-bg);
+  color: color-mix(in srgb, var(--aipm-anno-purple) 70%, var(--md-default-fg-color));
+  background: color-mix(in srgb, var(--aipm-anno-purple) 12%, transparent);
 }
 button.aipm-anno__vischip {
   padding-right: .15rem;
@@ -1082,9 +1131,10 @@ button.aipm-anno__vischip:focus-visible {
    字号仍小一档、颜色仍跟着卡片正文走 —— 它是引文,不是这条批注要说的话。
    整块还是一个入口:点它回到正文里那一段(见 jumpToPassage)。 */
 .aipm-anno__item-quote {
-  margin: .2rem 0 .35rem;
+  margin: .3rem 0 .4rem;
   padding: 0;
   font-size: .75rem;
+  line-height: 1.7;
   font-style: normal;
   border-radius: .2rem;
   cursor: pointer;
@@ -1101,6 +1151,7 @@ button.aipm-anno__vischip:focus-visible {
 }
 .aipm-anno__item-body {
   margin: 0;
+  line-height: 1.65;
   white-space: pre-wrap;
   word-break: break-word;
 }
@@ -1109,7 +1160,9 @@ button.aipm-anno__vischip:focus-visible {
      灰条挂在每条回复自己身上(见下一条规则),回复区里那几行**不带灰条**的
      (「共 N 条回复」、「展开更多回复」、回复框)靠这个值跟回复的正文对齐成一列。 */
   --aipm-anno-thread-inset: calc(.5rem + 2px);
-  margin-top: .35rem;
+  margin-top: .6rem;
+  padding-top: .2rem;
+  border-top: 1px solid var(--aipm-anno-divider);
 }
 /* 左边那条灰条归**每一条**回复自己。它以前长在整段回复上:从「共 N 条回复」
    一路拉到最底下,是一根不断的线,一层楼里几条回复看着像一整块。挂到条目上之后,
@@ -1141,7 +1194,7 @@ button.aipm-anno__vischip:focus-visible {
   white-space: nowrap;
   text-overflow: ellipsis;
   color: var(--md-default-fg-color);
-  font-weight: 700;
+  font-weight: 600;
 }
 .aipm-anno__reply-time {
   flex: none;
@@ -1149,7 +1202,9 @@ button.aipm-anno__vischip:focus-visible {
   font-size: .625rem;
 }
 .aipm-anno__reply-body {
-  margin: 0;
+  margin: .1rem 0 0;
+  line-height: 1.65;
+  white-space: pre-wrap;
 }
 /* 回复缩进**一档**就到头:原始评论 → 回复 → 回复回复。再深的那一层不再往右缩
    (400px 宽的面板里,第二档之后正文只剩一条竖线),改由正文开头那句「回复 @某人」
@@ -1182,9 +1237,9 @@ button.aipm-anno__vischip:focus-visible {
 .aipm-anno__replies-fold {
   display: block;
   margin: .25rem 0 .1rem;
-  padding: 0;
+  padding: .2rem 0;
   border: 0;
-  color: var(--md-accent-fg-color);
+  color: var(--aipm-anno-accent);
   background: transparent;
   font-family: inherit;
   font-size: .6875rem;
@@ -1247,11 +1302,12 @@ button.aipm-anno__vischip:focus-visible {
   padding: .55rem;
   border: 1px solid var(--aipm-anno-line);
   border-radius: .5rem;
-  background: var(--md-default-bg-color);
+  background: var(--aipm-anno-soft);
   transition: border-color var(--aipm-anno-dur) var(--aipm-anno-ease);
 }
 .aipm-anno__replybox:focus-within {
-  border-color: color-mix(in srgb, var(--md-accent-fg-color) 55%, var(--aipm-anno-line));
+  border-color: var(--md-accent-fg-color);
+  background: color-mix(in srgb, var(--aipm-anno-accent) 4%, var(--aipm-anno-surface));
 }
 /* 回复计数与展开控件保持正文对齐。 */
 .aipm-anno__replies-count,
@@ -1498,19 +1554,9 @@ button.aipm-anno__vischip:focus-visible {
 .aipm-anno__draft {
   display: flex;
   flex-direction: column;
-  gap: .65rem;
+  gap: .5rem;
   min-width: 0;
-  padding: .7rem;
-  border: 1px solid var(--aipm-anno-line);
-  border-left: 3px solid var(--md-default-fg-color--lightest);
-  border-radius: .3rem;
-  background: var(--md-code-bg-color);
 }
-.aipm-anno__draft[data-color="yellow"] { border-left-color: var(--aipm-anno-yellow); }
-.aipm-anno__draft[data-color="green"]  { border-left-color: var(--aipm-anno-green); }
-.aipm-anno__draft[data-color="blue"]   { border-left-color: var(--aipm-anno-blue); }
-.aipm-anno__draft[data-color="pink"]   { border-left-color: var(--aipm-anno-pink); }
-.aipm-anno__draft[data-color="purple"] { border-left-color: var(--aipm-anno-purple); }
 /* 草稿卡上的引文与存下来之后那张卡上的引文长得一样 —— 「写的时候看到的排版,
    就是发出去之后的排版」(同上一条,画法与色值见 9. 正文里的高亮)。卡片自己
    左边那条 3px 彩线已经说明这条批注是什么色,引文不必再重复一遍。 */
@@ -1654,6 +1700,7 @@ button.aipm-anno__vischip:focus-visible {
   visibility: visible;
 }
 .aipm-anno__input {
+  display: block;
   width: 100%;
   box-sizing: border-box;
   min-width: 0;
@@ -1661,9 +1708,9 @@ button.aipm-anno__vischip:focus-visible {
   max-height: 14rem;
   padding: .45rem .5rem;
   border: 1px solid var(--aipm-anno-line);
-  border-radius: .3rem;
+  border-radius: .45rem;
   color: var(--md-default-fg-color);
-  background: var(--md-default-bg-color);
+  background: var(--aipm-anno-soft);
   font-family: inherit;
   font-size: .8125rem;
   line-height: 1.5;
@@ -1672,6 +1719,9 @@ button.aipm-anno__vischip:focus-visible {
 .aipm-anno__input:focus {
   border-color: var(--md-accent-fg-color);
   outline: none;
+}
+.aipm-anno__input:focus:not(.aipm-anno__input--reply) {
+  background: var(--md-default-bg-color);
 }
 .aipm-anno__hint {
   color: var(--md-default-fg-color--light);
@@ -1780,6 +1830,14 @@ button.aipm-anno__vischip:focus-visible {
   color: #fff;
   background: var(--md-primary-fg-color--dark);
 }
+.aipm-anno__actions .aipm-anno__cancel {
+  color: var(--md-default-fg-color--light);
+  border-color: transparent;
+}
+.aipm-anno__actions .aipm-anno__cancel:hover {
+  color: var(--md-default-fg-color);
+  background: var(--aipm-anno-soft);
+}
 .aipm-anno__actions .aipm-anno__save:disabled {
   opacity: .6;
   cursor: progress;
@@ -1798,6 +1856,11 @@ button.aipm-anno__vischip:focus-visible {
 }
 .aipm-anno__composer[aria-busy="true"] .aipm-anno__input { opacity: .7; }
 @media (max-width: 24rem) {
+  .aipm-anno__list { padding-inline: .6rem; }
+  .aipm-anno__item, .aipm-anno__comment, .aipm-anno__draft { padding: .55rem; }
+  .aipm-anno__group-head { gap: .15rem; }
+  .aipm-anno__group-fold { gap: .25rem; }
+  .aipm-anno__empty { margin-left: 1.2rem; }
   .aipm-anno__actions { gap: .3rem; }
   .aipm-anno__actions .aipm-anno__vismenu { flex: 1 0 100%; }
   .aipm-anno__actions .aipm-anno__visbtn { width: 100%; justify-content: space-between; }

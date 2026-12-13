@@ -96,6 +96,25 @@ export async function checkAnnotationUi(configPath, phase) {
             .map(node => ({ group: node.dataset.group, text: node.textContent })));
           assert.equal(empty.length, 3);
           assert.equal(empty.find(item => item.group === 'private').text, `登录 GitHub 后查看私有${mode}。`);
+          const layout = await page.evaluate(() => {
+            const list = document.querySelector('.aipm-anno__list');
+            return {
+              fits: list.scrollWidth <= list.clientWidth,
+              login: list.querySelector('.aipm-anno__empty[data-group="private"] button')?.textContent,
+              sort: !!list.querySelector('.aipm-anno__sort'),
+              groups: [...list.querySelectorAll('.aipm-anno__group-head')].map(head => {
+                const fold = head.querySelector('.aipm-anno__group-fold');
+                const eye = head.querySelector('.aipm-anno__group-eye');
+                return { fits: fold.scrollWidth <= fold.clientWidth + 1,
+                  label: eye.getAttribute('aria-label'), width: eye.getBoundingClientRect().width };
+              }),
+            };
+          });
+          assert.ok(layout.fits);
+          assert.equal(layout.login, '登录 GitHub');
+          assert.equal(layout.sort, false);
+          assert.deepEqual(layout.groups.map(group => group.label), heads.map(head => '显示' + head.title + mode));
+          assert.ok(layout.groups.every(group => group.fits && group.width >= 32));
           result.emptyViews++;
           console.log({ width, scheme, mode, emptyViews: result.emptyViews });
         }
@@ -107,6 +126,7 @@ export async function checkAnnotationUi(configPath, phase) {
     await open('评论');
     await page.click('.aipm-anno__group-fold[data-group="public"]');
     assert.equal((await columns())[0].expanded, 'false');
+    assert.equal(await page.evaluate(() => document.activeElement.dataset.action), 'fold-group');
     await page.click('.aipm-anno__group-eye[data-group="private"]');
     assert.equal((await columns())[1].shown, 'false');
     await page.reload();
@@ -137,7 +157,18 @@ export async function checkAnnotationUi(configPath, phase) {
       await page.click('form[data-editor="comment"] button[type="submit"]');
       await page.waitForFunction(body => [...document.querySelectorAll('.aipm-anno__cbody')]
         .some(node => node.textContent === body), body);
+      if (visibility === 'local') {
+        assert.equal(await page.evaluate(() => !!document.querySelector('.aipm-anno__foldall')), false);
+        const sort = '.aipm-anno__sort-btn[aria-checked="true"]';
+        const previous = await page.evaluate(selector => document.querySelector(selector).dataset.sort, sort);
+        await page.press(sort, 'ArrowRight');
+        assert.notEqual(await page.evaluate(selector => document.querySelector(selector).dataset.sort, sort), previous);
+        assert.ok(await page.evaluate(selector => document.activeElement.matches(selector), sort));
+        await page.keyboard.press('ArrowLeft');
+        assert.equal(await page.evaluate(selector => document.querySelector(selector).dataset.sort, sort), previous);
+      }
       await reply(body, `Reply ${visibility}`);
+      assert.equal(await page.evaluate(() => document.querySelectorAll('.aipm-anno__foldall button').length), 2);
       await verifyUsernames(session.user.login);
       await columns();
       if (visibility !== 'local') {
