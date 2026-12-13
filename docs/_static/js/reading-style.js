@@ -352,11 +352,82 @@
       if (media !== document.body.dataset.mdColorMedia) setScheme(schemeForMedia(media));
     }
   });
+  const sidebarTools = document.createElement("div");
+  sidebarTools.className = "aipm-reading-sidebars";
+  sidebarTools.setAttribute("role", "group");
+  sidebarTools.setAttribute("aria-label", "正文布局");
+
+  // 正文重新换行时，保持页头下方正在阅读的文字位置。
+  const readingPosition = () => {
+    if (!window.scrollY) return null;
+    const article = document.querySelector(".md-content__inner");
+    const bounds = article.getBoundingClientRect();
+    const top = document.querySelector(".md-header").getBoundingClientRect().bottom;
+    const caret = document.caretPositionFromPoint?.(bounds.left + 32, top + 32);
+    return caret && article.contains(caret.offsetNode) ? caret : null;
+  };
+
+  const sidebarButton = (type, label, key, minWidth, setVisible) => {
+    const media = matchMedia(`screen and (min-width: ${minWidth})`);
+    const button = document.createElement("button");
+    button.type = "button";
+    button.dataset.sidebar = type;
+    button.setAttribute("aria-keyshortcuts", key);
+    button.innerHTML = `<svg viewBox="0 0 24 24" aria-hidden="true">
+      <rect x="2.5" y="4" width="19" height="16" rx="2.5"/>
+      <path class="aipm-reading-sidebars__pane" d="M5 4h3.5v16H5a2.5 2.5 0 0 1-2.5-2.5v-11A2.5 2.5 0 0 1 5 4Z"/>
+      <path d="M8.5 4v16"/>
+      <path class="aipm-reading-sidebars__arrow" d="m16.5 9-3 3 3 3"/>
+    </svg>`;
+    sidebarTools.append(button);
+    let sidebar;
+    const sync = () => {
+      button.hidden = !media.matches || !sidebar;
+      if (button.hidden) return;
+      const expanded = sidebar.getClientRects().length > 0;
+      const action = (expanded ? "收起" : "展开") + label;
+      button.setAttribute("aria-expanded", String(expanded));
+      button.setAttribute("aria-label", action);
+      button.title = `${action}（${key}）`;
+    };
+    button.addEventListener("click", () => {
+      const caret = readingPosition();
+      const before = caret?.getClientRect();
+      setVisible(!sidebar.getClientRects().length);
+      sync();
+      const after = caret?.getClientRect();
+      if (before && after && after.top !== before.top) {
+        window.scrollBy({ top: after.top - before.top, behavior: "instant" });
+      }
+    });
+    // MkDocs 快捷键也会改变侧栏的显示状态。
+    const observer = new ResizeObserver(sync);
+    media.addEventListener("change", sync);
+    return () => {
+      observer.disconnect();
+      sidebar = document.querySelector(`.md-sidebar[data-md-type="${type}"]:not([hidden])`);
+      if (type === "toc" && !sidebar?.querySelector('[data-md-component="toc"]')) sidebar = null;
+      if (sidebar) {
+        sidebar.id ||= `aipm-sidebar-${type}`;
+        button.setAttribute("aria-controls", sidebar.id);
+        observer.observe(sidebar);
+      } else {
+        button.removeAttribute("aria-controls");
+      }
+      sync();
+    };
+  };
+  const plugin = window.MkdocsToggleSidebarPlugin;
+  const sidebars = plugin ? [
+    sidebarButton("navigation", "章节导航", "M", "76.25em", plugin.setNavigationVisibility),
+    sidebarButton("toc", "文章目录", "T", "60em", plugin.setTocVisibility),
+  ] : [];
   const attach = () => {
     close(false);
     const search = document.querySelector('.md-header__inner > label[for="__search"]');
     if (!search) return;
-    search.before(entry);
+    search.before(sidebarTools, entry);
+    for (const attachSidebar of sidebars) attachSidebar();
     syncScheme();
   };
   attach();

@@ -3,7 +3,7 @@
 import json
 import unittest
 
-from playwright.sync_api import sync_playwright
+from playwright.sync_api import expect, sync_playwright
 
 from harness import ROOT, WORK, StaticSite
 
@@ -56,6 +56,93 @@ class ReadingStyleCase(unittest.TestCase):
           const style = getComputedStyle(node);
           return { size: style.fontSize, line: style.lineHeight, font: style.fontFamily };
         }""")
+
+    def test_sidebar_buttons_reclaim_the_full_column_width(self):
+        self.page.set_viewport_size({"width": 1440, "height": 720})
+        self.page.goto(self.site.base + "/ai/rag/", wait_until="domcontentloaded")
+        group = self.page.get_by_role("group", name="正文布局")
+        nav = group.locator('[data-sidebar="navigation"]')
+        toc = group.locator('[data-sidebar="toc"]')
+        article = self.page.locator(".md-content__inner")
+        left = self.page.locator(".md-sidebar--primary")
+        right = self.page.locator(".md-sidebar--secondary")
+        base = article.bounding_box()["width"]
+        left_width = left.bounding_box()["width"]
+        right_width = right.bounding_box()["width"]
+
+        def check(navigation, contents):
+            for button, sidebar, label, shown in ((nav, left, "章节导航", navigation),
+                                                   (toc, right, "文章目录", contents)):
+                expect(button).to_have_attribute("aria-expanded", str(shown).lower())
+                self.assertEqual(button.get_attribute("aria-label"), ("收起" if shown else "展开") + label)
+                self.assertEqual(button.get_attribute("aria-controls"), sidebar.get_attribute("id"))
+                self.assertEqual(sidebar.is_visible(), shown)
+            width = base + (0 if navigation else left_width) + (0 if contents else right_width)
+            self.assertAlmostEqual(article.bounding_box()["width"], width, delta=1)
+
+        check(True, True)
+        nav.click()
+        check(False, True)
+        toc.click()
+        check(False, False)
+        self.page.reload(wait_until="domcontentloaded")
+        check(False, False)
+        nav.press("Enter")
+        check(True, False)
+        toc.press("Space")
+        check(True, True)
+        scroll = right.locator(".md-sidebar__scrollwrap")
+        self.assertTrue(scroll.evaluate("node => node.scrollHeight > node.clientHeight"))
+        scroll.evaluate("node => node.scrollTop = node.scrollHeight")
+        expect(right.locator(".md-nav__link").last).to_be_in_viewport(ratio=1)
+        self.page.keyboard.press("m")
+        check(False, True)
+        self.page.keyboard.press("t")
+        check(False, False)
+        self.page.keyboard.press("b")
+        check(True, True)
+
+    def test_sidebar_buttons_keep_the_current_heading_in_place(self):
+        self.page.goto(self.site.base + "/ai/rag/", wait_until="domcontentloaded")
+        self.page.evaluate("() => document.fonts.ready")
+        heading = self.page.locator("#rag-的基本流程")
+        heading.evaluate("node => scrollBy({top: node.getBoundingClientRect().top - 76, behavior: 'instant'})")
+        for side in ("navigation", "toc", "navigation", "toc"):
+            self.page.locator(f'button[data-sidebar="{side}"]').click()
+            self.assertAlmostEqual(heading.bounding_box()["y"], 76, delta=1)
+
+    def test_sidebar_controls_follow_the_page_and_drawer(self):
+        self.load()
+        tools = self.page.get_by_role("group", name="正文布局")
+        nav = tools.locator('[data-sidebar="navigation"]')
+        toc = tools.locator('[data-sidebar="toc"]')
+        expect(toc).to_have_attribute("aria-expanded", "true")
+        self.page.locator(".md-sidebar--primary").get_by_role("link", name="2 产品基础", exact=True).click()
+        self.page.wait_for_url("**/product-manager/02/")
+        expect(tools.get_by_role("button")).to_have_count(1)
+        self.assertFalse(self.page.locator(".md-sidebar--secondary").is_visible())
+        self.page.locator('.md-sidebar--primary a[href$="/product-manager/02/01/"]').click()
+        self.page.wait_for_url("**/product-manager/02/01/")
+        expect(tools.get_by_role("button")).to_have_count(2)
+        expect(toc).to_have_attribute("aria-expanded", "true")
+        toc.click()
+        nav.click()
+        for width in (1219, 960, 959, 390):
+            with self.subTest(width=width):
+                self.page.set_viewport_size({"width": width, "height": 844})
+                expect(nav).to_be_hidden()
+                expect(tools.get_by_role("button")).to_have_count(1 if width >= 960 else 0)
+                self.page.locator('label[for="__drawer"].md-header__button').click()
+                drawer = self.page.locator(".md-sidebar--primary")
+                expect(drawer).to_be_in_viewport()
+                self.page.locator(".md-overlay").click(position={"x": width - 24, "y": 120})
+                expect(drawer).not_to_be_in_viewport()
+        self.page.set_viewport_size({"width": 1220, "height": 844})
+        for control in (nav, toc):
+            expect(control).to_be_visible()
+            expect(control).to_have_attribute("aria-expanded", "false")
+            control.click()
+            expect(control).to_have_attribute("aria-expanded", "true")
 
     def test_controls_apply_save_reload_and_navigate(self):
         self.load()

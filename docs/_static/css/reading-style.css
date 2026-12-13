@@ -26,6 +26,78 @@ html.aipm-settings-open { overflow: hidden; overflow-anchor: none; scrollbar-gut
   display: none;
 }
 
+.aipm-reading-sidebars {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 2px;
+  padding: 2px;
+  border-radius: 9px;
+  background: color-mix(in srgb, var(--md-default-fg-color) 5%, transparent);
+}
+
+.aipm-reading-sidebars:not(:has(button:not([hidden]))),
+[data-md-toggle="search"]:checked ~ .md-header .aipm-reading-sidebars,
+.md-sidebar.md-sidebar--secondary:not(:has([data-md-component="toc"])) {
+  display: none;
+}
+
+.aipm-reading-sidebars button:not([hidden]) {
+  display: grid;
+  place-items: center;
+  width: 36px;
+  height: 32px;
+  padding: 0;
+  border-radius: 7px;
+  color: var(--pm-muted);
+  cursor: pointer;
+}
+
+.aipm-reading-sidebars button[aria-expanded="true"] { color: var(--pm-ink); }
+.aipm-reading-sidebars button:is(:hover, :focus-visible) {
+  color: var(--md-typeset-a-color);
+  background: var(--md-default-bg-color);
+  box-shadow: 0 1px 3px #0002;
+}
+.aipm-reading-sidebars button:focus-visible {
+  outline: 2px solid var(--md-typeset-a-color);
+  outline-offset: -2px;
+}
+.aipm-reading-sidebars svg {
+  width: 21px;
+  height: 21px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.7;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.aipm-reading-sidebars [data-sidebar="toc"] svg { transform: scaleX(-1); }
+.aipm-reading-sidebars__pane { stroke: none; fill: currentColor; opacity: .22; }
+[aria-expanded="false"] .aipm-reading-sidebars__pane { opacity: 0; }
+[aria-expanded="false"] .aipm-reading-sidebars__arrow {
+  transform: scaleX(-1);
+  transform-origin: 15px 12px;
+}
+
+@media (pointer: coarse) {
+  .aipm-reading-sidebars button:not([hidden]) { width: 44px; height: 44px; }
+}
+
+/* Material 根据滚动区的 offsetTop 扣除上下间距。把间距计入滚动区，
+   使页面载入时展开和收起两种状态的 offsetTop 都为零。 */
+@media screen and (min-width: 60em) {
+  .md-sidebar__scrollwrap {
+    margin-block: -1.2rem;
+    border-block: 1.2rem solid transparent;
+  }
+}
+
+@media screen and (max-width: 76.234375em) {
+  .md-sidebar--primary .md-sidebar__scrollwrap { margin-block: 0; border-block: 0; }
+  [data-md-toggle="drawer"]:checked ~ .md-container .md-sidebar--primary { display: block; }
+}
+
 .md-header .md-header__button.aipm-reading-entry {
   display: inline-flex;
   flex: none;
@@ -370,6 +442,7 @@ html.aipm-settings-open { overflow: hidden; overflow-anchor: none; scrollbar-gut
 }
 
 @media (prefers-reduced-motion: no-preference) {
+  .aipm-reading-sidebars button,
   .aipm-reading-style button,
   .aipm-reading-style select,
   .aipm-reading-style__options span {
