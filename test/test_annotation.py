@@ -508,8 +508,9 @@ class TestThreeVisibilities(unittest.TestCase):
 
     def test_all_three_paths_are_offered(self):
         options = self.js[self.js.index("var VIS_OPTIONS = ["):self.js.index("function visOptionOf(")]
-        for vis, label in (("public", "公开"), ("private", "私有"), ("local", "仅本机")):
-            self.assertIn(f'{{ id: "{vis}", label: "{label}"', options)
+        for vis, label, icon in (("public", "公开", "globe"), ("private", "私有", "lock"),
+                                 ("local", "仅本机", "device")):
+            self.assertRegex(options, rf'id: "{vis}", label: "{label}"[^}}]*icon: ICON\.{icon}\b')
         self.assertIn("data-vis=\"' + v.id + '\"", _block(self.js, "function visOptionsHtml("))
 
     def test_unknown_visibility_fails_fast(self):
@@ -653,10 +654,13 @@ class TestSharedPanelContracts(unittest.TestCase):
         self.assertIn("privateList = mine.filter(", self.js)
 
     def test_orphans_are_not_listed_twice(self):
-        """未定位的批注只在未定位分组里出现一次。"""
-        self.assertIn("orphanIds[a.id] = true;", self.js)
-        self.assertIn("var visible = g.list.filter(", self.js)
-        self.assertIn("return !orphanIds[anno.id];", self.js)
+        """每条批注在统一列表中渲染一次，未定位标识由卡片展示。"""
+        apply = _block(self.js, "function applyAll()")
+        self.assertIn("orphanIds[anno.id] = true;", _block(apply, "if (range === null)"))
+        self.assertEqual(apply.count("orphanIds[anno.id] = true;"), 1)
+        render = _block(self.js, "function render()")
+        self.assertIn("renderItem(anno, !!orphanIds[anno.id])", render)
+        self.assertEqual(render.count("renderItem("), 1)
 
     def test_uploaded_local_copy_is_not_reanchored(self):
         """本地那条上传后不再重复渲染高亮(服务端那份负责),也不该变成孤儿。"""
@@ -925,26 +929,31 @@ class TestUiReviewRound(unittest.TestCase):
         self.assertNotIn("aipm-anno__smart", head)
 
     def test_composer_is_a_draft_card(self):
-        """编辑区渲染成一张「新批注」卡,复用列表项的骨架与文案规则。"""
+        """草稿在操作栏提供画法入口，引文同步显示当前样式。"""
         card = _block(self.js, "function buildEditor(")
         self.assertIn('"aipm-anno__draft"', card)
-        self.assertIn('"新批注"', card)
+        self.assertIn("markerControl(null)", card)
+        self.assertNotIn("swatchHtml()", card)
+        self.assertNotIn("aipm-anno__badge", card)
+        self.assertNotIn("avatarOf(", card)
+        self.assertIn("opts.body = input.value", card)
         block = _block(self.js, "function syncComposer()")
-        self.assertIn("visLabel(", block)
         self.assertIn("els.draft.setAttribute(\"data-color\"", block)
+        self.assertIn("els.ink.dataset.style = activeStyle", block)
+        self.assertIn("els.marker.disabled = pending", block)
 
-    def test_visibility_picker_is_a_menu_right_of_save(self):
-        """三选一的可见范围菜单在保存键右侧;未登录选公开/私有走登录引导。"""
+    def test_visibility_picker_starts_the_actions_row(self):
+        """可见范围位于操作栏起点，未登录时选择公开或私有需要登录。"""
         card = _block(self.js, "function buildEditor(")
-        self.assertLess(card.index("aipm-anno__save"), card.index("buildVisPicker()"))
+        self.assertLess(card.index("actions.appendChild(vis.root)"), card.index("aipm-anno__save"))
         picker = _block(self.js, "function buildVisPicker(")
         self.assertIn("aipm-anno__vismenu", picker)
         self.assertIn("list.innerHTML = visOptionsHtml();", picker)
         # 按钮上是当前范围的图标与名称,再加一颗箭头
         self.assertIn("aipm-anno__visicon", picker)
         self.assertIn("aipm-anno__vislabel", picker)
-        self.assertIn("ICON.caret", picker)
-        handler = _block(self.js, 'els.vislist.addEventListener("click"')
+        self.assertIn("ICON.chevron", picker)
+        handler = _block(self.js, 'nodes.vislist.addEventListener("click"')
         self.assertIn("loginForDraft(", handler)
         self.assertIn('vis === "public" || vis === "private"', handler)
         # 选择先记下来,登录往返带回的草稿才是用户选的那一档
@@ -958,7 +967,7 @@ class TestUiReviewRound(unittest.TestCase):
 
 
 class TestUiRoundThree(unittest.TestCase):
-    """第三轮验收:分栏折叠与筛选 / 全页评论 / 卡片一致性 / 内联编辑卡。"""
+    """可见范围筛选、全页评论、卡片一致性和内联编辑卡。"""
 
     @classmethod
     def setUpClass(cls):
@@ -966,41 +975,49 @@ class TestUiRoundThree(unittest.TestCase):
         cls.css = ANNO_CSS.read_text(encoding="utf-8")
         cls.store = STORE_JS.read_text(encoding="utf-8")
 
-    # ---- 分栏:折叠与整栏显示是两件事 ----
+    def test_filter_offers_all_and_each_visibility(self):
+        """筛选菜单提供全部、公开、私有和仅本机。"""
+        start = self.js.index('class="aipm-anno__filter"')
+        menu = self.js[start:self.js.index("</select>", start)]
+        self.assertIn('<option value="all">全部</option>', menu)
+        self.assertIn("VIS_OPTIONS.map(", menu)
+        self.assertIn("v.id", menu)
+        self.assertIn("v.label", menu)
+        self.assertIn('panel.querySelector(".aipm-anno__filter select")', self.js)
 
-    def test_group_head_has_a_fold_and_an_eye(self):
-        head = _block(self.js, "function groupHead(")
-        self.assertIn('"fold-group"', head)
-        self.assertIn('"toggle-group"', head)
-        self.assertIn('"aria-expanded"', head)
-        self.assertIn('"aria-pressed"', head)
-
-    def test_both_states_are_persisted(self):
-        """折叠态与「整栏不显示」都落进 prefs,刷新后保持。"""
-        self.assertIn("collapsedLocal:", self.store)
-        self.assertIn("collapsedPrivate:", self.store)
-        self.assertIn("collapsedPublic:", self.store)
-        prefs = _block(self.store, "function prefs()")
-        self.assertIn("showLocal:", prefs)
-        # 默认展开:不是 === true 就当展开
-        self.assertIn("=== true", prefs)
+    def test_filter_defaults_and_membership_are_mode_specific(self):
+        """批注列表与评论列表各自默认展示全部记录。"""
+        self.assertIn('var filters = { annotations: "all", comments: "all" }', self.js)
+        match = _block(self.js, "function matchesFilter(")
+        self.assertIn('filters[panelMode] === "all" || filters[panelMode] === groupOf(anno)', match)
+        group = _block(self.js, "function groupOf(")
+        self.assertIn('if (isLocal(anno)) return "local"', group)
+        self.assertIn('anno.visibility === "private" ? "private" : "public"', group)
 
     def test_position_key_falls_back_in_three_steps(self):
+        apply = _block(self.js, "function applyAll()")
+        self.assertIn("offsetOf(nodes, range.startContainer, range.startOffset)", apply)
+        self.assertIn("offsetOf(nodes, range.endContainer, range.endOffset)", apply)
+        self.assertLess(apply.index("positions.set(anno.id, { start: start, end: end })"),
+                        apply.index("markRange(range, anno, nodes)"))
         block = _block(self.js, "function positionKey(")
-        self.assertIn("offsetOf(", block)
-        self.assertIn('"TextPositionSelector"', block)
-        self.assertIn("Infinity", block)
+        self.assertIn("positions.get(anno.id)", block)
+        self.assertLess(block.index("return position.start"), block.index('"TextPositionSelector"'))
+        self.assertLess(block.index("return sels[i].start"), block.index("return Infinity"))
 
-    def test_orphans_are_excluded_from_the_sort_key(self):
-        """applyAll 先写 resolved 再 markRange,孤儿两处都在 —— 排序前必须先排除。"""
-        self.assertIn("if (!orphanIds[anno.id])", _block(self.js, "function positionKey("))
-        # orphanIds 由 applyAll 维护,render 只读
+    def test_orphans_sort_after_located_annotations(self):
+        """定位失败的批注统一排在已定位的批注之后。"""
+        compare = _block(self.js, "function byPosition(")
+        self.assertIn("!!orphanIds[a.id] !== !!orphanIds[b.id]", compare)
+        self.assertLess(compare.index("return orphanIds[a.id] ? 1 : -1"),
+                        compare.index("return positionKey(a) - positionKey(b)"))
         self.assertIn("orphanIds = {};", _block(self.js, "function applyAll()"))
 
     def test_list_is_sorted_by_document_position(self):
         """批注按正文位置排;评论另有一套排序比较器(见 TestUiRoundFour)。"""
         block = _block(self.js, "function render()")
-        self.assertIn("visible.sort(panelMode === \"comments\" ? commentComparator(commentSort) : byPosition)", block)
+        self.assertIn('var inComments = panelMode === "comments"', block)
+        self.assertIn("items.sort(inComments ? commentComparator(store.prefs().commentSort) : byPosition)", block)
 
     # ---- 全页评论 ----
 
@@ -1061,10 +1078,13 @@ class TestUiRoundThree(unittest.TestCase):
     # ---- 卡片:四个操作各归其位 ----
 
     def test_card_actions_are_positioned_not_listed(self):
-        """改色在左上角圆点,编辑与删除在顶栏右端的 headTools() 里,批注卡与评论卡共用。"""
+        """批注操作区包含改色按钮和编辑、删除菜单。"""
         item = _block(self.js, "function renderItem(anno, isOrphan)")
-        self.assertIn("aipm-anno__dotwrap", item)
-        self.assertIn('dot.type = "button"', item)
+        self.assertIn("if (canEdit(anno)) acts.prepend(markerControl(anno))", item)
+        marker = _block(self.js, "function markerControl(")
+        self.assertIn("aipm-anno__dotwrap", marker)
+        self.assertIn('dot.type = "button"', marker)
+        self.assertIn("ICON.marker", marker)
         self.assertIn("headTools(anno)", item)
         self.assertIn("cardTools(anno)", _block(self.js, "function headTools("))
         tools = _block(self.js, "function cardTools(")
@@ -1092,7 +1112,9 @@ class TestUiRoundThree(unittest.TestCase):
         pop = _block(self.js, "function togglePop(")
         self.assertIn("styleHtml()", pop)
         self.assertIn("swatchHtml()", pop)
-        self.assertIn("apply({ color: color })", pop)
+        self.assertIn("patchAnnotation(anno, { color: color })", pop)
+        self.assertIn("patchAnnotation(anno, { style: style })", pop)
+        self.assertIn("syncComposer()", pop)
         self.assertIn("closePop()", _block(self.js, "function render()"))
 
     def test_body_less_cards_show_only_the_quote(self):
@@ -1171,11 +1193,13 @@ class TestUiRoundThree(unittest.TestCase):
     # ---- 样式 ----
 
     def test_card_is_a_positioning_context(self):
-        self.assertIn("position: relative;", _block(self.css, ".aipm-anno__item {"))
+        cards = _block(self.css, ".aipm-anno__item,\n.aipm-anno__comment,\n.aipm-anno__draft {")
+        self.assertIn("position: relative;", cards)
+        self.assertIn("border: 1px solid", cards)
+        self.assertIn("margin-bottom:", cards)
 
 class TestUiRoundFour(unittest.TestCase):
-    """第四轮验收:任意显隐 / 三类画法 / 悬浮窗完整选择 / 评论排序 /
-    回复的回复与权限 / 点赞。"""
+    """列表筛选、三类画法、悬浮窗、评论排序、回复权限和点赞。"""
 
     @classmethod
     def setUpClass(cls):
@@ -1183,39 +1207,54 @@ class TestUiRoundFour(unittest.TestCase):
         cls.css = ANNO_CSS.read_text(encoding="utf-8")
         cls.store = STORE_JS.read_text(encoding="utf-8")
 
-    # ---- 分栏:随意的显隐 ----
-
-    def test_the_eye_guard_is_gone(self):
-        """第三轮那道「至少留一栏」的护栏按验收意见撤掉 —— 支持随意显隐。"""
-        block = self.js[self.js.index('els.list.addEventListener("click"') :]
-        block = block[: block.index("els.account.addEventListener")]
-        self.assertNotIn("left.length === 0", block)
-        self.assertNotIn("orphansShown", block)
-        self.assertIn("setPrefs(showPatch)", block)
-
-    def test_the_eye_hides_the_items_not_the_group(self):
-        """眼睛收走的是这一栏的**内容**,不是这一栏本身:标题、条数与那只眼睛都留在
-        原地(标题变淡)。连标题一起收的话,点过的那只眼睛会跟着标题一起没了 ——
-        它自己就长在标题上,那一栏再也叫不回来。"""
+    def test_unified_list_filters_before_sorting(self):
+        """统一列表先筛选记录和模式，再对符合可见范围的内容排序。"""
         block = _block(self.js, "function render()")
-        self.assertNotIn("if (!shown && !draftHere) return;", block)
-        self.assertIn("var hidden = prefs[groupShownKey(g.key)] === false;", block)
-        self.assertLess(
-            block.index("appendChild(groupHead("), block.index("if (hidden ||")
-        )
+        sequence = ("publicList.concat(privateList).concat(localList)", ".filter(listed)",
+                    ".filter(inMode)", ".filter(matchesFilter)", ".filter(inPassage)",
+                    "items.sort(", "items.forEach(")
+        positions = [block.index(step) for step in sequence]
+        self.assertEqual(positions, sorted(positions))
+        self.assertEqual(block.count("items.sort("), 1)
 
-    def test_every_column_keeps_its_head_even_when_empty(self):
-        """公开、私有和本机栏目持续显示标题与计数。"""
-        block = _block(self.js, "function render()")
-        self.assertNotIn("if (visible.length === 0 && !draftHere", block)
-        self.assertIn("appendChild(groupHead(g.key, visible.length", block)
+    def test_filter_change_updates_the_active_mode(self):
+        change = _block(self.js, 'els.filter.addEventListener("change"')
+        self.assertIn("filters[panelMode] = els.filter.value", change)
+        self.assertIn('if (panelMode === "annotations") applyAll()', change)
+        self.assertIn("render()", change)
+        self.assertIn("els.filter.value = filters[panelMode]", self.js)
+        self.assertIn('els.filter.setAttribute("aria-label", "筛选" + label)', _block(self.js, "function syncMode()"))
 
-    def test_empty_columns_show_their_visibility_and_login_state(self):
-        """展开的空栏目说明当前可见范围，私有栏目提示登录。"""
-        body = _block(self.js, "function render(")
-        self.assertIn("if (visible.length === 0 && pending === null)", body)
-        self.assertIn('empty.setAttribute("data-group", g.key)', body)
-        self.assertIn('g.key === "private" && !auth.isLoggedIn()', body)
+    def test_same_sentence_uses_overlapping_document_positions(self):
+        """同句批注按正文位置相交判定，其他位置的相同文本独立显示。"""
+        sentence = _block(self.js, "function sentenceAt(")
+        self.assertIn('granularity: "sentence"', sentence)
+        self.assertIn("base + sentence.index", sentence)
+        self.assertIn("start + sentence.segment.length", sentence)
+        scope = _block(self.js, "function inPassage(")
+        self.assertIn('!passage || panelMode === "comments" || anno.id === passage.id', scope)
+        self.assertIn("positions.get(anno.id)", scope)
+        self.assertIn("pos.start < passage.end && pos.end > passage.start", scope)
+
+    def test_mark_opens_passage_and_return_keeps_visibility_selection(self):
+        self.assertIn('document.addEventListener("click", openPassage)', self.js)
+        self.assertIn('document.addEventListener("keydown", openPassage)', self.js)
+        action = _block(self.js, "function openPassage(")
+        self.assertIn("mark.tabIndex < 0", action)
+        self.assertIn('e.key !== "Enter" && e.key !== " "', action)
+        self.assertIn("passage = sentenceAt(mark, e)", action)
+        restore = _block(self.js, 'els.allPassages.addEventListener("click"')
+        self.assertLess(restore.index("passage = null"), restore.index("render()"))
+        self.assertNotIn("filters[", restore)
+        self.assertIn("els.filter.focus(", restore)
+
+    def test_private_empty_state_offers_login(self):
+        """未登录时，私有范围的空列表提供登录入口。"""
+        empty = _block(self.js, "function emptyState(")
+        self.assertIn('=== "private" && !auth.isLoggedIn()', empty)
+        self.assertIn('addEventListener("click", openAccount)', empty)
+        self.assertIn("if (!items.length && !editorDraft) els.list.appendChild(emptyState())",
+                      _block(self.js, "function render()"))
 
     # ---- 三类画法 ----
 
@@ -1233,23 +1272,13 @@ class TestUiRoundFour(unittest.TestCase):
         self.assertIn("st.icon +", builder)
         self.assertIn('"</button>"', builder)
 
-    def test_the_show_all_button_is_gone(self):
-        """「显示全部」是第三轮那颗「回来的路」的补丁 —— 那时三栏收光后面板上只剩
-        一句空白,因为眼睛自己长在被收走的标题上。现在标题一直留着,点哪只眼睛都能
-        回来,那颗按钮没得可走了,不许回潮。"""
-        block = _strip_comments(_block(self.js, "function render()"))
-        self.assertNotIn('"show-all"', block)
-        self.assertNotIn("显示全部", _strip_comments(self.js))
-
-    def test_hiding_a_column_also_takes_its_page_highlights(self):
-        """眼睛收走的那一栏,正文里对应的高亮也跟着收。收的是**画上去的那一笔**,
-        不是那段文字:mark 仍旧裹着原文,只把底色与下划线撤掉 —— display/visibility
-        一类的规则会把正文挖出几个洞,行高也跟着跳。"""
+    def test_annotation_filter_hides_ink_and_keeps_text_readable(self):
+        """筛选时同步隐藏正文的底色和下划线，保留正文与排版。"""
         mark = _block(self.js, "function markRange(")
         self.assertIn('setAttribute("data-group", groupOf(anno))', mark)
         sync = _block(self.js, "function syncGroupVisibility(")
         self.assertIn('cl.toggle("aipm-anno-hide-" + g, off)', sync)
-        self.assertIn('prefs[prefKey("show", g)] === false', sync)
+        self.assertIn('filters.annotations !== "all" && filters.annotations !== g', sync)
         self.assertIn('document.querySelectorAll', sync)
         render = _block(self.js, "function render()")
         self.assertIn("syncGroupVisibility();", render)
@@ -1271,36 +1300,21 @@ class TestUiRoundFour(unittest.TestCase):
         self.assertIn('setAttribute("tabindex", off ? "-1" : "0")', sync)
         self.assertNotIn("aria-hidden", _strip_comments(sync))
 
-    def test_a_hidden_column_takes_its_orphans_with_it(self):
-        """未在正文中定位的那些也属于它原来那一栏,眼睛收走一栏时不许从这里漏回来。"""
+    def test_count_and_sort_controls_follow_the_filter(self):
+        """计数、排序和折叠入口根据筛选后的评论更新。"""
         block = _block(self.js, "function render(")
-        self.assertIn("shownOrphans", block)
-        self.assertIn("prefs[groupShownKey(groupOf(anno))] !== false", block)
-        self.assertNotIn("String(orphans.length)", block)
+        self.assertLess(block.index(".filter(matchesFilter)"), block.index("els.count.textContent"))
+        self.assertIn("items.length ? String(items.length)", block)
+        self.assertIn('panelMode === "comments" && items.length > 0', block)
+        self.assertIn("els.filters.appendChild(sortRow(items.some(repliesOf)))", block)
+        self.assertIn("if (!hasReplies) return row", _block(self.js, "function sortRow("))
 
-    def test_the_comments_eye_never_touches_the_page(self):
-        """评论不锚正文,评论那一栏的眼睛只管列表 —— 它不该碰正文里的高亮。
-        两边因此各存一份键:在评论面板里收掉一栏,文章该怎么画还怎么画。"""
-        key = _block(self.js, "function groupShownKey(")
-        self.assertIn('panelMode === "comments" ? "showComments" : "show"', key)
-        # 正文那一侧读的始终是批注那份键,不看当前在哪个模式
-        sync = _block(self.js, "function syncGroupVisibility(")
-        self.assertIn('prefs[prefKey("show", g)] === false', sync)
-        self.assertNotIn("groupShownKey", _strip_comments(sync))
-        self.assertNotIn("panelMode", _strip_comments(sync))
-        # 分组头 / 列表 / 未定位组 / 眼睛的点击:四处都走模式各自的那份键
-        for marker in ("function groupHead(", "function render()",
-                       'els.list.addEventListener("click"'):
-            block = _block(self.js, marker)
-            self.assertNotIn('prefKey("show"', _strip_comments(block))
-
-    def test_both_eyes_persist_under_their_own_keys(self):
-        """两份键都要落进 store 的白名单 —— prefs() 只回列出来的那几个,
-        漏掉的话 setPrefs 写进去、读出来就没了(点完眼睛像没反应)。"""
-        prefs = _block(self.store, "function prefs()")
-        for name in ("showLocal", "showPrivate", "showPublic",
-                     "showCommentsLocal", "showCommentsPrivate", "showCommentsPublic"):
-            self.assertIn(f"{name}: p.{name} !== false", prefs)
+    def test_comment_filter_leaves_page_highlights_alone(self):
+        """正文标记始终按批注视图的筛选条件显示。"""
+        sync = _strip_comments(_block(self.js, "function syncGroupVisibility("))
+        self.assertIn("filters.annotations", sync)
+        self.assertNotIn("filters.comments", sync)
+        self.assertNotIn("panelMode", sync)
 
     def test_store_owns_the_style_whitelist(self):
         self.assertIn('ANNO_STYLES = ["underline", "highlight", "both"]', self.store)
@@ -1319,20 +1333,38 @@ class TestUiRoundFour(unittest.TestCase):
         self.assertIn("--aipm-mark-wash", self.css)
         self.assertIn("--aipm-mark-ink", self.css)
 
+    def test_other_readers_public_annotations_share_one_underline(self):
+        """他人的公开批注使用同一套淡下划线，自己的批注保留颜色和画法。"""
+        self.assertIn('anno.visibility === "public" && !canEdit(anno)', _block(self.js, "function isReaderMark("))
+        style = _block(self.js, "function styleOf(")
+        self.assertIn('if (isReaderMark(anno)) return "underline"', style)
+        self.assertIn("anno.style", style)
+        self.assertIn('isReaderMark(anno) ? "reader" : anno.color || store.DEFAULT_COLOR',
+                      _block(self.js, "function markColor("))
+        self.assertIn('mark.setAttribute("data-color", markColor(anno))', _block(self.js, "function markRange("))
+        self.assertIn("var color = markColor(anno)", _block(self.js, "function renderItem("))
+        reader = _block(self.css, '.aipm-anno-mark[data-color="reader"],\n.aipm-anno__item[data-color="reader"] {')
+        self.assertIn("--aipm-mark-ink: color-mix(", reader)
+        self.assertIn("transparent", reader)
+
+    def test_matching_marks_have_priority_then_own_marks(self):
+        priority = _block(self.js, "function markPriority(")
+        self.assertIn('filters.annotations !== "all" && filters.annotations !== groupOf(anno)', priority)
+        self.assertIn("(hidden ? 2 : 0) + (isReaderMark(anno) ? 1 : 0)", priority)
+        self.assertIn("return markPriority(a) - markPriority(b)", _block(self.js, "function applyAll()"))
+
     # ---- 悬浮窗 ----
 
-    def test_toolbar_is_one_row_of_style_colour_pen_and_close(self):
-        """一行:画法 / 颜色 / 写批注 / 收起。顺序即视觉顺序。"""
+    def test_toolbar_keeps_styles_and_colours_in_the_draw_palette(self):
+        """工具条首行显示四个操作，划线菜单包含画法与颜色。"""
         bar = self.js[self.js.index("toolbar.innerHTML =") :]
         bar = bar[: bar.index("document.body.appendChild(toolbar)")]
-        self.assertIn("styleHtml()", bar)
-        self.assertIn("swatchHtml()", bar)
-        self.assertLess(bar.index("styleHtml()"), bar.index("swatchHtml()"))
-        self.assertLess(bar.index("swatchHtml()"), bar.index("aipm-anno__tb-annotate"))
-        self.assertLess(bar.index("aipm-anno__tb-annotate"), bar.index("aipm-anno__tb-cancel"))
-        # 一行:没有第二行的那种行容器
-        self.assertNotIn("aipm-anno__tb-row", bar)
-        self.assertNotIn("aipm-anno__tb-spacer", bar)
+        sequence = ("aipm-anno__tb-draw", "aipm-anno__tb-annotate", "aipm-anno__tb-ask",
+                    "aipm-anno__tb-cancel", 'class="aipm-anno__tb-palette" hidden',
+                    "styleHtml()", "swatchHtml()")
+        order = [bar.index(step) for step in sequence]
+        self.assertEqual(order, sorted(order))
+        self.assertIn('aria-expanded="false" aria-controls="aipm-anno-palette"', bar)
 
     def test_toolbar_drops_the_visibility_chips(self):
         """可见范围不在这条悬浮窗上问了 —— 划词挑颜色是「把这段划出来」,
@@ -1345,34 +1377,32 @@ class TestUiRoundFour(unittest.TestCase):
         for vis in ("公开", "私有", "仅本机"):
             self.assertNotIn(vis, bar)
 
-    def test_the_pen_button_is_icon_only(self):
-        """「写批注」三个字去掉,只留一支笔 —— 但它仍要能被读到、被悬停解释。"""
+    def test_toolbar_actions_have_visible_labels(self):
         bar = self.js[self.js.index("toolbar.innerHTML =") :]
         bar = bar[: bar.index("document.body.appendChild(toolbar)")]
-        pen = bar[bar.index("aipm-anno__tb-annotate") :]
-        pen = pen[: pen.index("</button>")]
-        self.assertIn("ICON.pen", pen)
-        self.assertNotIn("<span>", pen)
-        self.assertIn('aria-label="写批注"', pen)
-        self.assertIn('title="写批注"', pen)
+        for label in ("划线", "写批注", "问助手", "取消"):
+            self.assertIn(label + "</button>", bar)
 
-    def test_picking_a_colour_highlights_without_opening_the_editor(self):
-        """选色 = 当场落这条高亮:不开面板,也不要一个字。"""
-        handler = self.js[self.js.index('toolbar.addEventListener("click"') :]
-        handler = handler[: handler.index("\n  /*")]
-        swatch_branch = handler[handler.index('closest(".aipm-anno__swatch")') :]
-        swatch_branch = swatch_branch[: swatch_branch.index("return;")]
-        self.assertIn("quickHighlight()", swatch_branch)
-        self.assertIn("store.setLastColor(activeColor)", swatch_branch)
-        self.assertNotIn("startCreate()", swatch_branch)
-        self.assertNotIn("beginEditor", swatch_branch)
+    def test_palette_changes_the_same_highlight(self):
+        handler = _block(self.js, 'toolbar.addEventListener("click"')
+        self.assertIn("quickHighlight()", _block(handler, "if (drawButton.contains(e.target))"))
+        self.assertEqual(handler.count("quickHighlight()"), 1)
+        self.assertIn("store.setLastColor(activeColor)", handler)
+        self.assertIn("updateHighlight({ color: activeColor })", handler)
+        self.assertIn("updateHighlight({ style: activeStyle })", handler)
+        update = _block(self.js, "function updateHighlight(")
+        self.assertIn("selection.highlight.then(", update)
+        self.assertIn("patchAnnotation(anno, patch)", update)
 
-    def test_quick_highlight_lands_an_empty_body_annotation(self):
-        """纯高亮没有文字,这是服务端明确允许的(annotations.ts 的 allowEmpty),
-        所以这条路没有绕开任何校验。"""
+    def test_draw_immediately_creates_or_removes_one_empty_annotation(self):
         fn = _block(self.js, "function quickHighlight()")
-        self.assertIn('submitAnnotation(selectors, "", visibility, false)', fn)
-        self.assertIn("hideToolbar()", fn)
+        self.assertIn('submitAnnotation(selection.selectors, "", visibility, false,', fn)
+        self.assertIn('setPalette(true, false)', fn)
+        self.assertIn("removeAnnotation(anno)", _block(fn, "if (selection.highlight)"))
+        guard = _block(self.js, "function editableHighlight(")
+        for check in ("!canEdit(anno)", "isShadow(anno)", "anno.body", "repliesOf(anno)",
+                      'anno.origin === "smart"', "isPageComment(anno)"):
+            self.assertIn(check, guard)
         self.assertNotIn("beginEditor", fn)
         self.assertNotIn("openPanel", fn)
         for vis in ("public", "private", "local"):
@@ -1410,15 +1440,10 @@ class TestUiRoundFour(unittest.TestCase):
     def test_new_comment_editor_lands_on_the_button_slot(self):
         """评论入口和新建编辑器位于评论内容后方。"""
         block = _block(self.js, "function render()")
-        self.assertIn("editorDraft.page === true ? materializeEditor()", block)
-        self.assertIn('"new-comment"', block)
-        self.assertLess(block.index("els.list.appendChild(empty)"),
-                        block.index('"new-comment"'))
-        # 整页评论编辑器独立于批注分组。
-        slot = _block(self.js, "function draftSlot()")
-        self.assertIn('if (panelMode === "comments") return null;', slot)
-        # 于是 render 里不再需要「评论钉在最上面」那个特例
-        self.assertNotIn("-Infinity", block)
+        composer = block.index("editorDraft.page === true ? materializeEditor()")
+        self.assertLess(block.index("renderCommentItem(anno)"), composer)
+        self.assertLess(block.index("emptyState()"), composer)
+        self.assertLess(composer, block.index('"new-comment"'))
 
     # ---- 评论排序 ----
 
@@ -1437,7 +1462,7 @@ class TestUiRoundFour(unittest.TestCase):
     def test_sort_row_carries_no_label(self):
         """「排序」这个提示语按验收意见去掉 —— 芯片自己写着「最热 / 最新」,
         语义交给 radiogroup 的 aria-label。"""
-        row = _block(self.js, "function sortRow()")
+        row = _block(self.js, "function sortRow(")
         self.assertNotIn("aipm-anno__sort-label", row)
         self.assertIn('setAttribute("aria-label", "评论排序")', row)
         self.assertNotIn("aipm-anno__sort-label", self.css)
@@ -1453,11 +1478,11 @@ class TestUiRoundFour(unittest.TestCase):
         self.assertIn("(anno.likeCount || 0) + repliesOf(anno)", _block(self.js, "function hotOf("))
 
     def test_sort_is_persisted_and_switchable(self):
-        row = _block(self.js, "function sortRow()")
+        row = _block(self.js, "function sortRow(")
         self.assertIn('store.setPrefs({ commentSort: s.id })', row)
         self.assertIn("is-active", row)
         # 批注不参与评论排序
-        self.assertIn("commentComparator(commentSort) : byPosition", _block(self.js, "function render()"))
+        self.assertIn("commentComparator(store.prefs().commentSort) : byPosition", _block(self.js, "function render()"))
 
     # ---- 回复 ----
 
@@ -1529,11 +1554,9 @@ class TestUiRoundFour(unittest.TestCase):
 
     def test_style_and_colour_are_patched_together(self):
         fn = _block(self.js, "function submitEditor()")
-        self.assertIn("style: activeStyle", fn)
-        self.assertIn("apply({ style: nextStyle })", self.js)
-        self.assertIn("apply({ color: color })", self.js)
-        # 已存卡片把这两个回调接到 patchAnnotation 上,服务端 PATCH 支持 style
-        self.assertIn("patchAnnotation(anno, patch);", self.js)
+        self.assertIn("var patch = { body: body, color: activeColor, style: activeStyle };", fn)
+        self.assertIn("patchAnnotation(target, patch)", fn)
+        self.assertIn("store.localUpdate(target.page, target.id, patch)", fn)
 
 class TestUiRoundFive(unittest.TestCase):
     """第五轮验收:页头收拢到右侧 / 评论卡另起一套 / 评论编辑卡落在入口按钮上。"""
@@ -1567,8 +1590,7 @@ class TestUiRoundFive(unittest.TestCase):
     # ---- 评论卡:另起一套骨架 ----
 
     def test_comment_card_does_not_reuse_the_annotation_skeleton(self):
-        """评论不锚正文,批注卡顶栏那一排(色点、引文、可见范围、角标)在这里全是
-        空的 —— 它要的是另一套:谁、什么时候、说了什么。"""
+        """评论保留作者和时间，使用独立的正文样式。"""
         item = _block(self.js, "function renderCommentItem(anno)")
         self.assertIn("aipm-anno__comment", item)
         for gone in ("aipm-anno__dotwrap", "aipm-anno__item-quote", "aipm-anno__item-body", "data-color"):
@@ -1598,14 +1620,14 @@ class TestUiRoundFive(unittest.TestCase):
             self.assertIn(unit, fn)
         self.assertIn("absTime(iso).slice(0, 10)", fn)
 
-    def test_mine_gets_a_left_line(self):
-        """评论没有颜色那套语言,「这条是我的」只能靠左边线。"""
+    def test_comment_authorship_is_shown_in_the_header(self):
+        """自己的评论通过用户名颜色标识，卡片四边一致。"""
         item = _block(self.js, "function renderCommentItem(anno)")
         self.assertIn('setAttribute("data-mine"', item)
         self.assertIn("canEdit(anno)", item)
-        rule = self.css[self.css.index('.aipm-anno__comment[data-mine="true"]') :]
-        rule = rule[: rule.index("}")]
-        self.assertIn("border-left-color", rule)
+        rule = _block(self.css, '.aipm-anno__comment[data-mine="true"] .aipm-anno__cname {')
+        self.assertIn("color: var(--aipm-anno-accent)", rule)
+        self.assertNotIn("border-left", _block(self.css, ".aipm-anno__comment {"))
 
     def test_comment_cards_are_measured_for_peek(self):
         """抽屉的 peek 高度按「一张卡」算 —— 评论卡得进这条查询,否则评论视图下
@@ -1614,38 +1636,38 @@ class TestUiRoundFive(unittest.TestCase):
 
     # ---- 评论编辑卡 ----
 
-    def test_comment_editor_shares_the_comment_skeleton(self):
-        """写的时候看到的排版,就是发出去之后的排版。"""
-        fn = _block(self.js, "function buildCommentEditor(")
-        self.assertIn("aipm-anno__comment is-draft", fn)
-        self.assertIn('form.setAttribute("data-editor", "comment")', fn)
-        # 评论没有画法与颜色,那些控件一个都不该在
+    def test_comment_editor_shares_the_composer(self):
+        """评论共用编辑区和可见范围，画法与引文专供批注。"""
+        fn = _block(self.js, "function buildEditor(")
+        self.assertIn('form.setAttribute("data-editor", comment ? "comment" : opts.kind)', fn)
+        self.assertIn("if (!comment && opts.quote)", fn)
+        self.assertIn("markerControl(null)", _block(fn, "if (!comment)"))
         for gone in ("swatchHtml()", "styleHtml()"):
             self.assertNotIn(gone, fn)
         self.assertIn("buildVisPicker()", fn)
 
-    def test_comment_placeholder_is_not_the_annotation_one(self):
-        """「写点什么(可留空,只做高亮)」是批注的话 —— 评论既不能留空,也没有
-        高亮可做。"""
-        fn = _block(self.js, "function buildCommentEditor(")
-        self.assertIn("写下你的评论…", fn)
-        self.assertNotIn("写点什么", fn)
-        # 批注那条路原样保留
-        self.assertIn("写点什么(可留空,只做高亮)…", _block(self.js, "function buildEditor("))
+    def test_comment_and_annotation_placeholders(self):
+        """仅批注支持留空。"""
+        fn = _block(self.js, "function buildEditor(")
+        self.assertIn('comment ? "写下你的评论…" : "写下批注（可留空）…"', fn)
+        self.assertIn('comment && opts.kind === "create" ? "发表" : "保存"', fn)
 
     def test_editor_shows_the_range_on_the_menu_button(self):
-        """编辑卡的名字一行只写名字;可见范围写在保存键旁那颗菜单按钮上,只出现一次。"""
+        """可见范围按钮显示名称和图标。"""
         sync = _block(self.js, "function syncComposer()")
-        self.assertIn('els.draftMeta.textContent = me || "本机";', sync)
-        self.assertIn('.querySelector(".aipm-anno__vislabel").textContent = label.text;', sync)
-        self.assertIn('.querySelector(".aipm-anno__visicon").innerHTML = visOptionOf(vis).icon;', sync)
+        self.assertIn('var option = visOptionOf(vis)', sync)
+        self.assertIn('.querySelector(".aipm-anno__vislabel").textContent = option.label;', sync)
+        self.assertIn('.querySelector(".aipm-anno__visicon").innerHTML = option.icon;', sync)
 
-    def test_comment_card_shows_its_range_next_to_the_name(self):
-        """评论卡与批注卡一样,可见范围跟在名字后面;自己的那条点开就能改。"""
-        item = _block(self.js, "function renderCommentItem(anno)")
-        self.assertIn('head.querySelector(".aipm-anno__cline").appendChild(visChip(anno));', item)
-        self.assertNotIn('setAttribute("data-vis"', item)
-        self.assertNotIn(".aipm-anno__comment[data-vis", self.css)
+    def test_comment_header_combines_anonymous_local_identity_and_visibility(self):
+        """未登录的本机记录只显示一个带图标的可见范围入口。"""
+        head = _block(self.js, "function commentHead(anno)")
+        local = _block(head, "if (isLocal(anno)")
+        self.assertIn("who.appendChild(visChip(anno, true))", local)
+        self.assertNotIn("avatarOf(", local)
+        self.assertNotIn("nameOf(", local)
+        self.assertIn("acts.prepend(visChip(anno))", head)
+        self.assertIn("acts.appendChild(headTools(anno))", head)
 
     def test_comment_body_cannot_be_empty(self):
         fn = _block(self.js, "function submitEditor()")
@@ -1656,9 +1678,7 @@ class TestUiRoundFive(unittest.TestCase):
     def test_editor_dispatch_covers_three_shapes(self):
         fn = _block(self.js, "function materializeEditor()")
         self.assertIn("buildReplyEditor(editorDraft)", fn)
-        self.assertIn("isCommentDraft()", fn)
-        self.assertIn("buildCommentEditor(editorDraft)", fn)
-        self.assertIn("buildEditor(editorDraft)", fn)
+        self.assertIn("buildEditor(editorDraft, isCommentDraft())", fn)
         # 只有新评论在全页评论的编辑卡落在那颗按钮的位置上
         self.assertIn("editorDraft.page === true", _block(self.js, "function render()"))
 
@@ -1673,23 +1693,22 @@ class TestUiRoundFive(unittest.TestCase):
     # ---- 共用件 ----
 
     def test_shared_pieces_are_shared(self):
-        """回复区、顶栏右端那排图标与底部操作链两边长得一样,不该各抄一份 —— 抄一份就会各自漂移。"""
+        """批注和评论共用回复区、操作菜单与可见范围控件。"""
         item = _block(self.js, "function renderItem(anno, isOrphan)")
         comment = _block(self.js, "function renderCommentItem(anno)")
-        for shared in ("repliesBox(anno", "headTools(anno)", "itemActions(anno,", "visChip(anno)"):
+        self.assertIn("commentHead(anno)", comment)
+        head = _block(self.js, "function commentHead(anno)")
+        for shared in ("headTools(anno)", "itemActions(anno,", "visChip(anno)"):
             self.assertIn(shared, item)
-            self.assertIn(shared.split("(")[0], comment)
+            self.assertIn(shared, head)
         self.assertEqual(self.js.count("function repliesBox("), 1)
         self.assertEqual(self.js.count("function itemActions("), 1)
         self.assertEqual(self.js.count("function cardTools("), 1)
         self.assertEqual(self.js.count("function headTools("), 1)
         self.assertEqual(self.js.count("function visChip("), 1)
 
-    def test_both_cards_share_one_reply_hierarchy(self):
-        """回复那套层级只有**一份**实现,批注卡与评论卡都从它出来 —— 「收起回复」、
-        逐层折叠、@ 拍平、翻页、计数全在 repliesBox 里。谁要是给其中一边另写一套,
-        两边的层级迟早会漂,而漂的那一边没人会立刻发现。
-        """
+    def test_both_cards_share_one_reply_list(self):
+        """批注卡和评论卡共用分组、折叠和分页。"""
         item = _block(self.js, "function renderItem(anno, isOrphan)")
         comment = _block(self.js, "function renderCommentItem(anno)")
         # 批注卡多传一个「默认折起来」—— 层级本身仍是同一份实现
@@ -1700,8 +1719,7 @@ class TestUiRoundFive(unittest.TestCase):
             "function replyHead(",
             "function replyBody(",
             "function replyViewOf(",
-            "function plannedRows(",
-            "function ancestorChain(",
+            "function replyThreads(",
         ):
             self.assertEqual(self.js.count(fn), 1, f"{fn} 应当只有一份实现")
         # 回复区不认面板模式:层级与折叠对「批注 / 评论」两边是同一件事,
@@ -1717,12 +1735,7 @@ class TestUiRoundFive(unittest.TestCase):
 
 
 class TestReplyThreadFollowsItsParent(unittest.TestCase):
-    """楼层按「谁回了谁」排,不是照收到的顺序平铺。
-
-    平铺时后写的那条总落在最末尾:回第一层的那条会排在「顶层第二条」底下,缩进
-    还是一层 —— 读起来就是「回的是顶层第二条」,回复挂到了不是它回的那条名下。
-    回复挨着它回的那条站,缩进才说明得了问题。
-    """
+    """回复按照讨论关系排列，删除父回复后保留后续对话。"""
 
     @classmethod
     def setUpClass(cls):
@@ -1730,22 +1743,20 @@ class TestReplyThreadFollowsItsParent(unittest.TestCase):
         cls.css = ANNO_CSS.read_text(encoding="utf-8")
         cls.box = _block(cls.js, "function repliesBox(anno, opts)")
 
-    def test_replies_are_walked_as_a_tree(self):
-        box = self.box
-        self.assertIn("childrenOf", box)
-        self.assertIn("paintReply", box)
-        # 子回复紧跟在父回复后面铺开(第三个参数是这个楼层还剩几行可铺)
-        self.assertIn("paintReply(kids[i], depth + 1, budget)", box)
-        # 顶层:没有父级的、以及父级已经找不到的(悬空 parentId),都从同一个桶里出来
-        self.assertIn('byId[r.parentId] ? r.parentId : ""', box)
-        self.assertIn('childrenOf[""]', box)
-        # 平铺那条老路(照数组顺序 forEach,深度事后另算)整个撤掉
-        self.assertNotIn("depthOf(", box)
+    def test_replies_follow_the_order_of_publication_in_their_thread(self):
+        groups = _block(self.js, "function replyThreads(replies)")
+        self.assertIn("return tsMs(a.createdAt) - tsMs(b.createdAt);", groups)
+        self.assertIn("ordered.forEach(function (reply)", groups)
+        self.assertIn("var parent = byId.get(reply.parentId);", groups)
+        self.assertIn("parent ? parent.thread :", groups)
+        self.assertIn("if (parent) thread.replies.push(reply);", groups)
+        self.assertIn("else threads.push(thread);", groups)
+        self.assertIn("appendReply(reply, byId.get(reply.parentId).reply)", self.box)
 
     def test_editor_is_last_in_both_card_layouts(self):
         for signature in ("function renderItem(anno, isOrphan)", "function renderCommentItem(anno)"):
             card = _block(self.js, signature)
-            self.assertLess(card.index("wrap.appendChild(acts)"), card.index("appendReplyEditor(wrap, anno)"))
+            self.assertLess(card.index("wrap.appendChild(box)"), card.index("appendReplyEditor(wrap, anno)"))
             self.assertEqual(card.count("appendReplyEditor(wrap, anno)"), 1)
 
     def test_reply_box_uses_the_card_width(self):
@@ -1790,12 +1801,7 @@ class TestReplyShowsItsAuthor(unittest.TestCase):
 
 
 class TestRepliesAreFoldedAndPaged(unittest.TestCase):
-    """回复多了以后的读法:楼层先露几条、顶层回复翻页。
-
-    与 B 站、YouTube 同一个办法 —— 一条热评底下挂着几十条回复时,列表不该被它
-    一条占满;顶层回复积到几百条时,一面墙不如翻页好找。缩进另有一条:到顶之后
-    不再往右缩,改口称「回复 @某人」(见 TestDeepRepliesGoFlat)。
-    """
+    """回复预览、讨论开合和分页。"""
 
     @classmethod
     def setUpClass(cls):
@@ -1811,96 +1817,47 @@ class TestRepliesAreFoldedAndPaged(unittest.TestCase):
         self.assertIn("replyView[annoId]", fn)
         self.assertIn("var view = replyViewOf(anno.id);", self.box)
 
-    def test_every_level_folds_on_its_own(self):
-        """折叠逐层独立:每个节点只管自己那几条**直接**子回复。一个楼层底下挂了
-        几十条、其中某一条底下又挂了几十条,两处各收各的 —— 一刀切在楼层上的话,
-        这两种「很多」只能一起收,想看其中一个就得把整层铺开。"""
-        box = self.box
+    def test_each_thread_shares_one_fold_state(self):
         self.assertIn("var REPLY_PREVIEW = 3;", self.js)
-        self.assertIn("var limit = limitOf(r, kids, openSet, closedSet);", box)
-        fn = _block(self.js, "function limitOf(node, kids, openSet, closedSet)")
-        self.assertIn("if (closedSet[node.id] === true) return 0;", fn)
-        self.assertIn("if (openSet[node.id] === true) return kids.length;", fn)
-        self.assertIn("return Math.min(REPLY_PREVIEW, kids.length);", fn)
-        # 开合态按**节点 id** 记,不按楼层 —— 楼层也只是个节点
-        self.assertIn("openSet[r.id] === true", box)
-        self.assertIn('view.open[node.id] = how === "open";', box)
-        self.assertIn('view.closed[node.id] = how === "closed";', box)
-        # 三个方向各有自己的说法:收着的说「还藏了几条」、预览的说「还剩几条」、
-        # 全铺的说「收回去」
-        self.assertIn('label = "展开 " + kids.length + " 条回复";', box)
-        self.assertIn('label = "展开剩余 " + rest + " 条回复";', box)
-        self.assertIn('label = "收起回复";', box)
-        # 「收起」只挂缩进最深那一档(原始批注/评论 → 回复):它的三条预览是有用的,
-        # 不该再多一颗按钮;更深的不挂 —— 理由见 TestChainOfRepliesGetsOneFold
-        self.assertIn("var sweepable = depth === MAX_DEPTH && kids.length > 0;", box)
-        # 每颗开合缩进到它将要展开的那一层**的实际**档位(封顶之后),否则一屏上
-        # 几颗分不清谁管谁,深过封顶的那几颗还会飘到它露出的那几条右边
-        self.assertIn("Math.min(depth + 1, MAX_DEPTH),", box)
-        # 档位与回复一致:两条规则算的是同一个值(见 .aipm-anno__reply[data-depth])
-        self.assertEqual(
-            _decl(_block(self.css, ".aipm-anno__reply-more[data-depth] {"), "margin-left"),
-            _decl(_block(self.css, ".aipm-anno__reply[data-depth] {"), "margin-left"),
-        )
+        self.assertIn("var id = thread.root.id;", self.box)
+        self.assertIn("view.closed[id] = expanded;", self.box)
+        self.assertLess(self.box.index("if (!expanded) return;"), self.box.index("thread.replies.slice("))
 
-    def test_a_cut_level_keeps_quiet_about_how_many_are_left(self):
-        """被楼层总额截断的那一层**不挂**开合:那一刻「还剩几条」是总额说了算,
-        挂在这儿会报一个只数了本层的数,点下去也补不齐(补得齐的那颗在楼层末尾)。"""
-        box = self.box
-        self.assertIn("var got = paintReply(kids[i], depth + 1, budget);", box)
-        self.assertIn("if (got === 0) break;", box)
-        self.assertIn("if (painted >= limit) {", box)
+    def test_thread_preview_includes_all_descendants(self):
+        self.assertIn("var total = thread.replies.length;", self.box)
+        self.assertIn("var limit = view.rows[id] || REPLY_PREVIEW;", self.box)
+        self.assertIn("thread.replies.slice(0, limit)", self.box)
+        self.assertIn("if (total > limit)", self.box)
+        self.assertIn('"查看更多回复（剩余 " + (total - limit)', self.box)
 
-    def test_a_floor_stops_at_a_row_cap(self):
-        """逐层折叠治的是「某一层特别宽」,治不了「每一层都不少」—— 每层露 3 条,
-        四层下去就是 1 + 3 + 9 + 27,再深一层又翻三倍。楼层那道总行数上限兜这个底。"""
-        box = self.box
+    def test_thread_pagination_keeps_the_first_new_reply_in_focus(self):
         self.assertIn("var REPLY_ROWS_MAX = 20;", self.js)
-        self.assertIn("var cap = view.rows[floor.id] || REPLY_ROWS_MAX;", box)
-        self.assertIn("paintReply(floor, 0, { left: cap })", box)
-        # 一行都铺不出来就回头:行数在入口扣,报出来的数才与实际铺的对得上
-        self.assertIn("if (budget.left <= 0) return 0;", box)
-        self.assertIn("budget.left--;", box)
-        self.assertIn("plannedRows(childrenOf, openSet, closedSet, floor) - paintedRows", box)
-        self.assertIn('"本层还有 " + cut + " 条回复"', box)
-        self.assertIn("view.rows[floor.id] = cap + REPLY_ROWS_MAX;", box)
-        # 「本该铺几行」按当前开合态算,不看上限 —— 两个数一减才是被截掉的
-        fn = _block(self.js, "function limitOf(node, kids, openSet, closedSet)")
-        self.assertIn("openSet[node.id] === true", fn)
-        self.assertIn("closedSet[node.id] === true", fn)
+        self.assertIn("view.rows[id] = limit + REPLY_ROWS_MAX;", self.box)
+        self.assertIn("var next = thread.replies[limit];", self.box)
+        self.assertIn("CSS.escape(next.id)", self.box)
 
     def test_top_level_replies_are_paged(self):
         self.assertIn("var REPLY_PAGE = 20;", self.js)
-        self.assertIn("floors.slice(0, page * REPLY_PAGE)", self.box)
-        self.assertIn('"展开更多回复(" + restFloors + " 条)"', self.box)
+        self.assertIn("groups.threads.slice(0, page * REPLY_PAGE)", self.box)
+        self.assertIn('"展开更多回复(" + restThreads + " 条)"', self.box)
         self.assertIn("view.page = page + 1;", self.box)
-        self.assertIn("var restFloors = floors.length - shownFloors.length;", self.box)
+        self.assertIn("var restThreads = groups.threads.length - shownThreads.length;", self.box)
 
     def test_the_reply_being_answered_is_forced_into_view(self):
-        """正在回复的那一条必须看得见。逐层折叠之后,**沿途每一层**都得放开 ——
-        只放开楼层不够,中间任何一层收着,它还是画不出来。"""
-        box = self.box
-        self.assertIn(
-            "var editorChain = replyingHere && replyParent "
-            "? ancestorChain(byId, byId[replyParent]) : [];",
-            box,
-        )
-        self.assertIn("editorChain.forEach(function (id) {", box)
-        self.assertIn("openSet[id] = true;", box)
-        self.assertIn("page = Math.max(page, Math.floor(i / REPLY_PAGE) + 1);", box)
-        # 强行放出来只对这一次渲染有效,不写回 view
-        self.assertNotIn("view.open[id] = true", box)
+        self.assertIn("var editor = byId.get(replyParent);", self.box)
+        self.assertIn("page = Math.max(page, Math.floor(editor.thread.index / REPLY_PAGE) + 1);", self.box)
+        self.assertIn("if (editing) limit = Math.max(limit, editor.position);", self.box)
 
     def test_a_fresh_reply_opens_its_way_back_into_view(self):
-        """自己刚发的那条恒挂在父级的**最后**,而父级那一层要是正收着(只露前几
-        条),它正好落在折叠外面 —— 所以发之前要沿途放开,不然发完就像没发出去。"""
-        fn = _block(self.js, "function openReplyTarget(anno, parentId)")
-        self.assertIn("ancestorChain(byId, byId[parentId]).forEach(function (id) {", fn)
-        self.assertIn("view.open[id] = true;", fn)
-        # 回整条批注时新回复是一条新的顶层楼层,落在最后一页 —— 翻到那一页
-        self.assertIn("view.page = Math.max(view.page, Math.floor(floors / REPLY_PAGE) + 1);", fn)
+        fn = _block(self.js, "function openReplyTarget(anno, replyId)")
+        self.assertIn("view.revealId = replyId;", fn)
+        self.assertIn("var rootId = saved.thread.root.id;", self.box)
+        self.assertIn("delete view.closed[rootId];", self.box)
+        self.assertIn("view.page = Math.max(view.page, Math.floor(saved.thread.index / REPLY_PAGE) + 1);", self.box)
+        self.assertIn("Math.max(view.rows[rootId] || REPLY_PREVIEW, saved.position)", self.box)
         post = _block(self.js, "function postReply(anno, body, parentId)")
-        self.assertIn("openReplyTarget(anno, parentId);", post)
+        self.assertIn("openReplyTarget(anno, reply.id);", post)
+        self.assertIn("openReplyTarget(anno, saved[saved.length - 1].id);", post)
 
     def test_the_count_only_shows_when_there_is_something_to_manage(self):
         self.assertIn("if (replies.length > REPLY_PREVIEW) {", self.box)
@@ -1924,93 +1881,35 @@ class TestRepliesAreFoldedAndPaged(unittest.TestCase):
         self.assertIn(".aipm-anno__reply-more:focus-visible,", self.css)
 
 
-class TestReplyToReplyHasItsOwnFold(unittest.TestCase):
-    """「回复回复」那一层也有自己的展开与折叠。
-
-    第一层(原始批注/评论 → 回复)的默认是「先露三条」,那是给人扫的。再往里那一层
-    (回复 → 回复回复)本来常常只有一两条,「先露三条」在那儿等于没有折叠 —— 想收
-    根本收不掉。所以那一层走另一套:只要它有回复回复,就给一颗开合。
-
-    注意这说的是缩进最深的那一档(MAX_DEPTH),不是「除楼层外的每一层」—— 后者会给
-    一条单传链的每一节都挂一颗,摞成一串一模一样的「收起回复」,见
-    TestChainOfRepliesGetsOneFold。
-    """
+class TestOnlyTopLevelRepliesFold(unittest.TestCase):
+    """只有一级回复提供整组讨论的开合按钮。"""
 
     @classmethod
     def setUpClass(cls):
         cls.js = ANNO_JS.read_text(encoding="utf-8")
         cls.box = _block(cls.js, "function repliesBox(anno, opts)")
 
-    def test_the_second_level_always_gets_a_fold(self):
-        self.assertIn("var sweepable = depth === MAX_DEPTH && kids.length > 0;", self.box)
-        self.assertIn('label = "收起回复";', self.box)
-        self.assertIn("var closed = closedSet[r.id] === true;", self.box)
-        self.assertIn("limitOf(r, kids, openSet, closedSet)", self.box)
+    def test_only_the_thread_root_has_a_toggle(self):
+        self.assertIn("var line = appendReply(thread.root, null);", self.box)
+        self.assertLess(self.box.index("if (!total) return;"), self.box.index("line.appendChild(toggle)"))
+        self.assertLess(self.box.index("line.appendChild(toggle)"), self.box.index("thread.replies.slice("))
+        self.assertNotIn("toggle", _block(self.box, "function appendReply("))
+        self.assertEqual(self.box.count("line.appendChild(toggle)"), 1)
 
-    def test_the_first_level_keeps_its_preview(self):
-        """第一层不挂那颗「收起」—— 那儿的「先露三条」是有用的预览,不该再多一颗
-        按钮;多到超过三条时本来就有「展开剩余 N 条 / 收起回复」那一套。"""
-        fn = _block(self.js, "function limitOf(node, kids, openSet, closedSet)")
-        self.assertIn("return Math.min(REPLY_PREVIEW, kids.length);", fn)
-        self.assertIn("var sweepable = depth === MAX_DEPTH && kids.length > 0;", self.box)
-        # depth 的那道闸只卡「收起」那一支:「还剩几条」到处都要挂得出来,否则深层
-        # 铺不下的回复就永远露不出来了
-        self.assertIn('label = "展开剩余 " + rest + " 条回复";', self.box)
-        sweep = self.box.index("} else if (sweepable) {")
-        rest = self.box.index('label = "展开剩余 " + rest + " 条回复";')
-        self.assertLess(rest, sweep)
+    def test_toggle_counts_the_whole_thread(self):
+        self.assertIn('toggle.setAttribute("aria-expanded", String(expanded))', self.box)
+        self.assertIn('(expanded ? "收起 " : "展开 ") + total + " 条回复"', self.box)
+        self.assertIn("ICON.chevron", self.box)
 
-    def test_folding_is_a_three_way_state(self):
-        """一条不露 / 先露三条 / 全铺 —— 三个方向各有各的说法,不能混成一个开关。"""
-        fn = _block(self.js, "function limitOf(node, kids, openSet, closedSet)")
-        self.assertIn("if (closedSet[node.id] === true) return 0;", fn)
-        self.assertIn("if (openSet[node.id] === true) return kids.length;", fn)
-        self.assertIn('label = "展开 " + kids.length + " 条回复";', self.box)
-        self.assertIn('label = "展开剩余 " + rest + " 条回复";', self.box)
-        self.assertIn('view.closed[node.id] = how === "closed";', self.box)
-        # 「本该铺几行」也要认收起来的那一态,否则楼层那道总额会报错数
-        plan = _block(self.js, "function plannedRows(childrenOf, openSet, closedSet, node)")
-        self.assertIn("limitOf(node, kids, openSet, closedSet)", plan)
+    def test_toggle_restores_keyboard_focus(self):
+        change = _block(self.box, 'var toggle = moreButton("aipm-anno__reply-more"')
+        self.assertIn("CSS.escape(anno.id)", change)
+        self.assertIn("CSS.escape(id)", change)
+        self.assertLess(change.index("render();"), change.index(".focus({ preventScroll: true })"))
 
-
-class TestChainOfRepliesGetsOneFold(unittest.TestCase):
-    """一条「单传链」只挂一颗「收起回复」,不每节挂一颗。
-
-    每层的开合都挂在**自己那一行后面**,而缩进到 MAX_DEPTH 就封顶 —— 再深的回复
-    全铺在同一个档位上。于是「凡是底下有回复就挂一颗」这条规则,在一条 A→B→C→D
-    的链上会挂出三颗一模一样的「收起回复」,而且它们挨在一起、又各自收着不同的
-    深度,点哪颗全靠猜(实际截图里就是三颗摞成一串)。
-
-    改法不是去重,是把挂的位置钉死在**缩进最深那一档**:一个槽位里那一层回复只能
-    收自己下面那串「回复回复」,一档一颗。相邻两颗之间必定隔着行,不可能再连成一片;
-    而「回复回复的展开与折叠」(这一档能收掉它底下的一切)照旧成立。
-    """
-
-    @classmethod
-    def setUpClass(cls):
-        cls.js = ANNO_JS.read_text(encoding="utf-8")
-        cls.box = _block(cls.js, "function repliesBox(anno, opts)")
-
-    def test_only_the_deepest_indent_level_owns_the_sweep(self):
-        self.assertIn("var MAX_DEPTH = 1;", self.js)
-        self.assertIn("var sweepable = depth === MAX_DEPTH && kids.length > 0;", self.box)
-        # 深过封顶的那几层缩进一样、铺的位置也挨着,谁都不许再挂
-        self.assertNotIn("depth >= 1 && kids.length > 0", self.box)
-
-    def test_the_sweep_is_anchored_to_the_level_it_hides(self):
-        """那颗按钮缩进到它将要开合的那一档:它收的是自己底下那串,不是整个槽位。"""
-        self.assertIn("var kids = childrenOf[r.id] || [];", self.box)
-        self.assertIn("var limit = limitOf(r, kids, openSet, closedSet);", self.box)
-        self.assertIn("Math.min(depth + 1, MAX_DEPTH),", self.box)
-        # 收的是**这一条之下**的树,所以节点还是自己 —— 状态记在 r.id 上
-        self.assertIn('view.open[node.id] = how === "open";', self.box)
-
-    def test_a_chain_still_has_somewhere_to_collapse(self):
-        """链上那一颗必须真的有:楼层(第 0 层)不挂「收起」,所以链根(第 1 层)
-        得自己顶上 —— 否则整条链一颗开合都没有,只能整张卡一起收。"""
-        self.assertIn("var sweepable = depth === MAX_DEPTH && kids.length > 0;", self.box)
-        # 第 0 层只在超过预览条数时才挂,且走的是另一支(「展开剩余」),不是 sweep
-        self.assertIn('label = "展开剩余 " + rest + " 条回复";', self.box)
+    def test_the_editor_keeps_its_thread_open(self):
+        self.assertIn("editor.thread === thread && editor.position > 0", self.box)
+        self.assertIn("toggle.disabled = true;", self.box)
 
 
 class TestCommentPanelFoldsAllOriginalComments(unittest.TestCase):
@@ -2024,23 +1923,21 @@ class TestCommentPanelFoldsAllOriginalComments(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.js = ANNO_JS.read_text(encoding="utf-8")
-        cls.row = _block(cls.js, "function sortRow()")
+        cls.row = _block(cls.js, "function sortRow(")
         cls.fn = _block(cls.js, "function foldAllComments(folded)")
 
     def test_the_two_controls_live_in_the_comment_control_row(self):
-        self.assertIn('"全部展开"', self.row)
-        self.assertIn('"全部折叠"', self.row)
+        self.assertIn('"展开全部回复"', self.row)
+        self.assertIn('"收起全部回复"', self.row)
         self.assertIn("foldAllComments(", self.row)
         # 排序是单选组,这两颗不是它的选项 —— 摆在 radiogroup 外面
         self.assertIn('group.setAttribute("role", "radiogroup")', self.row)
-        self.assertLess(self.row.index('group.setAttribute("role", "radiogroup")'),
-                        self.row.index('"全部展开"'))
+        self.assertLess(self.row.index("row.appendChild(group)"), self.row.index("row.appendChild(all)"))
 
-    def test_it_covers_every_original_comment_not_the_annotations(self):
-        """只认全页评论(原始评论)。批注卡不归评论面板这一行管 —— 它们有自己的
-        默认收起,被这两颗顺手改了才是怪事。"""
+    def test_it_covers_only_comments_in_the_selected_scope(self):
+        """全部展开和全部折叠仅作用于当前筛选范围内的整页评论。"""
         self.assertIn("publicList.concat(privateList).concat(localList)", self.fn)
-        self.assertIn("if (!isPageComment(anno)) return;", self.fn)
+        self.assertIn("if (!isPageComment(anno) || !matchesFilter(anno)) return;", self.fn)
         self.assertIn("replyViewOf(anno.id).folded = folded;", self.fn)
 
     def test_it_reuses_the_per_card_state(self):
@@ -2084,7 +1981,7 @@ class TestAnnotationCardFoldsItsRepliesByDefault(unittest.TestCase):
         self.assertIn("aipm-anno__replies-fold", box)
         # 折起来的那一版就是全部:下面那整套(树、折叠、翻页)一行都不铺
         fold_at = box.index("return wrap;")
-        self.assertLess(fold_at, box.index("var childrenOf = {};"))
+        self.assertLess(fold_at, box.index("var groups = replyThreads(replies);"))
         # 一条回复都没有时连这颗都不挂 —— 「展开 0 条回复」是废话
         self.assertIn("replies.length > 0;", box)
 
@@ -2095,9 +1992,8 @@ class TestAnnotationCardFoldsItsRepliesByDefault(unittest.TestCase):
         self.assertIn("card.folded = true;", box)
 
     def test_the_folded_state_outlives_a_single_render(self):
-        """与逐层折叠同一个道理:面板每敲一个字就整个重建一遍,状态记在节点上会
-        当场弹回去。"""
-        self.assertIn("v = { page: 1, open: {}, closed: {}, rows: {} };", self.js)
+        """面板重绘时保持卡片和讨论的展开状态。"""
+        self.assertIn("v = { page: 1, closed: {}, rows: {} };", self.js)
         # 三态:没点过就是 undefined,按各张卡自己的默认来
         self.assertIn("card.folded === undefined", self.box)
         self.assertIn("card.folded = false;", self.box)
@@ -2109,7 +2005,7 @@ class TestAnnotationCardFoldsItsRepliesByDefault(unittest.TestCase):
         start = _block(self.js, "function startReply(anno, reply)")
         self.assertIn("replyViewOf(anno.id).folded = false;", start)
         # 发完那次重渲染也不能把它折回去
-        post = _block(self.js, "function openReplyTarget(anno, parentId)")
+        post = _block(self.js, "function openReplyTarget(anno, replyId)")
         self.assertIn("view.folded = false;", post)
 
     def test_the_particle_looks_like_the_other_expanders(self):
@@ -2130,54 +2026,38 @@ class TestAnnotationCardFoldsItsRepliesByDefault(unittest.TestCase):
 
 
 class TestDeepRepliesGoFlat(unittest.TestCase):
-    """缩进只封一档:原始评论 → 回复 → 回复回复,再往里的那条改口称「回复 @某人」。
-
-    400px 宽的面板里,第二档缩进之后正文就只剩一条竖线 —— 层次改由文字说清,
-    而不是由左边的空白说清。这正是 B 站与 YouTube 的做法(楼中楼之间的回复一律
-    平铺,靠 @ 指认对象)。那颗 @ 还可点:点一下跳到被回复的那一条,高楼里
-    「他到底在回谁」因此不用靠猜。
-    """
+    """所有回复对齐，子回复通过 @ 定位父回复。"""
 
     @classmethod
     def setUpClass(cls):
         cls.js = ANNO_JS.read_text(encoding="utf-8")
         cls.css = ANNO_CSS.read_text(encoding="utf-8")
         cls.box = _block(cls.js, "function repliesBox(anno, opts)")
-        cls.body = _block(cls.js, "function replyBody(anno, reply, parent)")
+        cls.body = _block(cls.js, "function replyBody(reply, parent)")
 
-    def test_past_the_cap_the_depth_is_spelled_out_in_words(self):
-        self.assertIn("depth > MAX_DEPTH && r.parentId", self.box)
-        self.assertIn("replyBody(anno, r, over || null)", self.box)
-        self.assertIn('"回复 @" + loginOf(displayAuthor(parent.author))', self.body)
-        # 用户名与正文用全角冒号分隔。
-        self.assertIn('createTextNode("：")', self.body)
-        # 父级悬空时取不到,那就不说 —— 它按顶层渲染
-        self.assertIn("byId[r.parentId] : null", self.box)
-        # 缩进只封一档
-        self.assertIn("var MAX_DEPTH = 1;", self.box)
-        self.assertIn("String(Math.min(depth, MAX_DEPTH))", self.box)
+    def test_only_replies_with_an_existing_parent_show_a_mention(self):
+        self.assertIn("appendReply(reply, byId.get(reply.parentId).reply)", self.box)
+        self.assertIn("if (parent) {", self.body)
+        self.assertIn('"@" + loginOf(displayAuthor(parent.author))', self.body)
+        self.assertLess(self.body.index('p.append(at, " ")'), self.body.index("createTextNode(reply.body)"))
+        self.assertNotIn("data-depth", self.box)
 
     def test_the_at_mark_jumps_to_the_reply_it_answers(self):
-        self.assertIn("jumpToReply(anno, reply.parentId)", self.body)
+        self.assertIn('at.closest(".aipm-anno__replies")', self.body)
+        self.assertIn("CSS.escape(parent.id)", self.body)
         self.assertIn("aipm-anno__reply-at", self.body)
-        fn = _block(self.js, "function jumpToReply(anno, replyId)")
-        # 先展开、先翻页,再滚 —— 不在 DOM 里的节点滚不动
-        self.assertIn("view.open[floor] = true;", fn)
-        self.assertIn("view.page = Math.max(", fn)
-        self.assertIn("pendingFocus = replyId;", fn)
-        self.assertIn("render();", fn)
+        fn = _block(self.js, "function jumpToReply(target)")
+        self.assertIn("target.focus({ preventScroll: true })", fn)
+        self.assertIn("target.scrollIntoView(", fn)
+        self.assertIn("prefers-reduced-motion: reduce", fn)
+        self.assertNotIn("render();", fn)
 
-    def test_the_scroll_waits_until_the_node_is_in_the_document(self):
-        """repliesBox 建出来的节点在 append 到列表之前不属于文档,那时候滚不动 ——
-        所以跳转落在 render 的末尾。」"""
-        render = _block(self.js, "function render()")
-        self.assertIn("if (pendingFocus !== null) {", render)
-        self.assertIn("pendingFocus = null;", render)
-        self.assertIn("scrollIntoView({ block: \"center\", behavior: \"smooth\" })", render)
-        self.assertIn('classList.add("is-flash")', render)
-        # 闪一下的样子与被点的高亮同款
+    def test_the_target_is_highlighted_temporarily(self):
+        fn = _block(self.js, "function jumpToReply(target)")
+        self.assertIn('classList.add("is-flash")', fn)
+        self.assertIn('classList.remove("is-flash")', fn)
         self.assertIn(
-            "background: var(--md-default-fg-color--lightest)",
+            "background: var(--aipm-anno-tint)",
             _block(self.css, ".aipm-anno__reply.is-flash {"),
         )
 
@@ -2186,19 +2066,14 @@ class TestDeepRepliesGoFlat(unittest.TestCase):
         面板里「这次点击算不算点在正文上」靠 e.target.closest("button") 判断,
         它因此也不会顺手清掉正文的选区。"""
         rule = _block(self.css, ".aipm-anno__reply-at {")
-        self.assertIn("color: var(--md-accent-fg-color)", rule)
+        self.assertIn("color: var(--aipm-anno-accent)", rule)
+        self.assertIn("overflow-wrap: anywhere", rule)
         self.assertIn("background: transparent", rule)
         self.assertIn('at.type = "button"', self.body)
 
 
 class TestTheThreadBarBelongsToEachReply(unittest.TestCase):
-    """左边那条灰条挂在**每一条**回复上,不是长在整段回复上。
-
-    以前它是 .aipm-anno__replies 的 border-left:从「共 N 条回复」一路拉到最底下,
-    一根不断的线,一层楼里几条回复看着像一整块。挂到条目上之后,条与条之间随条目
-    间距自然断开,一层里有几条一眼数得清 —— 缩进一档的那几条本来就是这么长的,
-    现在两层一个样。
-    """
+    """每条回复都有独立的左边线。"""
 
     @classmethod
     def setUpClass(cls):
@@ -2216,13 +2091,8 @@ class TestTheThreadBarBelongsToEachReply(unittest.TestCase):
             _decl(rule, "border-left"), "2px solid var(--md-default-fg-color--lightest)"
         )
         self.assertEqual(_decl(rule, "padding-left"), ".5rem")
-        # 缩进一档的那条不再自己写一遍灰条 —— 灰条与呼吸在上面那条里,它只补横移
-        deep = _block(self.css, ".aipm-anno__reply[data-depth] {")
-        self.assertEqual(_decl(deep, "border-left"), "")
-        self.assertEqual(_decl(deep, "padding-left"), "")
-        self.assertEqual(
-            _decl(deep, "margin-left"), "calc(var(--aipm-anno-thread-inset) + .7rem)"
-        )
+        self.assertNotIn(".aipm-anno__reply[data-depth]", self.css)
+        self.assertNotIn(".aipm-anno__reply-more[data-depth]", self.css)
 
     def test_the_gap_between_bars_is_the_item_spacing(self):
         """条与条之间的间隔不是另画的一笔 —— 就是条目自己那 .3rem 的上下边距。"""
@@ -2268,10 +2138,10 @@ class TestReplyAndDeleteAreIcons(unittest.TestCase):
         self.assertIn("b.innerHTML = icon", fn)
 
     def test_icon_button_has_hover_and_focus_states(self):
-        rule = _block(self.css, ".aipm-anno__ibtn {")
+        rule = _block(self.css, "\n.aipm-anno__ibtn {")
         self.assertIn("width: 1.4rem", rule)
         self.assertIn("height: 1.4rem", rule)
-        self.assertIn("fill: currentColor", _block(self.css, ".aipm-anno__ibtn svg {"))
+        self.assertIn("fill: currentColor", _block(self.css, "\n.aipm-anno__ibtn svg {"))
         self.assertIn(".aipm-anno__ibtn:hover {", self.css)
         self.assertIn(".aipm-anno__ibtn:focus-visible {", self.css)
 
@@ -2299,9 +2169,9 @@ class TestReplyAndDeleteAreIcons(unittest.TestCase):
         一句话」,而不是一长串文字。"""
         box = _block(self.js, "function repliesBox(anno, opts)")
         head = _block(self.js, "function replyHead(anno, reply)")
-        body = _block(self.js, "function replyBody(anno, reply, parent)")
-        self.assertIn("replyHead(anno, r)", box)
-        self.assertIn("replyBody(anno, r,", box)
+        body = _block(self.js, "function replyBody(reply, parent)")
+        self.assertIn("replyHead(anno, reply)", box)
+        self.assertIn("replyBody(reply, parent)", box)
         self.assertIn("aipm-anno__reply-head", head)
         self.assertIn("relTime(reply.createdAt)", head)
         self.assertIn("aipm-anno__reply-body", body)
@@ -2345,15 +2215,13 @@ class TestReplyAndDeleteAreIcons(unittest.TestCase):
     # ---- 回复按钮的位置 ----
 
     def test_the_reply_button_stands_with_the_other_card_tools(self):
-        """回勾箭头在卡片右上角,跟铅笔垃圾桶站在一起 —— 与每条回复右端那颗同一个
-        位置逻辑:谁的回话按钮就贴在谁那一行的右端。底部那行没有图标按钮,只有点赞
-        与「重新锚定」。"""
+        """回复与编辑、删除共用操作菜单。"""
         acts = _block(self.js, "function itemActions(anno, isOrphan)")
         self.assertNotIn("ICON.reply", acts)
         head = _block(self.js, "function cardReplyButton(anno)")
         self.assertIn("iconButton(ICON.reply", head)
         self.assertNotIn('actionButton("回复"', head)
-        for card in ("function renderItem(anno, isOrphan)", "function renderCommentItem(anno)"):
+        for card in ("function renderItem(anno, isOrphan)", "function commentHead(anno)"):
             self.assertIn("headTools(anno)", _block(self.js, card))
         tools = _block(self.js, "function headTools(")
         # 回勾箭头在编辑 / 删除之前:垃圾桶在最右,与每条回复那一行一致
@@ -2368,12 +2236,11 @@ class TestReplyAndDeleteAreIcons(unittest.TestCase):
         self.assertIn('"登录后回复"', head)
         self.assertIn("auth.loginForDraft(draftForLogin())", head)
         self.assertNotIn("canEdit(", head)
-        # 底部那行会整行消失(一条操作都没有),回复按钮不能跟着它一起没
-        self.assertIn("if (acts.childNodes.length > 0)", self.js)
+        self.assertIn("cardReplyButton(anno)", _block(self.js, "function headTools("))
 
     def test_the_bottom_row_lines_up(self):
         """图标按钮自带内边距,点赞与文字链跟着它对齐高度,否则一行里一高一低。"""
-        self.assertIn("height: 1.4rem", _block(self.css, ".aipm-anno__like {"))
+        self.assertIn("height: 1.4rem", _block(self.css, "\n.aipm-anno__like {"))
         self.assertIn(
             "height: 1.4rem",
             _block(self.css, ".aipm-anno__item-actions .aipm-anno__link {"),
@@ -2696,8 +2563,7 @@ class TestUiRoundSeven(unittest.TestCase):
 
     def test_enter_and_space_jump_too(self):
         """role="button" 就得配键盘:回车与空格都要算数,否则那颗按钮只有鼠标能用。"""
-        i = self.js.index("键盘走同一条路")
-        block = self.js[i : self.js.index("反方向", i)]
+        block = _block(self.js, 'els.list.addEventListener("keydown"')
         self.assertIn('e.key !== "Enter"', block)
         self.assertIn('e.key !== " "', block)
         self.assertIn("jumpFromQuote(q)", block)
@@ -2794,15 +2660,13 @@ class TestTheFloatingToolbarNeverStrands(unittest.TestCase):
         # 反过来:重新锚定读的是**活着的**正文选区,不是工具条那份 pendingSelection
         self.assertIn("selectionInContent()", _block(self.js, "function reanchor("))
 
-    # ---- 落完的那一笔:不能原地弹回来 ----
-
-    def test_the_quick_highlight_drops_the_selection(self):
-        """挑完颜色它还赖着不走:落高亮要往正文里插 <mark>,而选区就在被插的节点
-        之间 —— DOM 一变,浏览器再报一次 selectionchange,handler 又把工具条摆回
-        同一个位置。撤掉选区,这条回路才断;留着的话顺手再点一下还会叠出第二条。"""
+    def test_the_quick_highlight_keeps_the_controls_after_clearing_selection(self):
         fn = _block(self.js, "function quickHighlight()")
-        self.assertIn("hideToolbar()", fn)
         self.assertIn("clearSelection()", fn)
+        self.assertIn("selection.highlight = submitAnnotation(", fn)
+        handler = _block(self.js, 'document.addEventListener("selectionchange"')
+        self.assertLess(handler.index("pendingSelection.highlight"), handler.index("hideToolbar()"))
+        self.assertIn("selection.isCollapsed", handler)
         helper = _block(self.js, "function clearSelection()")
         self.assertIn("removeAllRanges()", helper)
 
@@ -2823,14 +2687,6 @@ class TestTheFloatingToolbarNeverStrands(unittest.TestCase):
         fn = _block(self.js, "function smartHighlight(")
         self.assertIn("revealPanel()", fn)
         self.assertIn("clearSelection()", fn)
-
-    def test_the_floating_window_still_follows_the_selection_it_has(self):
-        """收归收,该出的时候还得照出:selectionchange 那条路一点没动 —— 选区内、
-        点空白、选区内 … 这套显隐仍然是它的本职。"""
-        handler = self.js[self.js.index('document.addEventListener("selectionchange"') :]
-        handler = handler[: handler.index("toolbar.addEventListener")]
-        self.assertIn("showToolbar(range)", handler)
-        self.assertIn("pendingSelection = { range: range", handler)
 
 
 class TestSmartbarNotificationsCanBeDismissed(unittest.TestCase):

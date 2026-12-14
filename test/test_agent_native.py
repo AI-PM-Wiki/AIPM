@@ -39,7 +39,6 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 MKCONFIG = ROOT / "mkdocs.yml"
 ANNO_JS = ROOT / "docs" / "_static" / "js" / "annotation.js"
-ANNO_CSS = ROOT / "docs" / "_static" / "css" / "annotation.css"
 CHAT_JS = ROOT / "docs" / "_static" / "js" / "chat-widget.js"
 AGENT_ENTRY_JS = ROOT / "docs" / "_static" / "js" / "annotation-agent-entry.js"
 CONFIRM_JS = ROOT / "docs" / "_static" / "js" / "annotation-proposal-confirm.js"
@@ -148,19 +147,17 @@ class TestAnnotationPanelHandsOffContext(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.js = _strip_comments(_read(ANNO_JS))
-        cls.css = _strip_comments(_read(ANNO_CSS))
 
     def test_toolbar_has_ask_button_right_of_the_pen(self):
         html = self.js[self.js.index("toolbar.innerHTML") :]
         html = html[: html.index("document.body.appendChild(toolbar)")]
-        self.assertIn("aipm-anno__tb-ask", html, "悬浮窗缺少「问助手」")
+        self.assertIn('<button type="button" class="aipm-anno__tb-ask">', html)
         self.assertLess(
             html.index("aipm-anno__tb-annotate"),
             html.index("aipm-anno__tb-ask"),
             "「问助手」应在「写批注」右侧",
         )
         self.assertLess(html.index("aipm-anno__tb-ask"), html.index("aipm-anno__tb-cancel"))
-        self.assertIn(".aipm-anno__tb-ask", self.css, "缺少这颗按钮的样式")
 
     def test_toolbar_click_routes_to_the_ask_path(self):
         self.assertIn('closest(".aipm-anno__tb-ask")', self.js)

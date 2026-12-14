@@ -44,6 +44,28 @@ class SiteSwitcherCase(unittest.TestCase):
     def tearDown(self):
         self.assertEqual(self.errors, [])
 
+    def assert_menu_layout(self, menu, *, touch):
+        self.assertLessEqual(menu.bounding_box()["width"], 200)
+        rows = menu.get_by_role("link").evaluate_all("""links => links.map(link => {
+            const name = link.querySelector('.aipm-site-switcher__name');
+            const label = link.querySelector('.aipm-site-switcher__status');
+            return {
+                name: name.innerText,
+                height: link.offsetHeight,
+                singleLine: name.offsetHeight <= Math.ceil(parseFloat(getComputedStyle(name).lineHeight)),
+                fits: link.scrollWidth <= link.clientWidth,
+                labelX: label && label.offsetLeft,
+            };
+        })""")
+        self.assertEqual(len(rows), 6)
+        self.assertEqual(len({row["labelX"] for row in rows if row["labelX"] is not None}), 1)
+        for row in rows:
+            self.assertTrue(row["singleLine"] and row["fits"], row)
+            if touch:
+                self.assertGreaterEqual(row["height"], 44, row)
+            else:
+                self.assertLessEqual(row["height"], 40, row)
+
     def test_order_local_destinations_and_placeholders(self):
         self.assertEqual(self.trigger.locator(".md-ellipsis").inner_text(), "AI-PM")
         self.assertFalse(self.menu.is_visible())
@@ -78,6 +100,7 @@ class SiteSwitcherCase(unittest.TestCase):
         self.assertEqual(knowledge.get_attribute("href"), self.site.base + "/computer-science/")
         self.assertEqual(self.menu.locator(".aipm-site-switcher__status").count(), 2)
         bounds = self.menu.bounding_box()
+        self.assert_menu_layout(self.menu, touch=False)
         trigger = self.trigger.bounding_box()
         self.assertAlmostEqual(bounds["x"], trigger["x"], delta=1)
         self.assertGreater(bounds["y"], trigger["y"] + trigger["height"])
@@ -265,6 +288,7 @@ class SiteSwitcherCase(unittest.TestCase):
                 menu.wait_for(state="visible")
                 page.wait_for_function("document.querySelector('#aipm-site-switcher').getAnimations().every(animation => animation.playState !== 'running')")
                 bounds = menu.bounding_box()
+                self.assert_menu_layout(menu, touch=True)
                 self.assertGreaterEqual(bounds["x"], 0)
                 self.assertLessEqual(bounds["x"] + bounds["width"], width)
                 self.assertLessEqual(bounds["y"] + bounds["height"], height)
@@ -303,6 +327,13 @@ class SiteSwitcherCase(unittest.TestCase):
                 self.assertEqual(page.evaluate("document.documentElement.scrollWidth"), width)
                 if width == 320:
                     page.screenshot(path=str(WORK / "site-switcher/mobile-vertical.png"))
+                trigger.tap()
+                menu = page.get_by_role("navigation", name="站点列表", exact=True)
+                menu.wait_for(state="visible")
+                self.assert_menu_layout(menu, touch=True)
+                self.assertEqual(menu.locator('[aria-current="true"] .aipm-site-switcher__status').inner_text(),
+                                 "筹备中")
+                trigger.tap()
                 page.locator('.md-header label[for="__drawer"]').tap()
                 sidebar = page.locator(".md-sidebar--primary")
                 self.assertEqual(sidebar.locator(".md-nav--primary > .md-nav__list > li").count(), len(VERTICAL_TABS))

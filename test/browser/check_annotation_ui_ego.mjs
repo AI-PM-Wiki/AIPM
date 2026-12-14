@@ -1,14 +1,19 @@
 import assert from 'node:assert/strict';
 import { readFile, writeFile } from 'node:fs/promises';
+import { checkSelectionToolbar } from './check_selection_toolbar_ego.mjs';
+import { checkVisibilityIcon } from './check_action_menu_ego.mjs';
 
-export async function checkAnnotationUi(configPath, phase) {
+export async function checkAnnotationUi(configPath, phase, spaceId) {
   const config = JSON.parse(await readFile(configPath, 'utf8'));
   const resultPath = `${config.directory}/results.json`;
   const result = phase === 'empty' ? { emptyViews: 0 } : JSON.parse(await readFile(resultPath, 'utf8'));
-  const task = await taskSpace(result.spaceId ?? 'annotation UI usernames 20261023');
+  const task = await taskSpace(result.spaceId ?? spaceId ?? `Annotation filters and profiles ${new URL(config.site).port}`);
   result.spaceId = task.spaceId;
   console.log({ phase, spaceId: task.spaceId });
   const page = task.page('p1');
+  if (phase === 'empty') {
+    result.selectionToolbar = await checkSelectionToolbar({ page, site: config.site });
+  }
 
   async function ready() {
     await page.waitForFunction(() => window.__aipmIntegrityReady === true && window.__aipmAnnoAuth);
@@ -23,20 +28,89 @@ export async function checkAnnotationUi(configPath, phase) {
     const current = await page.evaluate(() => document.querySelector('.aipm-anno__title-label').textContent);
     if (current !== mode) await page.click('.aipm-anno__title');
   }
-  async function columns() {
-    const state = await page.evaluate(() => [...document.querySelectorAll('.aipm-anno__group-head[data-group]')]
-      .map(head => {
-        const rect = head.getBoundingClientRect();
-        return { group: head.dataset.group, title: head.querySelector('.aipm-anno__group-title').textContent,
-          count: Number(head.querySelector('.aipm-anno__group-count').textContent),
-          expanded: head.querySelector('.aipm-anno__group-fold').getAttribute('aria-expanded'),
-          shown: head.querySelector('.aipm-anno__group-eye').getAttribute('aria-pressed'),
-          width: rect.width, left: rect.left, right: rect.right };
-      }));
-    assert.deepEqual(state.map(head => head.group), ['public', 'private', 'local']);
-    assert.deepEqual(state.map(head => head.title), ['公开', '私有', '仅本机']);
-    assert.ok(state.every(head => head.width > 0 && head.left >= 0));
-    return state;
+  const filter = '.aipm-anno__filter select';
+  const options = [['all', '全部'], ['public', '公开'], ['private', '私有'], ['local', '仅本机']];
+  async function checkFilterDivider() {
+    await page.evaluate(() => scrollTo({ top: 0, behavior: 'instant' }));
+    await page.waitForFunction(() => !document.querySelector('.md-container').getAnimations()
+      .some(animation => animation.playState === 'running'));
+    const lines = await page.evaluate(() => {
+      const nav = document.querySelector('.md-header__line');
+      const filters = document.querySelector('.aipm-anno__filters');
+      const left = nav.getBoundingClientRect();
+      const right = filters.getBoundingClientRect();
+      const panel = document.querySelector('.aipm-anno').getBoundingClientRect();
+      const border = getComputedStyle(filters);
+      return {
+        gap: panel.left - left.right,
+        nav: [left.top, left.bottom, getComputedStyle(nav).borderTopColor],
+        filters: [right.bottom - parseFloat(border.borderBottomWidth), right.bottom, border.borderBottomColor],
+      };
+    });
+    assert.ok(Math.abs(lines.gap) < 0.5, JSON.stringify(lines));
+    assert.deepEqual(lines.filters, lines.nav);
+  }
+  async function checkList(mode, visibility, comments = []) {
+    const state = await page.evaluate(selector => {
+      const panel = document.querySelector('.aipm-anno');
+      const list = panel.querySelector('.aipm-anno__list');
+      const selects = panel.querySelectorAll(selector);
+      const select = selects[0];
+      const bounds = list.getBoundingClientRect();
+      const smart = panel.querySelector('.aipm-anno__group-smart');
+      const empty = [...list.querySelectorAll('.aipm-anno__empty')];
+      const cards = [...list.querySelectorAll('article[data-anno-id]')];
+      const boxes = cards.map(card => card.getBoundingClientRect());
+      return {
+        filters: selects.length, label: select.getAttribute('aria-label'), value: select.value,
+        options: [...select.options].map(option => [option.value, option.label]),
+        smart: !!smart?.getClientRects().length,
+        fits: [panel, panel.querySelector('.aipm-anno__filters'), list, ...cards]
+          .every(node => node.scrollWidth <= node.clientWidth + 1),
+        inViewport: bounds.left >= 0 && bounds.right <= innerWidth + 1 && select.offsetWidth > 0,
+        empty: empty.map(node => node.innerText.trim()),
+        login: empty[0]?.querySelector('button')?.innerText.trim(),
+        sort: !!panel.querySelector('.aipm-anno__filters .aipm-anno__sort'),
+        cardHeaders: cards.every(card => {
+          const head = card.querySelector('.aipm-anno__chead');
+          const actions = head.querySelector('.aipm-anno__item-actions');
+          return head.querySelector('.aipm-anno__cavatar') && head.querySelector('time') &&
+            actions.querySelector('.aipm-anno__vischip') && actions.querySelector('[data-action="like"]') &&
+            actions.querySelector('[data-action="options"]') && head.scrollWidth <= head.clientWidth + 1 &&
+            head.getBoundingClientRect().bottom <= card.querySelector('.aipm-anno__cbody').getBoundingClientRect().top;
+        }),
+        comments: cards.map(card => card.querySelector('.aipm-anno__cbody').innerText),
+        contained: boxes.every(box => box.width > 0 && box.left > bounds.left && box.right < bounds.right),
+        bordered: cards.every(card => {
+          const style = getComputedStyle(card);
+          return [style.borderTopWidth, style.borderRightWidth, style.borderBottomWidth, style.borderLeftWidth]
+            .every(width => parseFloat(width) > 0);
+        }),
+        gaps: boxes.slice(1).map((box, i) => box.top - boxes[i].bottom),
+      };
+    }, filter);
+    assert.equal(state.filters, 1);
+    assert.equal(state.label, '筛选' + mode);
+    assert.deepEqual(state.options, options);
+    assert.equal(state.value, visibility);
+    assert.equal(state.smart, mode === '批注');
+    assert.ok(state.fits && state.inViewport, JSON.stringify(state));
+    assert.deepEqual(state.comments.sort(), comments.map(value => 'Username UI ' + value).sort());
+    assert.equal(state.sort, comments.length > 0);
+    assert.equal(state.cardHeaders, true);
+    if (comments.length === 0) {
+      assert.equal(state.empty.length, 1);
+      assert.ok(state.empty[0].length > 0);
+      if (visibility === 'private') assert.equal(state.login, '登录 GitHub');
+    } else {
+      assert.equal(state.empty.length, 0);
+      assert.ok(state.contained && state.bordered && state.gaps.every(gap => gap >= 8), JSON.stringify(state));
+    }
+  }
+  async function resize(width) {
+    await page.cdp('Emulation.setDeviceMetricsOverride', { width, height: 900, deviceScaleFactor: 1, mobile: false });
+    await page.waitForFunction(width => innerWidth === width && document.documentElement.classList
+      .contains(width === 1280 ? 'aipm-anno-mode--dock' : 'aipm-anno-mode--sheet'), width);
   }
   async function card(body) {
     const id = await page.evaluate(body => [...document.querySelectorAll('article[data-anno-id]')]
@@ -52,6 +126,35 @@ export async function checkAnnotationUi(configPath, phase) {
     await page.click('form[data-editor="reply"] button[type="submit"]');
     await page.waitForFunction(text => [...document.querySelectorAll('.aipm-anno__reply-body')]
       .some(node => node.textContent.includes(text)), text);
+  }
+  async function checkQuickHighlight(visibility) {
+    const draw = '.aipm-anno__tb-draw';
+    const mark = 'mark.aipm-anno-mark[data-group="' + visibility + '"]:not([aria-busy])';
+    const quote = await page.evaluate(() => {
+      const node = document.querySelector('.md-content__inner p strong');
+      getSelection().selectAllChildren(node);
+      return node.textContent;
+    });
+    await page.waitForSelector(draw, { state: 'visible' });
+    await page.click(draw);
+    await page.waitForSelector(mark, { state: 'visible' });
+    assert.equal(await page.evaluate(selector => document.querySelector(selector).textContent, mark), quote);
+    const id = await page.evaluate(selector => document.querySelector(selector).dataset.annoId, mark);
+    const palette = '.aipm-anno__tb-palette';
+    const color = visibility === 'private' ? 'green' : 'pink';
+    const style = visibility === 'private' ? 'highlight' : 'underline';
+    await page.click(palette + ' button[data-style="' + style + '"]');
+    await page.click(palette + ' button[data-color="' + color + '"]');
+    await page.waitForFunction(({ mark, color, style }) => {
+      const node = document.querySelector(mark);
+      return node && node.dataset.color === color && node.dataset.style === style;
+    }, { mark, color, style });
+    assert.deepEqual(await page.evaluate(() => [...document.querySelectorAll('.aipm-anno__item')]
+      .map(card => card.dataset.annoId)), [id]);
+    await page.click(draw);
+    await page.waitForSelector(mark, { state: 'detached' });
+    assert.equal(await page.evaluate(() => document.querySelectorAll('.aipm-anno__item').length), 0);
+    await open('评论');
   }
   async function verifyUsernames(login) {
     const names = await page.evaluate(() => [...document.querySelectorAll(
@@ -79,44 +182,43 @@ export async function checkAnnotationUi(configPath, phase) {
   /* 每个阶段都从桌面宽度开始。CDP 的设备尺寸覆盖不跨 ego 会话保留:上一阶段
      收尾设的 1280 在这一阶段拿不到,页面沿用浏览器窗口的实际宽度。窗口窄时
      批注面板切成抽屉,桌面步骤(如「新建」按钮)会被挤出视口,点击超时。 */
-  await page.cdp('Emulation.setDeviceMetricsOverride', { width: 1280, height: 900, deviceScaleFactor: 1, mobile: false });
-  await page.waitForFunction(() => innerWidth === 1280);
+  await resize(1280);
   console.log(await page.snapshot());
 
   if (phase === 'empty') {
     for (const width of [1280, 390, 320]) {
-      await page.cdp('Emulation.setDeviceMetricsOverride', { width, height: 900, deviceScaleFactor: 1, mobile: false });
+      await resize(width);
       for (const scheme of ['default', 'slate']) {
         await page.evaluate(scheme => document.body.setAttribute('data-md-color-scheme', scheme), scheme);
         for (const mode of ['批注', '评论']) {
           await open(mode);
-          const heads = await columns();
-          assert.ok(heads.every(head => head.count === 0 && head.right <= width));
-          const empty = await page.evaluate(() => [...document.querySelectorAll('.aipm-anno__empty')]
-            .map(node => ({ group: node.dataset.group, text: node.textContent })));
-          assert.equal(empty.length, 3);
-          assert.equal(empty.find(item => item.group === 'private').text, `登录 GitHub 后查看私有${mode}。`);
+          if (width === 1280) await checkFilterDivider();
+          await checkList(mode, 'all');
+          for (const value of ['public', 'private', 'local', 'all']) {
+            await page.selectOption(filter, value);
+            await checkList(mode, value);
+          }
           result.emptyViews++;
           console.log({ width, scheme, mode, emptyViews: result.emptyViews });
         }
       }
     }
-    await page.cdp('Emulation.setDeviceMetricsOverride', { width: 1280, height: 900, deviceScaleFactor: 1, mobile: false });
-    await page.waitForFunction(() => innerWidth === 1280 &&
-      document.documentElement.classList.contains('aipm-anno-mode--dock'));
+    await resize(1280);
     await open('评论');
-    await page.click('.aipm-anno__group-fold[data-group="public"]');
-    assert.equal((await columns())[0].expanded, 'false');
-    await page.click('.aipm-anno__group-eye[data-group="private"]');
-    assert.equal((await columns())[1].shown, 'false');
+    await page.selectOption(filter, 'public');
+    await open('批注');
+    await checkList('批注', 'all');
+    await page.selectOption(filter, 'local');
+    await open('评论');
+    await checkList('评论', 'public');
+    await open('批注');
+    await checkList('批注', 'local');
     await page.reload();
     await ready();
-    await open('评论');
-    const persisted = await columns();
-    assert.equal(persisted[0].expanded, 'false');
-    assert.equal(persisted[1].shown, 'false');
-    await page.click('.aipm-anno__group-fold[data-group="public"]');
-    await page.click('.aipm-anno__group-eye[data-group="private"]');
+    for (const mode of ['批注', '评论']) {
+      await open(mode);
+      await checkList(mode, 'all');
+    }
     result.emptyControls = true;
   } else if (phase === 'content') {
     const loginResponse = await fetch(config.api + '/api/auth/dev', { method: 'POST' });
@@ -128,7 +230,8 @@ export async function checkAnnotationUi(configPath, phase) {
     await open('评论');
     result.originalToken = session.token;
     result.remoteIds = [];
-    for (const visibility of ['local', 'public', 'private']) {
+    const scopes = ['local', 'public', 'private'];
+    for (const visibility of scopes) {
       const body = `Username UI ${visibility}`;
       await page.click('.aipm-anno__newbtn');
       await page.click('form[data-editor="comment"] .aipm-anno__visbtn');
@@ -137,10 +240,21 @@ export async function checkAnnotationUi(configPath, phase) {
       await page.click('form[data-editor="comment"] button[type="submit"]');
       await page.waitForFunction(body => [...document.querySelectorAll('.aipm-anno__cbody')]
         .some(node => node.textContent === body), body);
+      if (visibility === 'local') {
+        assert.equal(await page.evaluate(() => !!document.querySelector('.aipm-anno__foldall')), false);
+        const sort = '.aipm-anno__sort-btn[aria-checked="true"]';
+        const previous = await page.evaluate(selector => document.querySelector(selector).dataset.sort, sort);
+        await page.press(sort, 'ArrowRight');
+        assert.notEqual(await page.evaluate(selector => document.querySelector(selector).dataset.sort, sort), previous);
+        assert.ok(await page.evaluate(selector => document.activeElement.matches(selector), sort));
+        await page.keyboard.press('ArrowLeft');
+        assert.equal(await page.evaluate(selector => document.querySelector(selector).dataset.sort, sort), previous);
+      }
       await reply(body, `Reply ${visibility}`);
+      assert.equal(await page.evaluate(() => document.querySelectorAll('.aipm-anno__foldall button').length), 2);
       await verifyUsernames(session.user.login);
-      await columns();
       if (visibility !== 'local') {
+        await checkQuickHighlight(visibility);
         const records = await page.evaluate(async api => {
           const response = await fetch(api + '/api/annotations?page=/ai/rag/&scope=mine', {
             headers: { Authorization: 'Bearer ' + window.__aipmAnnoAuth.token() },
@@ -148,6 +262,26 @@ export async function checkAnnotationUi(configPath, phase) {
           return (await response.json()).annotations;
         }, config.api);
         result.remoteIds = records.map(record => record.id).sort();
+      }
+    }
+    result.commentViews = 0;
+    for (const width of [1280, 390, 320]) {
+      await resize(width);
+      await open('评论');
+      for (const scheme of ['default', 'slate']) {
+        await page.evaluate(scheme => document.body.setAttribute('data-md-color-scheme', scheme), scheme);
+        await checkList('评论', 'all', scopes);
+        for (const scope of scopes) {
+          await page.selectOption(filter, scope);
+          await checkList('评论', scope, [scope]);
+          await checkVisibilityIcon(page, '.aipm-anno__comment', scope, true);
+          await verifyUsernames(session.user.login);
+          assert.deepEqual(await page.evaluate(() => [...document.querySelectorAll('.aipm-anno__reply-body')]
+            .map(reply => reply.textContent)), ['Reply ' + scope]);
+        }
+        await page.selectOption(filter, 'all');
+        await checkList('评论', 'all', scopes);
+        result.commentViews++;
       }
     }
     const local = await page.evaluate(() => window.__aipmAnnoStore.localList(location.pathname));
@@ -169,7 +303,7 @@ export async function checkAnnotationUi(configPath, phase) {
     await open('评论');
     await page.waitForFunction(() => document.querySelectorAll('.aipm-anno__comment').length === 3);
     await verifyUsernames(renamed.user.login);
-    await columns();
+    await checkList('评论', 'all', ['local', 'public', 'private']);
     const after = await page.evaluate(() => window.__aipmAnnoStore.localList(location.pathname));
     assert.deepEqual(after, result.beforeRename.map(annotation => ({ ...annotation,
       author: renamed.user, replies: annotation.replies.map(reply => ({ ...reply, author: renamed.user })),
@@ -187,11 +321,16 @@ export async function checkAnnotationUi(configPath, phase) {
     result.beforeRename = await page.evaluate(() => window.__aipmAnnoStore.localList(location.pathname));
     result.renamedExistingSession = true;
     if (phase === 'recased') {
+      await page.click('.aipm-anno__account');
+      await checkFilterDivider();
+      await page.click('.aipm-anno__logout');
+      await page.waitForSelector('.aipm-anno__comment span.aipm-anno__vischip.is-public', { state: 'visible' });
+      await checkVisibilityIcon(page, '.aipm-anno__comment', 'public', false);
       result.casePreserved = true;
       result.passed = true;
       delete result.originalToken;
       delete result.beforeRename;
-      await task.finish({ keep: [] });
+      if (spaceId == null) await task.finish({ keep: [] });
     }
   } else {
     throw new Error('unknown annotation UI phase');

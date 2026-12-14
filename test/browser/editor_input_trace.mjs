@@ -1,10 +1,10 @@
 import assert from 'node:assert/strict';
 
-export async function waitForEditorLayout(page) {
-  const result = await page.evaluate(() => new Promise(resolve => {
-    const button = document.querySelector('form[data-editor="edit"] .aipm-anno__visbtn');
+export async function waitForEditorLayout(page, selector = 'form[data-editor="edit"] .aipm-anno__visbtn') {
+  const result = await page.evaluate(selector => new Promise(resolve => {
+    const button = document.querySelector(selector);
     const panel = document.querySelector('.aipm-anno');
-    if (!button || !panel) throw new Error('edit visibility control missing');
+    if (!button || !panel) throw new Error('Missing annotation control ' + selector);
     const samples = [];
     let stableFrames = 0;
     let previous;
@@ -26,7 +26,7 @@ export async function waitForEditorLayout(page) {
       }
     }
     frame = requestAnimationFrame(sample);
-  }));
+  }), selector);
   return result;
 }
 

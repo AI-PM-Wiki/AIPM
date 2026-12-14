@@ -1,4 +1,4 @@
-"""批注栏目、GitHub 登录 ID 大小写及历史记录，使用浏览器和隔离批注服务。"""
+"""使用浏览器和隔离批注服务检查列表筛选、GitHub 登录 ID 大小写及历史记录。"""
 
 import json
 import subprocess
@@ -9,7 +9,7 @@ from harness import ROOT, WORK, StaticSite, configured_port
 
 
 class AnnotationUiCase(unittest.TestCase):
-    def test_columns_usernames_and_profile_refresh(self):
+    def test_filters_usernames_and_profile_refresh(self):
         runtime = WORK / "annotation-ui"
         runtime.mkdir(parents=True, exist_ok=True)
         site = StaticSite(ROOT / "site")

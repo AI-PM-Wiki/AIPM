@@ -15,7 +15,8 @@ HEADER_CONTROLS = """() => {
     return style.display !== 'none' && style.visibility !== 'hidden' && node.getBoundingClientRect().width > 0;
   };
   const selectors = ['.md-logo', 'label.md-header__button[for="__drawer"]', '.aipm-site-switcher__trigger',
-    '.aipm-reading-entry', '.md-search__inner', '.md-header__source', '.aipm-summary-entry', '.aipm-anno-entry'];
+    '.aipm-reading-entry', '.md-search__inner', '.md-header__source',
+    '.aipm-summary-entry', '.aipm-anno-entry'];
   const header = document.querySelector('.md-header').getBoundingClientRect();
   return {
     header: {left: header.left, right: header.right},
@@ -104,21 +105,28 @@ class SearchCase(unittest.TestCase):
         self.assertEqual(page.evaluate(TOPMOST, [".aipm-anno__list", ".aipm-summary-entry", ".aipm-anno-entry", ".md-content"]),
                          ["overlay"] * 4)
 
+    def assert_header_fits(self, page, *, searching):
+        layout = page.evaluate(HEADER_CONTROLS)
+        controls = sorted(layout["controls"], key=lambda control: control["left"])
+        selectors = [control["selector"] for control in controls]
+        self.assertIn(".md-search__inner", selectors)
+        self.assertIn(".aipm-site-switcher__trigger", selectors)
+        self.assertIn(".aipm-reading-entry", selectors)
+        for control in controls:
+            self.assertGreaterEqual(control["left"], layout["header"]["left"] - .5, control)
+            self.assertLessEqual(control["right"], layout["header"]["right"] + .5, control)
+        for previous, current in zip(controls, controls[1:]):
+            self.assertLessEqual(previous["right"], current["left"] + .5, (previous, current))
+        if searching:
+            self.assertLessEqual(layout["resultsWidth"], layout["innerWidth"] + .5)
+
     def test_expanded_search_fits_the_header(self):
         for width, docked in ((960, False), (1280, False), (1920, False), (1200, True), (1280, True), (1440, True)):
             with self.subTest(width=width, docked=docked):
                 page = self.open_article(width, 800, docked)
+                self.assert_header_fits(page, searching=False)
                 self.open_search(page)
-                layout = page.evaluate(HEADER_CONTROLS)
-                controls = sorted(layout["controls"], key=lambda control: control["left"])
-                self.assertIn(".md-search__inner", [control["selector"] for control in controls])
-                self.assertIn(".aipm-site-switcher__trigger", [control["selector"] for control in controls])
-                for control in controls:
-                    self.assertGreaterEqual(control["left"], layout["header"]["left"] - .5, control)
-                    self.assertLessEqual(control["right"], layout["header"]["right"] + .5, control)
-                for previous, current in zip(controls, controls[1:]):
-                    self.assertLessEqual(previous["right"], current["left"] + .5, (previous, current))
-                self.assertLessEqual(layout["resultsWidth"], layout["innerWidth"] + .5)
+                self.assert_header_fits(page, searching=True)
 
     def test_mobile_search_covers_the_viewport(self):
         page = self.open_article(390, 844, docked=False)

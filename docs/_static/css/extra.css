@@ -302,6 +302,11 @@
   border-bottom: 0;
 }
 
+/* 二级导航与停靠侧栏的筛选行共用页头行高。 */
+.md-tabs__item {
+  height: var(--pm-header-h);
+}
+
 .md-tabs__link {
   color: var(--pm-muted);
   border-radius: 999px;
@@ -427,23 +432,30 @@
    结果列表跟随搜索框的宽度。
    flex-shrink 的权重乘以基准宽度,1000 让仓库信息先于搜索框收缩。 */
 @media screen and (min-width: 60em) {
-  [data-md-toggle="search"]:checked ~ .md-header .md-header__title {
+  .md-header .md-header__title {
     flex-shrink: 0;
   }
 
-  [data-md-toggle="search"]:checked ~ .md-header .md-search {
+  .md-header .md-search {
     min-width: 0;
   }
 
-  [data-md-toggle="search"]:checked ~ .md-header .md-search__inner,
-  [data-md-toggle="search"]:checked ~ .md-header .md-search__scrollwrap {
+  .md-header .md-search__inner,
+  .md-header .md-search__scrollwrap {
     max-width: 100%;
   }
 
-  [data-md-toggle="search"]:checked ~ .md-header .md-header__source {
+  .md-header .md-header__source {
+    container: header-source / inline-size;
     flex-shrink: 1000;
     min-width: 2rem;
     overflow: hidden;
+  }
+
+  @container header-source (max-width: 9rem) {
+    .md-source__repository { display: none; }
+    .md-source { text-align: center; }
+    .md-source__icon svg { margin-inline-start: 0; }
   }
 }
 

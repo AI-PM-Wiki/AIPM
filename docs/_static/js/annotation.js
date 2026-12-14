@@ -8,8 +8,7 @@
   - **批注**锚在正文的某一段上,列表按该段在正文里的位置排序;
   - **评论**针对整个页面(target.scope = "page"),不锚定任何文字,因此画不出
     高亮、也不会进「未在正文中定位」;列表按「最热 / 最新」排。
-  两者共用同一份列表、同一套「公开 / 私有 / 仅本机」分栏;分栏可折叠,也可整栏
-  不显示(两种状态都记在 prefs 里)。
+  批注与评论各自筛选可见范围，默认展示当前页面的全部记录。
 
   形态与 AI 助手面板(chat-widget.js)共用一套语言:
   - 同一块屏幕区域(桌面右侧停靠 / 平板浮层 / 移动三段抽屉),改用共享件
@@ -24,23 +23,20 @@
     自己的关闭叉在同一屏里打架。助手的 FAB 开着时整个隐藏,所以它没有这个来回,
     而批注入口一直可见,收起的动作只能由它自己承担。
 
-  工程契约:
+  运行方式:
   - 面板、遮罩、选中工具条都 append 到 document.body 顶层(与 .aipm-chat 同理:
     instant 导航换页整体替换内容容器,挂在容器内会被连根拔掉);
   - 高亮 <mark> 在正文里(必须跟着内容走),所以换页后由 document$ 重新应用
     —— 不写 MutationObserver 重建逻辑;
   - 锚定按 W3C Web Annotation 存三类 selector(TextQuote / TextPosition / Range),
-    三级回退;全失败进「未能定位」分组,绝不静默丢;
+    定位失败时在卡片上显示「未定位」;
   - 列表每次 render 整体重建,所以**编辑器由 render 现场产出**,它落在列表里该在
     的位置上,而不是钉在面板底部 —— 写的时候看到的排版就是发出去之后的排版;
   - 两套卡片,两套编辑器:批注锚在正文某一段上,所以它有引文、色点、画法,空正文
     就等于「只划线不写字」;**评论不锚正文**,所以卡片是另一套(头像 + GitHub 登录 ID +
     发布时间),新评论的编辑卡就长在「写一条评论」那颗按钮的位置上,正文不能为空。
     回复框、回复区、底部操作链三者两套卡片共用 —— 那几件事两边长得一样;
-  - 「回复 / 编辑 / 删除」只出图标不出字。这几个动作在所有评论系统里长着同一张
-    脸(回勾箭头 / 铅笔 / 垃圾桶),写字只会把一行按钮撑成一行字;名字挂在 title
-    与 aria-label 上 —— 那是图标唯一的可读副本。删除另加一道「再点一次」的确认:
-    图标按钮比文字链好点错,而删掉的东西回不来。样式见 .aipm-anno__ibtn。
+  - 更多菜单提供回复、编辑和删除，删除需要再次确认。
   - 未登录能做的:读公开批注、写「仅本机」批注、用智能高亮。
   - 助手的建议经独立确认控制器处理,本文件只处理批注面板手写操作。
 */
@@ -79,7 +75,6 @@
       没有它,块数上限一抬,字符密的页面就会撞服务端 400 too_many_chars。 */
   var MAX_BLOCK_TOTAL_CHARS = 55000;
   var BLOCK_SELECTOR = "p, li, blockquote, td, th, dd, dt";
-  var ORPHAN_GROUP = "orphan";
 
   /* 画法与颜色正交。图标照阅读器的惯例画成小图示:两条文字条 + 一条下划线 /
      一块浅底 / 两者叠加 —— 比「U」之类的字形更好认,也不必依赖字体。 */
@@ -112,6 +107,14 @@
   ];
 
   var ICON = {
+    expandAll:
+      '<svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m7 8 5-5 5 5M7 16l5 5 5-5M4 12h16"/></svg>',
+    collapseAll:
+      '<svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m7 3 5 5 5-5M7 21l5-5 5 5M4 12h16"/></svg>',
+    marker:
+      '<svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m14 4 2-2 6 6-9 9-6-6 7-7ZM8 12l-4 4 2 2 2-1 2 1 2-2"/><path d="M3 21h16" stroke="var(--aipm-mark-ink)" stroke-width="3"/></svg>',
+    chevron:
+      '<svg viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="m4 6 4 4 4-4"/></svg>',
     dockRight:
       '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 4H4A2 2 0 0 0 2 6V18A2 2 0 0 0 4 20H20A2 2 0 0 0 22 18V6A2 2 0 0 0 20 4M15 18H4V6H15Z"/></svg>',
     pen:
@@ -131,8 +134,6 @@
       '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6,19c0,1.1 0.9,2 2,2h8c1.1,0 2,-0.9 2,-2V7H6v12zM19,4h-3.5l-1,-1h-5l-1,1H5v2h14V4z"/></svg>',
     reply:
       '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10,9V5l-7,7 7,7v-4.1c5,0 8.5,1.6 11,5.1 -1,-5 -4,-10 -11,-11z"/></svg>',
-    caret:
-      '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7,10l5,5 5,-5z"/></svg>',
     more:
       '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="5" cy="12" r="2"/><circle cx="12" cy="12" r="2"/><circle cx="19" cy="12" r="2"/></svg>',
     /* 标题按钮尾巴上那对反向箭头:点一下换到另一份列表(批注 ↔ 评论)。
@@ -145,10 +146,6 @@
       '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12,21.35l-1.45,-1.32C5.4,15.36 2,12.28 2,8.5 2,5.42 4.42,3 7.5,3c1.74,0 3.41,0.81 4.5,2.09C13.09,3.81 14.76,3 16.5,3 19.58,3 22,5.42 22,8.5c0,3.78 -3.4,6.86 -8.55,11.54L12,21.35z"/></svg>',
     heartOutline:
       '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M16.5,3c-1.74,0 -3.41,0.81 -4.5,2.09C10.91,3.81 9.24,3 7.5,3 4.42,3 2,5.42 2,8.5c0,3.78 3.4,6.86 8.55,11.54L12,21.35l1.45,-1.32C18.6,15.36 22,12.28 22,8.5 22,5.42 19.58,3 16.5,3zM12.1,18.55l-0.1,0.1 -0.1,-0.1C7.14,14.24 4,11.39 4,8.5 4,6.5 5.5,5 7.5,5c1.54,0 3.04,0.99 3.57,2.36h1.87C13.46,5.99 14.96,5 16.5,5c2,0 3.5,1.5 3.5,3.5 0,2.89 -3.14,5.74 -7.9,10.05z"/></svg>',
-    eye:
-      '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12,4.5C7,4.5 2.73,7.61 1,12c1.73,4.39 6,7.5 11,7.5s9.27,-3.11 11,-7.5c-1.73,-4.39 -6,-7.5 -11,-7.5zM12,17c-2.76,0 -5,-2.24 -5,-5s2.24,-5 5,-5 5,2.24 5,5 -2.24,5 -5,5zM12,9c-1.66,0 -3,1.34 -3,3s1.34,3 3,3 3,-1.34 3,-3 -1.34,-3 -3,-3z"/></svg>',
-    eyeOff:
-      '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12,7c2.76,0 5,2.24 5,5 0,0.65 -0.13,1.26 -0.36,1.83l2.92,2.92c1.51,-1.26 2.7,-2.89 3.43,-4.75 -1.73,-4.39 -6,-7.5 -11,-7.5 -1.4,0 -2.74,0.25 -3.98,0.7l2.16,2.16C10.74,7.13 11.35,7 12,7zM2,4.27l2.28,2.28 0.46,0.46C3.08,8.3 1.78,10.02 1,12c1.73,4.39 6,7.5 11,7.5 1.55,0 3.03,-0.3 4.38,-0.84l0.42,0.42L19.73,22 21,20.73 3.27,3 2,4.27zM7.53,9.8l1.55,1.55c-0.05,0.21 -0.08,0.43 -0.08,0.65 0,1.66 1.34,3 3,3 0.22,0 0.44,-0.03 0.65,-0.08l1.55,1.55c-0.67,0.33 -1.41,0.53 -2.2,0.53 -2.76,0 -5,-2.24 -5,-5 0,-0.79 0.2,-1.53 0.53,-2.2zM11.84,9.02l3.15,3.15 0.02,-0.16c0,-1.66 -1.34,-3 -3,-3l-0.17,0.01z"/></svg>',
     globe:
       '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M17.9 17.39c-.26-.8-1.01-1.39-1.9-1.39h-1v-3a1 1 0 0 0-1-1H8v-2h2a1 1 0 0 0 1-1V7h2a2 2 0 0 0 2-2v-.41a7.984 7.984 0 0 1 2.9 12.8M11 19.93c-3.95-.49-7-3.85-7-7.93 0-.62.08-1.22.21-1.79L9 15v1a2 2 0 0 0 2 2m1-16A10 10 0 0 0 2 12a10 10 0 0 0 10 10 10 10 0 0 0 10-10A10 10 0 0 0 12 2"/></svg>',
     lock:
@@ -159,8 +156,7 @@
       '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12,2C6.48,2 2,6.48 2,12c0,4.42 2.87,8.17 6.84,9.5 0.5,0.09 0.68,-0.22 0.68,-0.48 0,-0.24 -0.01,-0.87 -0.01,-1.71 -2.78,0.6 -3.37,-1.34 -3.37,-1.34 -0.45,-1.16 -1.11,-1.47 -1.11,-1.47 -0.91,-0.62 0.07,-0.61 0.07,-0.61 1,0.07 1.53,1.03 1.53,1.03 0.89,1.53 2.34,1.09 2.91,0.83 0.09,-0.65 0.35,-1.09 0.63,-1.34 -2.22,-0.25 -4.56,-1.11 -4.56,-4.94 0,-1.09 0.39,-1.99 1.03,-2.69 -0.1,-0.25 -0.45,-1.27 0.1,-2.65 0,0 0.84,-0.27 2.75,1.03 0.8,-0.22 1.65,-0.33 2.5,-0.34 0.85,0 1.7,0.12 2.5,0.34 1.91,-1.3 2.75,-1.03 2.75,-1.03 0.55,1.38 0.2,2.4 0.1,2.65 0.64,0.7 1.03,1.6 1.03,2.69 0,3.84 -2.34,4.69 -4.57,4.94 0.36,0.31 0.68,0.92 0.68,1.85 0,1.34 -0.01,2.42 -0.01,2.75 0,0.27 0.18,0.58 0.69,0.48C19.13,20.17 22,16.42 22,12c0,-5.52 -4.48,-10 -10,-10z"/></svg>'
   };
 
-  /* 可见范围三选一。编辑卡的菜单与卡片名字旁的菜单共用这一份;说明只放在悬停提示里,
-     菜单本身只留图标与名称。 */
+  /* 编辑器和记录共用可见范围选项。 */
   var VIS_OPTIONS = [
     { id: "public", label: "公开", hint: "所有访客可见", icon: ICON.globe },
     { id: "private", label: "私有", hint: "只有你自己可见", icon: ICON.lock },
@@ -392,7 +388,7 @@
 
   /**
    * 三级回退解析出可渲染的 Range。
-   * 全都失败返回 null —— 调用方把它放进「未能定位」分组,不静默丢。
+   * 全部失败时返回 null，由卡片显示未定位状态。
    */
   function resolveRange(selectors) {
     var nodes = collectTextNodes(contentRoot());
@@ -420,8 +416,7 @@
      ================================================================ */
 
   /** 一个 Range 可能跨多个元素:拆成多个 <mark>,共享同一个 data-anno-id。 */
-  function markRange(range, anno) {
-    var nodes = collectTextNodes(contentRoot());
+  function markRange(range, anno, nodes) {
     var targets = [];
     for (var i = 0; i < nodes.length; i++) {
       var node = nodes[i];
@@ -445,10 +440,8 @@
       var mark = document.createElement("mark");
       mark.className = "aipm-anno-mark" + (isLocal(anno) ? " rr-block" : "");
       mark.setAttribute("data-anno-id", anno.id);
-      mark.setAttribute("data-color", anno.color || store.DEFAULT_COLOR);
+      mark.setAttribute("data-color", markColor(anno));
       mark.setAttribute("data-style", styleOf(anno));
-      /* 这条属于哪一栏写在 mark 上:眼睛收走一栏时,正文里对应的那几笔也要跟着
-         收(见 syncGroupVisibility),CSS 得认得出它是公开、私有还是仅本机。 */
       mark.setAttribute("data-group", groupOf(anno));
       mark.setAttribute("role", "button");
       mark.setAttribute("tabindex", "0");
@@ -543,6 +536,17 @@
     ICON.close +
     "</button>" +
     "</header>" +
+    '<div class="aipm-anno__filters">' +
+    '<label class="aipm-anno__filter">' +
+    '<svg viewBox="0 0 20 20" aria-hidden="true" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><path d="M2 5h16M5 10h10M8 15h4"/></svg>' +
+    '<select aria-label="筛选批注" autocomplete="off"><option value="all">全部</option>' +
+    VIS_OPTIONS.map(function (v) {
+      return '<option value="' + v.id + '">' + v.label + '</option>';
+    }).join("") +
+    '</select>' + ICON.chevron + '</label>' +
+    '<button type="button" class="aipm-anno__group-smart">' + ICON.spark + '智能批注</button>' +
+    '<button type="button" class="aipm-anno__all-passages" hidden>查看全篇</button>' +
+    '</div>' +
     '<div class="aipm-anno__acct" hidden>' +
     '<span class="aipm-anno__acct-name"></span>' +
     '<button type="button" class="aipm-anno__logout">退出登录</button>' +
@@ -556,29 +560,21 @@
   var toolbar = document.createElement("div");
   toolbar.className = "aipm-anno__toolbar";
   toolbar.hidden = true;
-  /* 一行:挑画法、挑颜色,然后笔 = 写批注、星 = 送进对话、叉 = 收起。可见范围不在
-     这一行 —— 划词挑个颜色就是「把这段划出来」,犯不着每次先答一遍给谁看;真要选
-     范围的人走笔那条路,编辑卡里还留着那个菜单(见 buildVisPicker)。
-     「送进对话」贴着笔放:两者都是「对着刚划的这段做点什么」,一个落在页面上,
-     一个落进对话框。 */
+  toolbar.setAttribute("role", "group");
+  toolbar.setAttribute("aria-label", "选中文本操作");
   toolbar.innerHTML =
-    '<div class="aipm-anno__tb-group" role="radiogroup" aria-label="批注画法">' +
-    styleHtml() +
-    "</div>" +
-    '<span class="aipm-anno__tb-sep"></span>' +
-    '<div class="aipm-anno__tb-group" role="radiogroup" aria-label="颜色">' +
-    swatchHtml() +
-    "</div>" +
-    '<button type="button" class="aipm-anno__tb-annotate" title="写批注" aria-label="写批注">' +
-    ICON.pen +
-    "</button>" +
-    '<button type="button" class="aipm-anno__tb-ask" title="问助手" aria-label="问助手">' +
-    ICON.ask +
-    "</button>" +
-    '<button type="button" class="aipm-anno__tb-cancel" title="取消" aria-label="取消">' +
-    ICON.close +
-    "</button>";
+    '<button type="button" class="aipm-anno__tb-draw" aria-expanded="false" aria-controls="aipm-anno-palette">' +
+    '<svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 17 11 3h2l6 14M7.5 12h9M3 21h18"/><path class="aipm-anno__tb-strike" d="M3 3 21 21"/></svg>划线</button>' +
+    '<button type="button" class="aipm-anno__tb-annotate">' + ICON.pen + '写批注</button>' +
+    '<button type="button" class="aipm-anno__tb-ask">' + ICON.ask + '问助手</button>' +
+    '<button type="button" class="aipm-anno__tb-cancel">' + ICON.close + '取消</button>' +
+    '<div id="aipm-anno-palette" class="aipm-anno__tb-palette" hidden>' +
+    '<div class="aipm-anno__tb-styles" role="group" aria-label="画法">' + styleHtml() + '</div>' +
+    '<div class="aipm-anno__tb-colors" role="group" aria-label="划线颜色">' + swatchHtml() + '</div>' +
+    '</div>';
   document.body.appendChild(toolbar);
+  var drawButton = toolbar.querySelector(".aipm-anno__tb-draw");
+  var palette = toolbar.querySelector(".aipm-anno__tb-palette");
 
   /* 快速高亮不开面板 —— 面板里的 hint / smartbar 这时都够不着,回执得落在页面上。
      一条自己会消失的小提示,挂在 body 上,不进面板。 */
@@ -613,6 +609,10 @@
     title: panel.querySelector(".aipm-anno__title"),
     titleLabel: panel.querySelector(".aipm-anno__title-label"),
     count: panel.querySelector(".aipm-anno__count"),
+    filters: panel.querySelector(".aipm-anno__filters"),
+    filter: panel.querySelector(".aipm-anno__filter select"),
+    smart: panel.querySelector(".aipm-anno__group-smart"),
+    allPassages: panel.querySelector(".aipm-anno__all-passages"),
     account: panel.querySelector(".aipm-anno__account"),
     acct: panel.querySelector(".aipm-anno__acct"),
     acctName: panel.querySelector(".aipm-anno__acct-name"),
@@ -699,7 +699,7 @@
       var mb = parseFloat(getComputedStyle(c).marginBottom) || 0;
       cardH = c.offsetHeight + mb;
     }
-    var h = els.grip.offsetHeight + els.head.offsetHeight + cardH + 1;
+    var h = els.grip.offsetHeight + els.head.offsetHeight + els.filters.offsetHeight + cardH + 12;
     var cap = Math.round((window.innerHeight || 800) * SHEET_PEEK_MAX_VH);
     peekH = Math.max(SHEET_PEEK_MIN, Math.min(Math.round(h), cap));
   }
@@ -729,9 +729,11 @@
     refreshPeek();
     var m = metrics();
     var sbw = panels ? panels.scrollbarWidth() : 0;
-    var key = m.peek + "/" + m.half + "/" + m.expanded + "/" + sbw;
+    var gutter = els.list.offsetWidth - els.list.clientWidth;
+    var key = m.peek + "/" + m.half + "/" + m.expanded + "/" + sbw + "/" + gutter;
     if (key === appliedMetrics) return;
     appliedMetrics = key;
+    els.list.style.setProperty("--aipm-anno-gutter", gutter + "px");
     var st = document.documentElement.style;
     st.setProperty("--aipm-anno-sheet-peek", m.peek + "px");
     st.setProperty("--aipm-anno-sheet-half", m.half + "px");
@@ -850,6 +852,7 @@
 
   function closePanel() {
     if (!open) return;
+    passage = null;
     closeDeleteConfirmation(false);
     open = false;
     /* 先撤跟手写下那层 inline opacity 再 syncChrome:否则它会压过 data-level,
@@ -858,7 +861,6 @@
     els.scrim.style.opacity = "";
     syncChrome();
     hideToolbar();
-    closeVisMenu();
     closePop();
     els.acct.hidden = true;
     entry.focus();
@@ -950,8 +952,8 @@
   var privateList = [];
   var localList = [];
   var resolved = {}; // annoId → Range
-  var orphans = []; // 锚不到的批注
-  var pendingSelection = null; // 工具条当前对应的选区 {range, selectors}
+  var positions = new Map();
+  var pendingSelection = null;
   /* 开始写批注时把选区**锁定**一份到这里。工具条一收起(点「批注」就会收起,
      而且收起的同一步会把 pendingSelection 置空),待提交的这条批注就再没有
      选区可用了 —— 之前因此永远走到「先在正文里选中一段话」这句提示上,
@@ -1058,6 +1060,7 @@
 
   /** 画法归一:不认识的 id 一律按高亮(与 store 的默认一致)。 */
   function styleOf(anno) {
+    if (isReaderMark(anno)) return "underline";
     var st = anno && anno.style;
     return store.ANNO_STYLES.indexOf(st) >= 0 ? st : store.DEFAULT_STYLE;
   }
@@ -1096,9 +1099,7 @@
       publicList = results[0].ok && results[0].body ? results[0].body.annotations || [] : [];
       var mine =
         results[1] && results[1].ok && results[1].body ? results[1].body.annotations || [] : [];
-      /* scope=mine 回的是**本人全部**(公开 + 私有),公开的那些已经在 publicList 里了;
-         直接 concat 会让登录用户看到自己的每条公开批注各出现两次(一次还挂在
-         「私有」分栏里)。这里只留私有的,去重靠这一道。 */
+      /* scope=mine 包含本人全部记录，公开记录已经在 publicList 中。 */
       privateList = mine.filter(function (a) {
         return a && a.visibility === "private";
       });
@@ -1126,43 +1127,43 @@
     currentPage = null;
   }
 
-  /** 把三类批注都尝试锚定并渲染高亮;锚不到的进 orphans。 */
+  function isReaderMark(anno) {
+    return anno.visibility === "public" && !canEdit(anno);
+  }
+
+  function markColor(anno) {
+    return isReaderMark(anno) ? "reader" : anno.color || store.DEFAULT_COLOR;
+  }
+
+  /** 同一处文字优先绘制当前筛选范围内自己的批注。 */
+  function markPriority(anno) {
+    var hidden = filters.annotations !== "all" && filters.annotations !== groupOf(anno);
+    return (hidden ? 2 : 0) + (isReaderMark(anno) ? 1 : 0);
+  }
+
   function applyAll() {
     clearMarks();
     resolved = {};
-    orphans = [];
+    orphanIds = {};
+    positions = new Map();
     var all = publicList.concat(privateList).concat(localList).filter(annotationVisible);
+    all.sort(function (a, b) { return markPriority(a) - markPriority(b); });
     for (var i = 0; i < all.length; i++) {
       var anno = all[i];
-      if (isShadow(anno)) {
-        /* 已改为公开/私有:本机那份不再重复渲染,由服务端那份负责。
-           这里必须 continue —— 只是留个空 if 的话,本机那条会继续往下走去锚定,
-           而那段文字已经被服务端那份占住了,于是它既画不出高亮、又被打成
-           「未在正文中定位」,列表里凭空多出一条没位置的条目。 */
-        continue;
-      }
-      if (isPageComment(anno)) {
-        /* 全页评论不锚定正文任何一段文字:不画高亮,也不该被打成「未在正文中
-           定位」——它本来就没有位置。 */
-        continue;
-      }
+      if (isShadow(anno)) continue;
+      if (isPageComment(anno)) continue;
       var range = resolveRange((anno.target && anno.target.selectors) || []);
       if (range === null) {
-        orphans.push(anno);
+        orphanIds[anno.id] = true;
         continue;
       }
       resolved[anno.id] = range;
-      if (markRange(range, anno).length === 0) {
-        /* 位置找得到,但那段文字已经被另一条批注的 <mark> 占住了 —— 同一句话
-           被两个人划线是常见情况,而这里画不出第二个高亮。别让它在页面上无声
-           消失:与「根本找不到位置」一样进未定位分组,给出重新锚定/删除的出口。 */
-        orphans.push(anno);
-      }
+      var nodes = collectTextNodes(contentRoot());
+      var start = offsetOf(nodes, range.startContainer, range.startOffset);
+      var end = offsetOf(nodes, range.endContainer, range.endOffset);
+      if (start >= 0 && end > start) positions.set(anno.id, { start: start, end: end });
+      markRange(range, anno, nodes);
     }
-    orphanIds = {};
-    orphans.forEach(function (a) {
-      orphanIds[a.id] = true;
-    });
   }
 
   function annoById(id) {
@@ -1187,24 +1188,19 @@
     return null;
   }
 
-  function visLabel(anno) {
-    var v = visOptionOf(anno.visibility);
-    return { text: v.label, cls: "is-" + v.id };
-  }
-
   function escapeText(s) {
     return String(s === undefined || s === null ? "" : s);
   }
 
   /* ================================================================
-     列表:分组 / 排序 / 折叠 / 当前编辑器
+     列表筛选、排序与编辑器
      ================================================================ */
 
-  /* 面板有两个模式:「批注」锚在正文的某一段上,「评论」针对整个页面。
-     两者共用同一个列表、同一套分组,只是筛的东西不同。 */
   var panelMode = "annotations"; // "annotations" | "comments"
+  var filters = { annotations: "all", comments: "all" };
+  var passage = null;
 
-  /** annoId → true,由 applyAll() 维护;positionKey() 也读它。 */
+  /** 记录当前文章未能定位的批注。 */
   var orphanIds = {};
 
   function isPageComment(anno) {
@@ -1220,54 +1216,24 @@
     return anno.visibility === "private" ? "private" : "public";
   }
 
-  function groupTitle(key) {
-    return visOptionOf(key).label;
+  function matchesFilter(anno) {
+    return filters[panelMode] === "all" || filters[panelMode] === groupOf(anno);
   }
 
-  function prefKey(prefix, key) {
-    return prefix + key.charAt(0).toUpperCase() + key.slice(1);
+  function revealVisibility(mode, visibility) {
+    if (filters[mode] !== visibility) filters[mode] = "all";
   }
 
-  /**
-   * 「这一栏显不显示」的 prefs 键,批注与评论**各存一份**。
-   *
-   * 两边的栏目同名,收走的却是两样东西:批注那一栏还连着正文里的高亮(见
-   * syncGroupVisibility),评论压根不锚正文。共用一份键的话,在评论面板里把「公开」
-   * 收掉,回到文章里会发现公开那几条的划线也没了 —— 一次「这栏评论先不看了」的
-   * 过滤,顺手改了另一件不相关的事。
-   *
-   * 折叠态不跟着分家:折叠两处都是同一件事(把这一栏的条目收起来、标题还留着),
-   * 没有第二层含义要分开。
-   */
-  function groupShownKey(key) {
-    return prefKey(panelMode === "comments" ? "showComments" : "show", key);
+  function inPassage(anno) {
+    if (!passage || panelMode === "comments" || anno.id === passage.id) return true;
+    var pos = positions.get(anno.id);
+    return pos && pos.start < passage.end && pos.end > passage.start;
   }
 
-  /**
-   * 排序键:这条批注在正文里的位置(文档序字符偏移)。三级回退 ——
-   *
-   *  1. 活 Range 最准,但只有「锚得上」的时候才有:resolved 里可能同时躺着孤儿
-   *     (applyAll 先写 resolved 再 markRange,那句话已被别人的 mark 占住的那条
-   *     两处都在),所以第一级必须先排除 orphanIds;
-   *  2. 退回落库时的 TextPositionSelector;
-   *  3. 都没有 → Infinity,稳定排序下按插入序沉到最后。智能高亮落下的那些是整段
-   *     选中(startContainer 是元素节点,offsetOf 认不出来),它们本来就覆盖整段,
-   *     排在哪儿都不影响阅读。
-   *
-   * collectTextNodes 不能改成过滤 <mark> 内部的文本 —— 那会让所有偏移整体错位。
-   */
+  /** 优先使用绘制标记前记录的正文位置。 */
   function positionKey(anno) {
-    if (!orphanIds[anno.id]) {
-      var range = resolved[anno.id];
-      if (range) {
-        var off = offsetOf(
-          collectTextNodes(contentRoot()),
-          range.startContainer,
-          range.startOffset
-        );
-        if (off >= 0) return off;
-      }
-    }
+    var position = positions.get(anno.id);
+    if (position) return position.start;
     var sels = (anno.target && anno.target.selectors) || [];
     for (var i = 0; i < sels.length; i++) {
       if (sels[i].type === "TextPositionSelector" && typeof sels[i].start === "number") {
@@ -1278,6 +1244,7 @@
   }
 
   function byPosition(a, b) {
+    if (!!orphanIds[a.id] !== !!orphanIds[b.id]) return orphanIds[a.id] ? 1 : -1;
     return positionKey(a) - positionKey(b);
   }
 
@@ -1307,8 +1274,6 @@
     };
   }
 
-  /* 排序开关:两颗芯片,没有「排序」二字 —— 芯片自己写着「最热 / 最新」,
-     再挂一个提示语只是占地方。语义由 radiogroup 的 aria-label 承担。 */
   /**
    * 一次收放所有**原始评论**的回复区。
    *
@@ -1320,112 +1285,83 @@
    */
   function foldAllComments(folded) {
     publicList.concat(privateList).concat(localList).forEach(function (anno) {
-      if (!isPageComment(anno)) return;
+      if (!isPageComment(anno) || !matchesFilter(anno)) return;
       replyViewOf(anno.id).folded = folded;
     });
     render();
   }
 
-  function sortRow() {
+  function sortRow(hasReplies) {
     var prefs = store.prefs();
     var row = document.createElement("div");
     row.className = "aipm-anno__sort";
 
-    /* 排序是一个单选组,「全部展开 / 全部折叠」不是它的选项 —— 所以后者摆在
-       radiogroup 外面,免得读屏软件把那两颗念成第三、第四种排序。 */
     var group = document.createElement("div");
     group.className = "aipm-anno__sort-group";
     group.setAttribute("role", "radiogroup");
     group.setAttribute("aria-label", "评论排序");
-    COMMENT_SORTS.forEach(function (s) {
+    COMMENT_SORTS.forEach(function (s, index) {
       var b = document.createElement("button");
       b.type = "button";
       b.className = "aipm-anno__sort-btn";
       b.setAttribute("data-sort", s.id);
       b.textContent = s.label;
-      b.classList.toggle("is-active", prefs.commentSort === s.id);
+      var checked = prefs.commentSort === s.id;
+      b.classList.toggle("is-active", checked);
+      b.setAttribute("role", "radio");
+      b.setAttribute("aria-checked", String(checked));
+      b.tabIndex = checked ? 0 : -1;
+      b.addEventListener("keydown", function (e) {
+        var next = e.key === "ArrowRight" || e.key === "ArrowDown";
+        if (!next && e.key !== "ArrowLeft" && e.key !== "ArrowUp") return;
+        e.preventDefault();
+        var count = COMMENT_SORTS.length;
+        group.children[(index + (next ? 1 : -1) + count) % count].click();
+      });
       b.addEventListener("click", function () {
         store.setPrefs({ commentSort: s.id });
         render();
+        els.list.scrollTop = 0;
+        els.filters.querySelector(".aipm-anno__sort-btn.is-active").focus({ preventScroll: true });
       });
       group.appendChild(b);
     });
     row.appendChild(group);
-
-    row.appendChild(spacerNode());
+    if (!hasReplies) return row;
 
     var all = document.createElement("span");
     all.className = "aipm-anno__foldall";
     [
-      { label: "全部展开", folded: false },
-      { label: "全部折叠", folded: true }
+      { label: "展开全部回复", icon: ICON.expandAll, action: "expand-all", folded: false },
+      { label: "收起全部回复", icon: ICON.collapseAll, action: "collapse-all", folded: true }
     ].forEach(function (item) {
-      all.appendChild(
-        moreButton("aipm-anno__replies-fold", item.label, 0, function () {
-          foldAllComments(item.folded);
-        })
-      );
+      all.appendChild(iconButton(item.icon, item.label, item.action, function () {
+        foldAllComments(item.folded);
+        els.filters.querySelector('[data-action="' + item.action + '"]').focus({ preventScroll: true });
+      }));
     });
     row.appendChild(all);
     return row;
   }
 
-  /** 分组头:左侧箭头折叠(收起条目、标题还留着),右侧眼睛整栏不显示。 */
-  function groupHead(key, count, prefs) {
-    var collapsed = prefs[prefKey("collapsed", key)] === true;
-    var shown = prefs[groupShownKey(key)] !== false;
-    var head = document.createElement("div");
-    head.className = "aipm-anno__group-head";
-    head.setAttribute("data-group", key);
-    head.classList.toggle("is-collapsed", collapsed);
-    head.classList.toggle("is-off", !shown);
-
-    var fold = document.createElement("button");
-    fold.type = "button";
-    fold.className = "aipm-anno__group-fold";
-    fold.setAttribute("data-action", "fold-group");
-    fold.setAttribute("data-group", key);
-    fold.setAttribute("aria-expanded", collapsed ? "false" : "true");
-    fold.title = collapsed ? "展开这一栏" : "折叠这一栏";
-    var caret = document.createElement("span");
-    caret.className = "aipm-anno__group-caret";
-    caret.innerHTML = ICON.caret;
-    fold.appendChild(caret);
-    var label = document.createElement("span");
-    label.className = "aipm-anno__group-title";
-    label.textContent = groupTitle(key);
-    fold.appendChild(label);
-    var num = document.createElement("span");
-    num.className = "aipm-anno__group-count";
-    num.textContent = String(count);
-    fold.appendChild(num);
-    head.appendChild(fold);
-
-    var spacer = document.createElement("span");
-    spacer.className = "aipm-anno__spacer";
-    head.appendChild(spacer);
-
-    if (panelMode === "annotations" && key === "local") {
-      var smart = document.createElement("button");
-      smart.type = "button";
-      smart.className = "aipm-anno__group-smart";
-      smart.title = "智能批注";
-      smart.innerHTML = ICON.spark + "<span>智能批注</span>";
-      smart.addEventListener("click", smartAnnotationAction);
-      head.appendChild(smart);
+  function emptyState() {
+    var empty = document.createElement("p");
+    empty.className = "aipm-anno__empty";
+    var filter = filters[panelMode];
+    var kind = panelMode === "comments" ? "评论" : "批注";
+    if (filter === "private" && !auth.isLoggedIn()) {
+      var login = document.createElement("button");
+      login.type = "button";
+      login.textContent = "登录 GitHub";
+      login.addEventListener("click", openAccount);
+      empty.append(login, " 后查看私有" + kind + "。");
+    } else if (panelMode === "annotations" && filter === "all") {
+      empty.textContent = "选中正文，点击「写批注」添加笔记。";
+    } else {
+      var scope = filter === "all" ? "" : visOptionOf(filter).label;
+      empty.textContent = "暂无" + scope + kind + "。";
     }
-
-    var eye = document.createElement("button");
-    eye.type = "button";
-    eye.className = "aipm-anno__group-eye";
-    eye.setAttribute("data-action", "toggle-group");
-    eye.setAttribute("data-group", key);
-    eye.setAttribute("aria-pressed", shown ? "true" : "false");
-    eye.title = shown ? "这一栏先不显示" : "重新显示这一栏";
-    eye.innerHTML = shown ? ICON.eye : ICON.eyeOff;
-    head.appendChild(eye);
-
-    return head;
+    return empty;
   }
 
   /** 这张编辑卡是不是「评论」的(而不是批注或回复)。 */
@@ -1437,57 +1373,21 @@
     return on !== null && isPageComment(on);
   }
 
-  /**
-   * 当前编辑卡该落在哪一组、组内哪个位置。没有编辑器时返回 null。
-   *
-   * 评论不走这里:新评论的编辑卡落在「写一条评论」那颗按钮的位置上(见 render),
-   * 改已有评论的编辑卡落在那条自己的位置上(见 renderCommentItem)—— 反正不该
-   * 按正文位置插进某个分栏,它压根没有正文位置。
-   */
-  function draftSlot() {
-    if (!editorDraft) return null;
-    if (panelMode === "comments") return null;
-    if (editorDraft.kind === "create") {
-      return { group: defaultVisibility(), inline: false, at: null };
-    }
-    var on = annoById(editorDraft.annoId);
-    if (on === null) return null;
-    return { group: groupOf(on), inline: true, at: on.id };
-  }
-
-  /** 新建卡在组内的位置:就是它选中那段话在正文里的位置,和普通卡片一起排。 */
+  /** 新建批注和已保存的批注一起按正文位置排序。 */
   function draftKey() {
-    if (!editorDraft) return Infinity;
-    if (editorDraft.kind !== "create") {
-      var on = annoById(editorDraft.annoId);
-      return on === null ? Infinity : positionKey(on);
-    }
     return positionKey({
       id: editorDraft.draftId,
       target: { selectors: composerSelection ? composerSelection.selectors : [] }
     });
   }
 
-  /**
-   * 眼睛收走后,正文里对应的高亮也跟着收。
-   *
-   * 收走的是「画上去的那一笔」,不是那段文字:`<mark>` 仍旧裹着原文,只把底色与
-   * 下划线撤掉,所以收走一栏不会把正文挖出几个洞、行高也不动。
-   *
-   * 隐藏态挂在 <html> 上而不是面板上 —— `<mark>` 在正文里、眼睛在面板里,两棵
-   * 子树没有公共祖先,只有根节点同时罩得住两边(与 syncChrome 那组状态类同处)。
-   */
+  /** 正文标记随批注筛选变化，评论单独筛选。 */
   function syncGroupVisibility() {
-    var prefs = store.prefs();
     var cl = document.documentElement.classList;
     ["public", "private", "local"].forEach(function (g) {
-      /* 读的**始终是批注那一份**(不是 groupShownKey):正文里的 mark 属于批注,
-         评论那一栏的眼睛管不着它。在评论面板里收掉一栏,文章该怎么画还怎么画。 */
-      var off = prefs[prefKey("show", g)] === false;
+      var off = filters.annotations !== "all" && filters.annotations !== g;
       cl.toggle("aipm-anno-hide-" + g, off);
-      /* 收走的那几条也别再留在 Tab 序列里:看不见的东西被键盘停在上面,焦点环
-         会凭空画在一段没有任何标记的文字上。(aria-label 留着 —— 文字本身还要
-         能被读出来,把整个 mark 打成 aria-hidden 会把那段正文一起读没了。) */
+      /* 隐藏的标记退出 Tab 顺序，正文继续可读。 */
       var marks = document.querySelectorAll('mark.aipm-anno-mark[data-group="' + g + '"]');
       for (var i = 0; i < marks.length; i++) {
         marks[i].setAttribute("tabindex", off ? "-1" : "0");
@@ -1501,100 +1401,38 @@
        指针清掉,免得后面读到已经脱开的节点。 */
     unmountEditor();
     closePop();
-    /* 面板与正文是两棵子树,一栏的显隐得同时在两边落地:列表这边按 prefs 少排
-       几栏的内容,正文那边换一根根节点上的 class。 */
     syncGroupVisibility();
-
-    var all = publicList.concat(privateList).concat(localList).filter(listed);
-    var items = all.filter(inMode);
+    els.filter.value = filters[panelMode];
+    els.filter.disabled = !!editorDraft && editorDraft.kind !== "create";
+    els.allPassages.hidden = !passage;
+    els.smart.hidden = !!passage || panelMode === "comments";
+    els.titleLabel.textContent = passage ? "本句批注" : panelMode === "comments" ? "评论" : "批注";
+    var items = publicList.concat(privateList).concat(localList)
+      .filter(listed).filter(inMode).filter(matchesFilter).filter(inPassage);
     els.count.textContent = items.length ? String(items.length) : "";
     els.count.hidden = items.length === 0;
     els.list.textContent = "";
 
-    if (panelMode === "comments") {
-      els.list.appendChild(sortRow());
+    var sorting = els.filters.querySelector(".aipm-anno__sort");
+    if (sorting) sorting.remove();
+    if (panelMode === "comments" && items.length > 0) {
+      els.filters.appendChild(sortRow(items.some(repliesOf)));
     }
 
-    var draft = draftSlot();
-    var prefs = store.prefs();
-    var commentSort = prefs.commentSort;
-    /* 新批注按正文位置排序，整页评论的编辑器位于评论列表末尾。 */
-    var draftRank = draft === null || draft.inline ? null : draftKey();
-
-    var groups = [
-      { key: "public", list: publicList },
-      { key: "private", list: privateList },
-      { key: "local", list: localList }
-    ];
-    groups.forEach(function (g) {
-      // 未定位的批注在列表末尾单独展示。
-      var visible = g.list.filter(listed).filter(function (anno) {
-        return !orphanIds[anno.id];
-      }).filter(inMode);
-      visible.sort(panelMode === "comments" ? commentComparator(commentSort) : byPosition);
-
-      var draftHere = draft !== null && !draft.inline && draft.group === g.key;
-      var hidden = prefs[groupShownKey(g.key)] === false;
-      els.list.appendChild(groupHead(g.key, visible.length + (draftHere ? 1 : 0), prefs));
-
-      /* 编辑器由 render 现场产出(列表每轮整体重建),而且要落在它该在的位置上:
-         新批注按它选中那段文字的位置插进排序好的列表,不再钉在分组最前面。 */
-      var pending = draftHere ? materializeEditor() : null;
-      /* 收走的那一栏不排内容;正在写的那张卡除外 —— 编辑器还在内存里、屏幕上
-         却什么都没有,是说不过去的。 */
-      if (hidden || prefs[prefKey("collapsed", g.key)] === true) {
-        if (pending !== null) {
-          els.list.appendChild(pending);
-        }
-        return;
-      }
-      if (visible.length === 0 && pending === null) {
-        var empty = document.createElement("p");
-        empty.className = "aipm-anno__empty";
-        empty.setAttribute("data-group", g.key);
-        var kind = panelMode === "comments" ? "评论" : "批注";
-        empty.textContent = g.key === "private" && !auth.isLoggedIn()
-          ? "登录 GitHub 后查看私有" + kind + "。"
-          : "暂无" + groupTitle(g.key) + kind + "。";
-        els.list.appendChild(empty);
-      }
-      var inComments = panelMode === "comments";
-      visible.forEach(function (anno) {
-        if (pending !== null && (inComments || draftRank <= positionKey(anno))) {
-          els.list.appendChild(pending);
-          pending = null;
-        }
-        els.list.appendChild(inComments ? renderCommentItem(anno) : renderItem(anno));
-      });
-      if (pending !== null) {
+    var inComments = panelMode === "comments";
+    items.sort(inComments ? commentComparator(store.prefs().commentSort) : byPosition);
+    var pending = !inComments && editorDraft && editorDraft.kind === "create"
+      ? materializeEditor() : null;
+    var draftRank = pending ? draftKey() : null;
+    if (!items.length && !editorDraft) els.list.appendChild(emptyState());
+    items.forEach(function (anno) {
+      if (pending && (orphanIds[anno.id] || draftRank <= positionKey(anno))) {
         els.list.appendChild(pending);
+        pending = null;
       }
+      els.list.appendChild(inComments ? renderCommentItem(anno) : renderItem(anno, !!orphanIds[anno.id]));
     });
-
-    /* 未定位组不进「评论」模式:评论本来就没有位置,列在这里毫无意义。
-       被眼睛收走的那些也不进来:眼睛说的是「这一栏先不显示」,未定位的条目仍旧
-       属于它原来那一栏,不该从这里漏回来。收走的那一条画不出高亮,也没进
-       orphanIds 之外的任何地方,这里不滤就是一条藏不住的漏网之鱼。 */
-    var shownOrphans = orphans.filter(function (anno) {
-      return prefs[groupShownKey(groupOf(anno))] !== false;
-    });
-    if (shownOrphans.length > 0 && panelMode === "annotations") {
-      var oh = document.createElement("div");
-      oh.className = "aipm-anno__group-head is-orphan";
-      var ohLabel = document.createElement("span");
-      ohLabel.className = "aipm-anno__group-title";
-      ohLabel.textContent = "未在正文中定位";
-      oh.appendChild(ohLabel);
-      var ohNum = document.createElement("span");
-      ohNum.className = "aipm-anno__group-count";
-      ohNum.textContent = String(shownOrphans.length);
-      oh.appendChild(ohNum);
-      oh.title = "页面改过之后这些批注找不到原来的位置了;它们没有被删掉";
-      els.list.appendChild(oh);
-      shownOrphans.forEach(function (anno) {
-        els.list.appendChild(renderItem(anno, true));
-      });
-    }
+    if (pending) els.list.appendChild(pending);
 
     /* 评论入口与新建编辑器共用列表末尾的位置。 */
     if (panelMode === "comments") {
@@ -1618,35 +1456,75 @@
        重算一次,否则 peek 会停在上一轮的数值上。refreshPeek 内部对 data-snap 的
        存取在同一个任务里完成,浏览器只画一帧,不会闪。 */
     if (mode === "sheet") applyMetrics();
-
-    /* 「回复 @某人」点下去的那一下落在这儿:节点要等整棵列表建完才在文档里,
-       在上面边建边滚是滚不动的。与正文高亮点击走同一套「滚过去 + 闪一下」。 */
-    if (pendingFocus !== null) {
-      var target = els.list.querySelector('[data-reply-id="' + pendingFocus + '"]');
-      pendingFocus = null;
-      if (target) {
-        target.scrollIntoView({ block: "center", behavior: "smooth" });
-        target.classList.add("is-flash");
-        setTimeout(function () {
-          target.classList.remove("is-flash");
-        }, 900);
-      }
-    }
   }
 
-  /* ---- 卡片上的小浮层:左上角圆点改「外观」,名字旁的可见范围改「给谁看」----
-     画法与颜色是同一件事的两面(怎么画、用什么色),所以合在一个浮层里,而不是
-     在卡片上再排一排按钮 —— 卡片顶栏已经很挤了。同一时刻只开一个浮层。 */
+  /* 外观、可见范围和更多操作共用浮层定位。 */
 
   var openPop = null;
 
   function closePop() {
     if (openPop !== null) {
-      if (openPop.cleanup) openPop.cleanup();
-      if (openPop.node.parentNode) openPop.node.parentNode.removeChild(openPop.node);
-      if (openPop.trigger) openPop.trigger.setAttribute("aria-expanded", "false");
+      openPop.cleanup();
+      openPop.trigger.setAttribute("aria-expanded", "false");
       openPop = null;
     }
+  }
+
+  function showCardPopover(wrap, trigger, pop, alignEnd) {
+    var mounted = pop.parentNode === wrap;
+    var gap = trigger.closest(".aipm-anno__actions") ? 10 : 4;
+    function dismiss() {
+      closePop();
+      if (trigger.isConnected) trigger.focus({ preventScroll: true });
+    }
+    function position() {
+      var anchor = trigger.getBoundingClientRect();
+      var bounds = els.list.getBoundingClientRect();
+      if (anchor.bottom <= bounds.top || anchor.top >= bounds.bottom) {
+        dismiss();
+        return;
+      }
+      var left = Math.max(0, bounds.left) + 8;
+      var right = Math.min(window.innerWidth, bounds.right) - 8;
+      var rect = pop.getBoundingClientRect();
+      var x = alignEnd ? anchor.right - rect.width : anchor.left;
+      var below = anchor.bottom + gap;
+      var y = below + rect.height <= window.innerHeight - 8 ? below : anchor.top - rect.height - gap;
+      pop.style.left = Math.max(left, Math.min(x, right - rect.width)) + "px";
+      pop.style.top = Math.max(8, y) + "px";
+    }
+    function onFocusOut(e) {
+      if (!wrap.contains(e.relatedTarget)) closePop();
+    }
+    function onKeyDown(e) {
+      menuKeys(e, pop, dismiss);
+    }
+    function onTransitionEnd(e) {
+      if (e.target === panel) position();
+    }
+    pop.setAttribute("popover", "manual");
+    if (mounted) pop.hidden = false;
+    else wrap.appendChild(pop);
+    trigger.setAttribute("aria-expanded", "true");
+    openPop = { wrap: wrap, node: pop, trigger: trigger, cleanup: function () {
+      wrap.removeEventListener("focusout", onFocusOut);
+      pop.removeEventListener("keydown", onKeyDown);
+      panel.removeEventListener("transitionend", onTransitionEnd);
+      els.list.removeEventListener("scroll", position);
+      window.removeEventListener("resize", dismiss);
+      if (mounted) {
+        pop.hidePopover();
+        pop.hidden = true;
+      } else pop.remove();
+    } };
+    pop.showPopover();
+    pop.addEventListener("keydown", onKeyDown);
+    panel.addEventListener("transitionend", onTransitionEnd);
+    wrap.addEventListener("focusout", onFocusOut);
+    els.list.addEventListener("scroll", position, { passive: true });
+    window.addEventListener("resize", dismiss);
+    position();
+    return dismiss;
   }
 
   function popRow(label, html) {
@@ -1659,47 +1537,75 @@
     );
   }
 
-  /**
-   * 开/关「外观」浮层。`current` 是这条(或这张草稿卡)现在的 {style, color},
-   * `apply` 收到 {style?} 或 {color?} 后负责落地 —— 已存的批注走 patchAnnotation,
-   * 草稿卡只改内存态。这样同一个浮层两边都能用。
-   */
-  function togglePop(wrapEl, current, apply) {
+  function markerControl(anno) {
+    var wrap = document.createElement("span");
+    wrap.className = "aipm-anno__dotwrap";
+    var dot = document.createElement("button");
+    dot.type = "button";
+    dot.className = "aipm-anno__dot";
+    dot.dataset.action = "recolor";
+    dot.innerHTML = ICON.marker;
+    dot.title = "画法与颜色";
+    dot.setAttribute("aria-label", dot.title);
+    dot.setAttribute("aria-expanded", "false");
+    dot.addEventListener("click", function (e) {
+      e.stopPropagation();
+      togglePop(wrap, anno);
+    });
+    wrap.appendChild(dot);
+    return wrap;
+  }
+
+  function syncPalette(root, style, color) {
+    root.querySelectorAll("button").forEach(function (button) {
+      var isStyle = !!button.dataset.style;
+      var active = isStyle ? button.dataset.style === style : button.dataset.color === color;
+      button.classList.toggle("is-active", active);
+      button.setAttribute(isStyle ? "aria-pressed" : "aria-current", String(active));
+    });
+  }
+
+  /** 草稿可以在同一个浮层连续调整画法和颜色，保存后才写入批注。 */
+  function togglePop(wrapEl, anno) {
     var same = openPop !== null && openPop.wrap === wrapEl;
     closePop();
-    if (same) return;
+    var trigger = wrapEl.querySelector("button");
+    if (same) {
+      trigger.focus({ preventScroll: true });
+      return;
+    }
     var pop = document.createElement("div");
     pop.className = "aipm-anno__pop";
     pop.setAttribute("role", "group");
     pop.setAttribute("aria-label", "批注外观");
     pop.innerHTML = popRow("样式", styleHtml()) + popRow("颜色", swatchHtml());
-    // styleHtml/swatchHtml 产出的是 .aipm-anno__tb-style 与 .aipm-anno__swatch,
-    // 选中态与悬浮窗共用一套 is-active。
-    var st = pop.querySelector('[data-style="' + styleOf(current) + '"]');
-    if (st) st.classList.add("is-active");
-    var sw = pop.querySelector('[data-color="' + (current.color || store.DEFAULT_COLOR) + '"]');
-    if (sw) sw.classList.add("is-active");
+    syncPalette(pop, anno ? styleOf(anno) : activeStyle, anno ? markColor(anno) : activeColor);
+    var dismiss = showCardPopover(wrapEl, trigger, pop, !!anno);
     pop.addEventListener("click", function (e) {
-      var styleBtn = e.target.closest(".aipm-anno__tb-style");
-      if (styleBtn) {
-        e.stopPropagation();
-        var nextStyle = styleBtn.getAttribute("data-style");
-        closePop();
-        if (nextStyle !== styleOf(current)) apply({ style: nextStyle });
-        return;
-      }
-      var swatch = e.target.closest(".aipm-anno__swatch");
-      if (!swatch) return;
+      var button = e.target.closest("button");
+      if (!button) return;
       e.stopPropagation();
-      var color = swatch.getAttribute("data-color");
-      closePop();
-      if (color !== (current.color || store.DEFAULT_COLOR)) apply({ color: color });
+      var style = button.dataset.style;
+      var color = button.dataset.color;
+      if (anno) {
+        dismiss();
+        if (style && style !== styleOf(anno)) patchAnnotation(anno, { style: style });
+        if (color && color !== markColor(anno)) patchAnnotation(anno, { color: color });
+      } else if (!uncertainDraft()) {
+        if (style) {
+          activeStyle = style;
+          store.setPrefs({ lastStyle: style });
+        } else {
+          activeColor = color;
+          store.setLastColor(color);
+        }
+        syncComposer();
+      }
     });
-    wrapEl.appendChild(pop);
-    openPop = { wrap: wrapEl, node: pop };
+    pop.querySelector(".is-active").focus({ preventScroll: true });
   }
 
-  /** 可见范围菜单的键盘操作:方向键与 Home / End 移动焦点,Escape 收起。 */
+  /** 画法和颜色按行切换，其余菜单按选项顺序导航。 */
   function menuKeys(e, list, close) {
     if (e.key === "Escape") {
       e.preventDefault();
@@ -1707,17 +1613,26 @@
       close();
       return;
     }
-    var options = Array.from(list.querySelectorAll("button:not(:disabled)"));
-    if (!options.length || !["ArrowDown", "ArrowUp", "Home", "End"].includes(e.key)) return;
+    var row = e.target.closest(".aipm-anno__pop-row");
+    if (row && (e.key === "ArrowDown" || e.key === "ArrowUp")) {
+      e.preventDefault();
+      list.querySelector(".aipm-anno__pop-row:not(:focus-within) .is-active").focus();
+      return;
+    }
+    var next = row ? "ArrowRight" : "ArrowDown";
+    var prev = row ? "ArrowLeft" : "ArrowUp";
+    if (![next, prev, "Home", "End"].includes(e.key)) return;
+    var options = Array.from((row || list).querySelectorAll("button:not(:disabled)"));
+    if (!options.length) return;
     e.preventDefault();
     var index = options.indexOf(document.activeElement);
     if (e.key === "Home") index = 0;
     else if (e.key === "End") index = options.length - 1;
-    else index = (index + (e.key === "ArrowDown" ? 1 : -1) + options.length) % options.length;
+    else index = (index + (e.key === next ? 1 : -1) + options.length) % options.length;
     options[index].focus();
   }
 
-  /** 卡片名字旁的可见范围菜单:三选一,选中即生效(见 changeVisibility)。 */
+  /** 选择可见范围后调用 changeVisibility。 */
   function toggleVisPop(wrapEl, trigger, anno) {
     var same = openPop !== null && openPop.wrap === wrapEl;
     closePop();
@@ -1734,10 +1649,7 @@
       b.setAttribute("aria-selected", String(on));
       if (on) current = b;
     });
-    var dismiss = function () {
-      closePop();
-      trigger.focus();
-    };
+    var dismiss = showCardPopover(wrapEl, trigger, pop, false);
     pop.addEventListener("click", function (e) {
       var b = e.target.closest("button[data-vis]");
       if (!b) return;
@@ -1745,190 +1657,58 @@
       dismiss();
       changeVisibility(anno, b.getAttribute("data-vis"));
     });
-    pop.addEventListener("keydown", function (e) {
-      menuKeys(e, pop, dismiss);
-    });
-    wrapEl.appendChild(pop);
-    trigger.setAttribute("aria-expanded", "true");
-    openPop = { wrap: wrapEl, node: pop, trigger: trigger };
-    current.focus();
+    current.focus({ preventScroll: true });
   }
 
-  /* ---------------------------------------------------------------
-     回复的账号信息、折叠与翻页
-     ---------------------------------------------------------------
-     一条热评底下挂着几十条回复时,列表不该被它一条占满 —— B 站与 YouTube 用的
-     是同一个办法:先露几条,剩下的折在一颗「展开」下面;顶层回复本身也翻页。
-     缩进只留一档(原始评论 → 回复 → 回复回复),再往里的那条改口称「回复 @某人」,
-     层次由文字说清,而不是由左边的空白说清(400px 宽的面板里,第二档缩进之后
-     正文只剩一条竖线)。
-
-     这一整套是**批注卡与评论卡共用**的:「收起回复」、逐层折叠、@ 拍平、翻页、
-     计数都长在 repliesBox 里,两边的层级不可能各漂一套。
-
-     **折叠是逐层独立的**:每个节点只管自己那几条直接子回复,一个楼层底下挂了
-     几十条、其中某一条底下又挂了几十条,两处各收各的 —— 一刀切在楼层上的话,
-     「这一层很多」与「那一层很多」只能一起收,想看其中一个就得把整层铺开。
-     开合态因此按 **节点 id** 记(楼层也就是个节点),不是按楼层记。
-
-     逐层折叠治的是「某一层特别宽」;**治不了「每一层都不少」** —— 每层露 3 条,
-     三层下去就是 1 + 3 + 9,再深一层又翻三倍。所以每个楼层另有一道总行数
-     上限(REPLY_ROWS_MAX),铺满了就折成一颗「本层还有 N 条回复」。两道各管一头:
-     前者管读起来顺不顺,后者管画出来的行数有没有底。
-
-     展开态存在 replyView 里,**不属于任何一次渲染** —— 面板每敲一个字就整个重建
-     一遍,状态要是记在节点上,刚展开的那几条会当场收回去。
-     */
+  /* 批注和评论共用回复列表。每条一级回复管理整组讨论。 */
   var REPLY_PREVIEW = 3;
-  /* 一个楼层一次最多铺多少行。取 20 是因为逐层折叠之后,一棵「每层都满 3 条」的树
-     到第二层是 1+3 = 4 行,到第三层是 13,再深一层就是 40 —— 上限正好卡在开始
-     不像话的那一档之前。 */
   var REPLY_ROWS_MAX = 20;
   var REPLY_PAGE = 20;
-  /**
-   * annoId -> { page: 1, open: { <replyId>: true }, closed: { <replyId>: true },
-   *             rows: { <floorId>: n }, unfolded: bool }
-   *
-   * open / closed 是一层的两个方向:open = 这一层全铺开(越过「先露三条」的预览),
-   * closed = 这一层一条不露。两个都没有 = 按默认来(先露 REPLY_PREVIEW 条)。
-   */
   var replyView = {};
-  /** 「回复 @某人」点下去要跳的那一条。跳转发生在 render 末尾 —— 节点那时才在文档里。 */
-  var pendingFocus = null;
 
   function replyViewOf(annoId) {
     var v = replyView[annoId];
     if (!v) {
-      v = { page: 1, open: {}, closed: {}, rows: {} };
+      v = { page: 1, closed: {}, rows: {} };
       replyView[annoId] = v;
     }
     return v;
   }
 
-  /** 顶层的祖先 —— 这条回复挂在哪个楼层下。父级悬空时就是它自己。 */
-  function floorIdOf(byId, reply) {
-    var cur = reply;
-    var guard = 0;
-    while (cur && cur.parentId && byId[cur.parentId] && guard < 1000) {
-      cur = byId[cur.parentId];
-      guard++;
-    }
-    return cur ? cur.id : null;
-  }
-
-  /**
-   * 按当前的开合态,这个节点连它自己在内**本该**铺几行。与真实铺开的那一轮
-   * (paintReply)走的是同一条规则,只是不设上限 —— 两个数一减,就是被楼层总行数
-   * 上限截掉的那些,楼层末尾那颗「本层还有 N 条回复」据此报数。
-   *
-   * 只看真实存在的节点,所以这里是 O(这棵子树里真正有几条回复),不是按每层
-   * 乘 3 指数展开的。
-   */
-  function plannedRows(childrenOf, openSet, closedSet, node) {
-    var kids = childrenOf[node.id] || [];
-    var n = 1;
-    for (var i = 0; i < limitOf(node, kids, openSet, closedSet); i++) {
-      n += plannedRows(childrenOf, openSet, closedSet, kids[i]);
-    }
-    return n;
-  }
-
-  /**
-   * 这一层铺几条。三态:
-   *   closed        → 一条不露
-   *   open          → 全铺
-   *   都没有(默认) → 先露 REPLY_PREVIEW 条
-   *
-   * 默认态只对**第一层**(原始批注/评论 → 回复)有意义 —— 那一层是「这条下面有些
-   * 什么人在说话」,先露三条让人扫得动。再往里(回复 → 回复回复)那一层本来常常
-   * 只有一两条,「先露三条」在那儿等于没有折叠,所以它靠 closed 明确收放。
-   */
-  function limitOf(node, kids, openSet, closedSet) {
-    if (closedSet[node.id] === true) return 0;
-    if (openSet[node.id] === true) return kids.length;
-    return Math.min(REPLY_PREVIEW, kids.length);
-  }
-
-  /**
-   * 从某个节点一路往上到楼层,把沿途每个节点都记进来(含它自己)。回复框与刚发出
-   * 的那条回复都要靠它:它们落在最里面,沿途任何一层收着都看不见。
-   */
-  function ancestorChain(byId, reply) {
-    var chain = [];
-    var cur = reply;
-    var guard = 0;
-    while (cur && guard < 1000) {
-      chain.push(cur.id);
-      cur = cur.parentId ? byId[cur.parentId] : null;
-      guard++;
-    }
-    return chain;
-  }
-
-  /**
-   * 自己刚发的回复一定要看得见 —— 它要是落进一个收着的楼层、或落到还没翻到的那一页
-   * 里,发完就像没发出去。所以发之前先把落点放开。
-   *
-   * 落点拿**当前**数据算:父回复一定已经在本地(服务端只收已经存在的楼层),新回复
-   * 本身还没回来,但它在哪一层完全由父级决定。
-   */
-  function openReplyTarget(anno, parentId) {
-    var byId = {};
-    (anno.replies || []).forEach(function (r) {
-      byId[r.id] = r;
+  /** 按发表顺序归入一级回复所在的讨论。直接回复对象已删除时，另起一组。 */
+  function replyThreads(replies) {
+    var threads = [];
+    var byId = new Map();
+    var ordered = replies.slice().sort(function (a, b) {
+      return tsMs(a.createdAt) - tsMs(b.createdAt);
     });
+    ordered.forEach(function (reply) {
+      var parent = byId.get(reply.parentId);
+      var thread = parent ? parent.thread : { root: reply, index: threads.length, replies: [] };
+      if (parent) thread.replies.push(reply);
+      else threads.push(thread);
+      byId.set(reply.id, { reply: reply, thread: thread, position: thread.replies.length });
+    });
+    return { threads: threads, byId: byId };
+  }
+
+  /** 成功写入后，按新回复的实际位置展开对话并翻页。 */
+  function openReplyTarget(anno, replyId) {
     var view = replyViewOf(anno.id);
-    /* 发回复同理:发完那次重渲染不能把新回复连同整块回复区一起折回去。 */
     view.folded = false;
-    if (parentId && byId[parentId]) {
-      /* 新回复恒挂在父级的**最后**,而父级那一层要是正收着(只露前几条),它正好
-         落在折叠外面 —— 所以沿途每一层都得放开,不只是楼层那一层。 */
-      ancestorChain(byId, byId[parentId]).forEach(function (id) {
-        view.open[id] = true;
-      });
-      return;
-    }
-    /* 回的是这条批注自己 → 新回复是一条新的顶层楼层,排在最后一条之后。它落在
-       第几页现在就能算出来:现有的顶层楼层数就是它的下标。 */
-    var floors = 0;
-    (anno.replies || []).forEach(function (r) {
-      if (!(r.parentId && byId[r.parentId])) floors++;
-    });
-    view.page = Math.max(view.page, Math.floor(floors / REPLY_PAGE) + 1);
+    view.revealId = replyId;
   }
 
-  /**
-   * 跳到被回复的那一条。滚动落在 render 的末尾 —— 这儿建出来的节点那时才在文档里。
-   *
-   * 放开楼层、翻到它那一页这两步其实**够不着**:@ 那一行与它指的那一条在同一个
-   * 楼层里,而父级在 DFS 里恒排在子级之前,所以父级露得出来时子级一定也露着 ——
-   * 能点到那颗 @,就说明目标已经画在屏幕上了。留着是因为这两条是从「折叠规则」
-   * 推出来的,规则哪天改了(比如折叠改成按热度挑几条),跳转不该跟着坏在一处
-   * 没人会想到的地方。
-   */
-  function jumpToReply(anno, replyId) {
-    var view = replyViewOf(anno.id);
-    var byId = {};
-    var floorless = [];
-    (anno.replies || []).forEach(function (r) {
-      byId[r.id] = r;
+  function jumpToReply(target) {
+    target.focus({ preventScroll: true });
+    target.scrollIntoView({
+      block: "center",
+      behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "instant" : "smooth"
     });
-    (anno.replies || []).forEach(function (r) {
-      /* 顶层 = 没有父级,或父级已经找不到(悬空 parentId)。与 repliesBox 同一套判定。 */
-      if (!(r.parentId && byId[r.parentId])) floorless.push(r);
-    });
-    var target = byId[replyId];
-    if (!target) return;
-    var floor = floorIdOf(byId, target);
-    if (floor) {
-      view.open[floor] = true;
-      floorless.forEach(function (f, i) {
-        if (f.id !== floor) return;
-        view.page = Math.max(view.page, Math.floor(i / REPLY_PAGE) + 1);
-      });
-    }
-    pendingFocus = replyId;
-    render();
+    target.classList.add("is-flash");
+    setTimeout(function () {
+      target.classList.remove("is-flash");
+    }, 900);
   }
 
   /** 回复标题：头像、GitHub 登录 ID、作者标识和时间。 */
@@ -1987,62 +1767,37 @@
     return head;
   }
 
-  /**
-   * 回复的正文。缩进到顶之后(`parent` 非空)在最前面补一句「回复 @某人」——
-   * B 站与 YouTube 都是这个写法:层次说在正文里,不再往右缩。那颗 @ 可点,
-   * 点了跳到被回复的那一条;高楼里「他到底在回谁」因此不用靠猜。
-   */
-  function replyBody(anno, reply, parent) {
+  /** @ 只用于定位当前卡片里的直接父回复，正文保持原样。 */
+  function replyBody(reply, parent) {
     var p = document.createElement("p");
     p.className = "aipm-anno__reply-body";
     if (parent) {
       var at = document.createElement("button");
       at.type = "button";
       at.className = "aipm-anno__reply-at";
-      at.textContent = "回复 @" + loginOf(displayAuthor(parent.author));
-      at.title = "跳到这条回复";
+      at.textContent = "@" + loginOf(displayAuthor(parent.author));
+      at.title = "查看原回复";
+      at.setAttribute("aria-label", "查看 " + at.textContent + " 的原回复");
       at.addEventListener("click", function () {
-        jumpToReply(anno, reply.parentId);
+        var box = at.closest(".aipm-anno__replies");
+        jumpToReply(box.querySelector('[data-reply-id="' + CSS.escape(parent.id) + '"]'));
       });
-      p.appendChild(at);
-      /* 登录 ID 与正文用全角冒号分隔。 */
-      p.appendChild(document.createTextNode("："));
+      p.append(at, " ");
     }
     p.appendChild(document.createTextNode(reply.body));
     return p;
   }
 
-  /**
-   * 各处「还能展开」共用的那颗按钮。`depth` 是它将要展开的那一层 —— 按钮自己缩进
-   * 到那一层的宽度上,读者才知道按下去多出来的是谁的回复(逐层折叠之后,同一屏上
-   * 可能有好几颗,不缩进就分不清哪颗管哪条)。
-   */
-  function moreButton(className, label, depth, onClick) {
+  function moreButton(className, label, onClick) {
     var b = document.createElement("button");
     b.type = "button";
     b.className = className;
     b.textContent = label;
-    /* 缩进由调用方按 repliesBox 的 MAX_DEPTH 计算。 */
-    if (depth > 0) b.setAttribute("data-depth", String(depth));
     b.addEventListener("click", onClick);
     return b;
   }
 
-  /**
-   * 回复区。批注卡与评论卡共用 —— 「回复」这件事两边长得一样,没理由两套。
-   * 没有回复时返回 null。
-   *
-   * 卡片级开合由两个开关决定:
-   *   `opts.cardFold` = 这张卡**能**把整块回复区收起来(两张卡都传);
-   *   `opts.folded`   = 默认就收着(只有批注卡传)。
-   *
-   * 批注卡默认收起:批注模式是拿来扫读正文里那些标记的,一屏十几条,每条都摊开
-   * 几十行回复就没法扫了。评论卡默认展开 —— 去评论面板就是来看对话的,再折一道
-   * 只是多一次点击;但「全部折叠」那颗全局按钮要靠它才收得动。
-   *
-   * 收起来那一版只挂一颗「展开 N 条回复」;摊开之后仍旧走下面那整套(逐层折叠、
-   * @ 拍平、楼层上限、翻页),末尾再留一条回去的路。
-   */
+  /** 批注卡默认收起回复，评论卡默认展开。卡片和每组讨论独立保存开合状态。 */
   function repliesBox(anno, opts) {
     var replies = anno.replies || [];
     var replyingHere =
@@ -2059,7 +1814,7 @@
       var wrap = document.createElement("div");
       wrap.className = "aipm-anno__replies-foldwrap";
       wrap.appendChild(
-        moreButton("aipm-anno__replies-fold", "展开 " + replies.length + " 条回复", 0, function () {
+        moreButton("aipm-anno__replies-fold", "展开 " + replies.length + " 条回复", function () {
           card.folded = false;
           render();
         })
@@ -2069,54 +1824,23 @@
     if (replies.length > 0) {
       var box = document.createElement("div");
       box.className = "aipm-anno__replies";
-      var byId = {};
-      replies.forEach(function (r) {
-        byId[r.id] = r;
-      });
-      /* 楼层先按「谁回了谁」挂成一棵树,再顺着树铺开 —— 不是照收到的顺序平铺。
-         平铺时后写的那条总排在最后:回第一层的那条会落在「顶层第二条」底下、
-         缩进还是一层,读起来就是「回的是顶层第二条」—— 回复挂到了不是它回的那条
-         名下。回复挨着它回的那条站,缩进才说明得了问题。
-         父回复被删之后 parentId 会悬空,那种按顶层渲染(缩进到看不见的层级里更糟)。
-         父级恒在子级之前(服务端只收已经存在的楼层),所以这棵树不会有环。 */
-      var childrenOf = {};
-      replies.forEach(function (r) {
-        var parent = r.parentId && byId[r.parentId] ? r.parentId : "";
-        if (!childrenOf[parent]) childrenOf[parent] = [];
-        childrenOf[parent].push(r);
-      });
-      /* 缩进只留**一档**:原始评论 → 回复 → 回复回复。再深的那一层不再往右缩,
-         改由正文开头那句「回复 @某人」说清层次 —— 400px 宽的面板里,第二档缩进
-         之后正文就只剩一条竖线,而楼中楼之间的回复本来也不该再开一层。 */
-      var MAX_DEPTH = 1;
-
+      var groups = replyThreads(replies);
+      var byId = groups.byId;
       var view = replyViewOf(anno.id);
-      var floors = childrenOf[""] || [];
-      /* 正在回复的那一条必须看得见:它在哪一页就翻到哪一页,缩在哪个收着的楼层里
-         就把它展开。写的时候看不见自己回的是谁,这个输入框就没有出口。 */
-      var openSet = {};
-      Object.keys(view.open).forEach(function (id) {
-        if (view.open[id]) openSet[id] = true;
-      });
-      var closedSet = {};
-      Object.keys(view.closed).forEach(function (id) {
-        if (view.closed[id]) closedSet[id] = true;
-      });
-      /* 逐层折叠之后,要让某一条看得见就得把它**沿途每一层**都放开 —— 只放开楼层
-         不够,中间任何一层收着,它就还是画不出来。编辑器与 @ 跳转都走这一条。 */
-      var editorChain = replyingHere && replyParent ? ancestorChain(byId, byId[replyParent]) : [];
-      editorChain.forEach(function (id) {
-        openSet[id] = true;
-        delete closedSet[id]; // 收着的层要放开,不能同时又收着
-      });
-      var editorFloor = editorChain.length > 0 ? editorChain[editorChain.length - 1] : null;
-      var page = view.page;
-      if (editorFloor) {
-        floors.forEach(function (f, i) {
-          if (f.id === editorFloor) page = Math.max(page, Math.floor(i / REPLY_PAGE) + 1);
-        });
+      var saved = byId.get(view.revealId);
+      if (saved) {
+        var rootId = saved.thread.root.id;
+        view.page = Math.max(view.page, Math.floor(saved.thread.index / REPLY_PAGE) + 1);
+        delete view.closed[rootId];
+        view.rows[rootId] = Math.max(view.rows[rootId] || REPLY_PREVIEW, saved.position);
+        delete view.revealId;
       }
-      var shownFloors = floors.slice(0, page * REPLY_PAGE);
+
+      /* 写回复时保持目标可见。取消编辑后恢复原来的开合状态。 */
+      var editor = byId.get(replyParent);
+      var page = view.page;
+      if (editor) page = Math.max(page, Math.floor(editor.thread.index / REPLY_PAGE) + 1);
+      var shownThreads = groups.threads.slice(0, page * REPLY_PAGE);
 
       /* 要翻页才看得全的时候,先报一句总数 —— 「还有多少条没看见」是这一页唯一
          说不清的事。总共没几条时它就是废话,不挂。 */
@@ -2127,117 +1851,66 @@
         box.appendChild(count);
       }
 
-      /* budget = 这个楼层还剩几行可铺(见 REPLY_ROWS_MAX)。返回这一趟真正铺了几行
-         —— 含它自己,楼层末尾拿它跟 plannedRows 一比就知道被截掉了多少。 */
-      var paintReply = function (r, depth, budget) {
-        /* 一行都铺不出来了就回头,调用方据此停手 —— 检查放在入口而不是循环里,
-           这样「还剩几行」与实际铺出来的行数永远对得上。 */
-        if (budget.left <= 0) return 0;
-        budget.left--;
-        var rows = 1;
-
+      function appendReply(reply, parent) {
         var line = document.createElement("div");
         line.className = "aipm-anno__reply";
-        line.setAttribute("data-reply-id", r.id);
-        if (depth > 0) line.setAttribute("data-depth", String(Math.min(depth, MAX_DEPTH)));
-
-        /* 回复排成「头一行 + 正文」两段,而不是**作者**正文一串连排:操作按钮
-           挂在这条回复自己的头一行右端,位置就固定了 —— 连排时它们跟在正文尾巴
-           后面,每条回复的按钮都落在不同的横坐标上,越读越散。这也正是批注卡
-           自己的排法(左边是谁、右边是能对它做的事)。 */
-        line.appendChild(replyHead(anno, r));
-        /* 缩进已经到顶、这条却又是在回某一条 —— 层次改由正文里那句「回复 @某人」
-           说清。父级悬空时 parent 取不到,那就不说(它按顶层渲染)。 */
-        var over = depth > MAX_DEPTH && r.parentId ? byId[r.parentId] : null;
-        line.appendChild(replyBody(anno, r, over || null));
-
+        line.setAttribute("data-reply-id", reply.id);
+        line.tabIndex = -1;
+        line.appendChild(replyHead(anno, reply));
+        line.appendChild(replyBody(reply, parent));
         box.appendChild(line);
-        /* 这一层自己收自己的(三态见 limitOf)。它与楼层那道总行数上限是两回事
-           —— 前者说不清「还有几条」的时候,后者兜底。
+        return line;
+      }
 
-           「收起」只挂在缩进的最深一档(`MAX_DEPTH`)上,也就是槽位里那一层
-           「回复」:它收的是自己那串「回复回复」。更深的不挂 —— 缩进到顶之后
-           它们的子回复跟它们铺在同一个档位上,每层各挂一颗,读者看到的就是三四颗
-           一模一样的「收起回复」摞在一起,而且收的深度各不相同,点哪颗全靠猜。
-           一档一颗还保证了相邻两颗之间必定隔着别的行,不会再连成一片。 */
-        var kids = childrenOf[r.id] || [];
-        var open = openSet[r.id] === true;
-        var closed = closedSet[r.id] === true;
-        var limit = limitOf(r, kids, openSet, closedSet);
-        var sweepable = depth === MAX_DEPTH && kids.length > 0;
-        var painted = 0;
-        for (var i = 0; i < kids.length && painted < limit; i++) {
-          var got = paintReply(kids[i], depth + 1, budget);
-          if (got === 0) break;
-          painted++;
-          rows += got;
+      shownThreads.forEach(function (thread) {
+        var id = thread.root.id;
+        var line = appendReply(thread.root, null);
+        var total = thread.replies.length;
+        if (!total) return;
+
+        var editing = editor && editor.thread === thread && editor.position > 0;
+        var expanded = !view.closed[id] || !!editing;
+        var limit = view.rows[id] || REPLY_PREVIEW;
+        if (editing) limit = Math.max(limit, editor.position);
+        var label = (expanded ? "收起 " : "展开 ") + total + " 条回复";
+        var toggle = moreButton("aipm-anno__reply-more", label, function () {
+          view.closed[id] = expanded;
+          if (!expanded) view.rows[id] = Math.max(limit, REPLY_ROWS_MAX);
+          render();
+          var selector = '[data-anno-id="' + CSS.escape(anno.id) + '"] [data-reply-id="' +
+            CSS.escape(id) + '"] > .aipm-anno__reply-more';
+          els.list.querySelector(selector).focus({ preventScroll: true });
+        });
+        toggle.setAttribute("aria-expanded", String(expanded));
+        toggle.insertAdjacentHTML("beforeend", ICON.chevron);
+        if (editing) {
+          toggle.disabled = true;
+          toggle.title = "正在回复这组讨论";
         }
-        /* 「还剩几条」只有把这一层数完了才敢报。被楼层总额截断时这一层的开合不挂:
-           那一刻「还剩几条」是总额说了算,挂在这儿会报一个只数了本层的数,点下去
-           也补不齐(补得齐的那颗在楼层末尾)。 */
-        if (painted >= limit) {
-          var rest = closed || open ? 0 : kids.length - painted;
-          var label = null;
-          var foldTo = null;
-          if (closed) {
-            label = "展开 " + kids.length + " 条回复";
-            foldTo = "open";
-          } else if (rest > 0) {
-            label = "展开剩余 " + rest + " 条回复";
-            foldTo = "open";
-          } else if (sweepable) {
-            /* 全铺着、还有子回复可收 —— 挂一颗「收起」。最深那一档里常常只有一
-               两条,「先露三条」的预览在那儿等于没有折叠,不挂这颗就根本收不掉。
-               槽位里那一层自己不挂 —— 它那三条预览是有用的,不该再多一颗按钮。
+        line.appendChild(toggle);
+        if (!expanded) return;
 
-               上面「还剩几条」那一支不看 depth:铺不下的回复再不给颗按钮,它们就
-               永远露不出来了,那一支必须到处都能挂。 */
-            label = "收起回复";
-            foldTo = "closed";
-          }
-          if (label !== null) {
-            box.appendChild(
-              moreButton(
-                "aipm-anno__reply-more",
-                label,
-                /* 缩进到它将要开合的那一层的**实际**档位上 —— 深过封顶的那几层
-                   是平铺的,按钮要是还按 depth + 1 缩,就会飘在它露出的那几条右边。 */
-                Math.min(depth + 1, MAX_DEPTH),
-                (function (node, how) {
-                  return function () {
-                    view.open[node.id] = how === "open";
-                    view.closed[node.id] = how === "closed";
-                    render();
-                  };
-                })(r, foldTo)
-              )
-            );
-          }
-        }
-        return rows;
-      };
-
-      shownFloors.forEach(function (floor) {
-        /* 逐层折叠之后「本该铺几行」与「真的铺了几行」一比,差出来的就是被楼层总
-           行数截掉的那些。这道上限自己是可以顶开的:点一次多给一页。 */
-        var cap = view.rows[floor.id] || REPLY_ROWS_MAX;
-        var paintedRows = paintReply(floor, 0, { left: cap });
-        var cut = plannedRows(childrenOf, openSet, closedSet, floor) - paintedRows;
-        if (cut > 0) {
+        thread.replies.slice(0, limit).forEach(function (reply) {
+          appendReply(reply, byId.get(reply.parentId).reply);
+        });
+        if (total > limit) {
           box.appendChild(
-            moreButton("aipm-anno__replies-more", "本层还有 " + cut + " 条回复", 0, function () {
-              view.rows[floor.id] = cap + REPLY_ROWS_MAX;
+            moreButton("aipm-anno__replies-more", "查看更多回复（剩余 " + (total - limit) + " 条）", function () {
+              view.rows[id] = limit + REPLY_ROWS_MAX;
               render();
+              var next = thread.replies[limit];
+              els.list.querySelector('[data-anno-id="' + CSS.escape(anno.id) +
+                '"] [data-reply-id="' + CSS.escape(next.id) + '"]').focus();
             })
           );
         }
       });
 
       /* 顶层回复翻页。放在最后 —— 它是整段回复的下一页,不是某一个楼层的。 */
-      var restFloors = floors.length - shownFloors.length;
-      if (restFloors > 0) {
+      var restThreads = groups.threads.length - shownThreads.length;
+      if (restThreads > 0) {
         box.appendChild(
-          moreButton("aipm-anno__replies-more", "展开更多回复(" + restFloors + " 条)", 0, function () {
+          moreButton("aipm-anno__replies-more", "展开更多回复(" + restThreads + " 条)", function () {
             view.page = page + 1;
             render();
           })
@@ -2247,7 +1920,7 @@
          从此一直摊着,「全部折叠」也就无从收起单张卡。 */
       if (cardFold) {
         box.appendChild(
-          moreButton("aipm-anno__replies-fold", "收起全部回复", 0, function () {
+          moreButton("aipm-anno__replies-fold", "收起全部回复", function () {
             card.folded = true;
             render();
           })
@@ -2264,14 +1937,7 @@
     if (form) card.appendChild(form);
   }
 
-  /**
-   * 卡片底部的操作链:点赞 / 重新锚定。批注卡与评论卡共用 ——
-   * 「重新锚定」只有批注有(isOrphan 对评论恒为假)。一条操作都没有时返回空节点,
-   * 调用方据此不挂这一行。可见范围在名字旁边改(见 visChip)。
-   *
-   * 「回复」不在这行 —— 它在卡片右上角,与「编辑 / 删除」站在一起(见
-   * cardReplyButton)。
-   */
+  /** 批注和评论共用点赞操作，未定位的批注还可重新锚定。 */
   function itemActions(anno, isOrphan) {
     var acts = document.createElement("div");
     acts.className = "aipm-anno__item-actions";
@@ -2291,7 +1957,7 @@
    *
    * 仅本机的批注上这颗按钮**按不动**,悬停里说明理由 —— 它的承诺是「只在那台
    * 设备上」,而语境会随提问发到问答后端、再进入模型上下文。按钮留着比整颗消失
-   * 更容易理解:名字旁边的可见范围改成公开或私有,这颗星就亮起来了。
+   * 更容易理解:可见范围改成公开或私有后即可使用。
    */
   function askButton(anno) {
     if (!isLocal(anno)) {
@@ -2374,63 +2040,25 @@
       }
       var menu = document.createElement("div");
       menu.className = "aipm-anno__toolmenu";
-      menu.setAttribute("popover", "manual");
       menu.setAttribute("role", "menu");
       menu.setAttribute("aria-label", label);
       menu.appendChild(build());
+      var labels = { edit: "编辑", delete: "删除", "delete-reply": "删除回复" };
       menu.querySelectorAll("button").forEach(function (b) {
         b.setAttribute("role", "menuitem");
         b.tabIndex = -1;
         var text = document.createElement("span");
         text.className = "aipm-anno__tool-label";
-        text.textContent = b.getAttribute("aria-label");
+        text.textContent = labels[b.dataset.action] || b.getAttribute("aria-label");
         b.appendChild(text);
       });
-      var dismiss = function () {
-        if (openPop === null || openPop.node !== menu) return;
-        closePop();
-        if (trigger.isConnected) trigger.focus({ preventScroll: true });
-      };
-      var position = function () {
-        var anchor = trigger.getBoundingClientRect();
-        var bounds = panel.getBoundingClientRect();
-        var edge = 8;
-        var top = Math.max(edge, bounds.top + edge);
-        var bottom = Math.min(window.innerHeight, bounds.bottom) - edge;
-        menu.style.maxHeight = Math.max(0, bottom - top) + "px";
-        var rect = menu.getBoundingClientRect();
-        var below = anchor.bottom + 4;
-        var y = below + rect.height <= bottom ? below : anchor.top - rect.height - 4;
-        menu.style.top = Math.max(top, Math.min(y, bottom - rect.height)) + "px";
-        menu.style.left = Math.max(edge, Math.min(anchor.right - rect.width, window.innerWidth - rect.width - edge)) + "px";
-      };
-      menu.addEventListener("keydown", function (e) {
-        menuKeys(e, menu, dismiss);
-      });
+      var dismiss = showCardPopover(wrap, trigger, menu, true);
       menu.addEventListener("click", function (e) {
         var b = e.target.closest("button");
         if (b && !b.disabled && !b.classList.contains("is-danger")) dismiss();
       }, true);
-      wrap.addEventListener("focusout", onFocusOut);
-      function onFocusOut(e) {
-        if (!wrap.contains(e.relatedTarget)) closePop();
-      }
-      function onScroll(e) {
-        if (!menu.contains(e.target)) dismiss();
-      }
-      wrap.appendChild(menu);
-      trigger.setAttribute("aria-expanded", "true");
-      openPop = { wrap: wrap, node: menu, trigger: trigger, cleanup: function () {
-        wrap.removeEventListener("focusout", onFocusOut);
-        document.removeEventListener("scroll", onScroll, true);
-        window.removeEventListener("resize", dismiss);
-      } };
-      menu.showPopover();
-      position();
       var options = menu.querySelectorAll("button:not(:disabled)");
       options[last ? options.length - 1 : 0].focus({ preventScroll: true });
-      document.addEventListener("scroll", onScroll, true);
-      window.addEventListener("resize", dismiss);
     }
     trigger.addEventListener("click", function (e) {
       e.stopPropagation();
@@ -2444,11 +2072,7 @@
     return wrap;
   }
 
-  /**
-   * 评论卡。**不复用批注卡的骨架** —— 评论不锚正文,那张卡的顶栏(色点、引文、
-   * 可见范围、角标)在这里全是空的,正文也没有高亮可画。评论要的是另一套:
-   * 谁、什么时候、说了什么。头像是它的锚点,时间戳是它的顺序感。
-   */
+  /** 评论卡依次展示作者与操作、正文、讨论和回复编辑器。 */
   function renderCommentItem(anno) {
     /* 编辑就在原位置进行:轮到这条时直接把卡片换成编辑态,而不是另起一张。 */
     if (editorDraft && editorDraft.kind === "edit" && editorDraft.annoId === anno.id) {
@@ -2459,13 +2083,8 @@
     var wrap = document.createElement("article");
     wrap.className = "aipm-anno__comment" + (isLocal(anno) ? " rr-block" : "");
     wrap.setAttribute("data-anno-id", anno.id);
-    /* 自己发的留一条左边线,那是卡片自己要说的。 */
     wrap.setAttribute("data-mine", canEdit(anno) ? "true" : "false");
-
-    var head = commentHead(displayAuthor(anno.author), anno.createdAt);
-    head.querySelector(".aipm-anno__cline").appendChild(visChip(anno));
-    head.appendChild(headTools(anno));
-    wrap.appendChild(head);
+    wrap.appendChild(commentHead(anno));
 
     var bodyText = escapeText(anno.body);
     if (bodyText) {
@@ -2477,9 +2096,6 @@
 
     var box = repliesBox(anno, { cardFold: true });
     if (box) wrap.appendChild(box);
-
-    var acts = itemActions(anno, false);
-    if (acts.childNodes.length > 0) wrap.appendChild(acts);
     appendReplyEditor(wrap, anno);
     return wrap;
   }
@@ -2491,61 +2107,15 @@
       if (editing) return editing;
     }
 
-    var color = anno.color || store.DEFAULT_COLOR;
+    var color = markColor(anno);
     var wrap = document.createElement("article");
     wrap.className = "aipm-anno__item" + (isLocal(anno) ? " rr-block" : "");
     wrap.setAttribute("data-anno-id", anno.id);
     wrap.setAttribute("data-color", color);
     wrap.setAttribute("data-style", styleOf(anno));
 
-    var top = document.createElement("div");
-    top.className = "aipm-anno__item-top";
-
-    /* 左上角的圆点就是改色入口。它必须是 <button> —— 面板里判断「这次点击算不算
-       点在正文上」靠的是 e.target.closest("button"),不是按钮的点击会被当成
-       正文点击而清掉选区,「重新锚定」随即失灵。 */
-    var dotWrap = document.createElement("span");
-    dotWrap.className = "aipm-anno__dotwrap";
-    var dot = document.createElement("button");
-    dot.type = "button";
-    dot.className = "aipm-anno__dot";
-    dot.setAttribute("data-action", "recolor");
-    dot.setAttribute("data-color", color);
-    dot.setAttribute("aria-haspopup", "listbox");
-    dot.setAttribute("aria-label", "改颜色");
-    dot.title = canEdit(anno) ? "改颜色" : "颜色";
-    if (canEdit(anno)) {
-      dot.addEventListener("click", function (e) {
-        e.stopPropagation();
-        togglePop(dotWrap, anno, function (patch) {
-          patchAnnotation(anno, patch);
-        });
-      });
-    } else {
-      dot.disabled = true;
-      dot.classList.add("is-readonly");
-    }
-    dotWrap.appendChild(dot);
-    top.appendChild(dotWrap);
-
-    var author = displayAuthor(anno.author);
-    top.appendChild(anno.origin === "smart" ? smartAvatar() : avatarOf(author));
-    var who = nameOf(author, "aipm-anno__iname");
-    if (anno.origin === "smart") who.textContent = who.textContent.replace(/deepseek/gi, "ds");
-    top.appendChild(who);
-    top.appendChild(visChip(anno));
-
-    /* 没有正文的批注(多为智能高亮生成)只显示引文,卡片因此更矮。 */
-    var bodyText = escapeText(anno.body);
-    var tools = headTools(anno);
-    if (isOrphan) {
-      var ob = document.createElement("span");
-      ob.className = "aipm-anno__badge";
-      ob.textContent = "未定位";
-      tools.insertBefore(ob, tools.firstChild);
-    }
-    top.appendChild(tools);
-    wrap.appendChild(top);
+    var acts = itemActions(anno, isOrphan);
+    if (canEdit(anno)) acts.prepend(markerControl(anno));
 
     var quoteText = quoteOf(anno);
     if (quoteText) {
@@ -2563,6 +2133,7 @@
       wrap.appendChild(q);
     }
 
+    var bodyText = escapeText(anno.body);
     if (bodyText) {
       var body = document.createElement("p");
       body.className = "aipm-anno__item-body";
@@ -2570,11 +2141,34 @@
       wrap.appendChild(body);
     }
 
+    var meta = document.createElement("div");
+    meta.className = "aipm-anno__meta";
+    var author = displayAuthor(anno.author);
+    var smart = anno.origin === "smart";
+    if (smart || (author && (author.githubId > 0 || author.login !== "本机"))) {
+      var who = nameOf(author, "aipm-anno__iname");
+      if (smart) who.textContent = who.textContent.replace(/deepseek/gi, "ds");
+      meta.append(smart ? smartAvatar() : avatarOf(author), who);
+    }
+    if (anno.createdAt) {
+      var time = document.createElement("time");
+      time.dateTime = anno.createdAt;
+      time.title = absTime(anno.createdAt);
+      time.textContent = relTime(anno.createdAt);
+      meta.appendChild(time);
+    }
+    if (isOrphan) {
+      var badge = document.createElement("span");
+      badge.className = "aipm-anno__badge";
+      badge.textContent = "未定位";
+      meta.appendChild(badge);
+    }
+    acts.prepend(visChip(anno), meta);
+    acts.appendChild(headTools(anno));
+    wrap.appendChild(acts);
+
     var box = repliesBox(anno, { cardFold: true, folded: true });
     if (box) wrap.appendChild(box);
-
-    var acts = itemActions(anno, isOrphan);
-    if (acts.childNodes.length > 0) wrap.appendChild(acts);
     appendReplyEditor(wrap, anno);
     return wrap;
   }
@@ -2780,6 +2374,7 @@
     b.setAttribute("aria-pressed", liked ? "true" : "false");
     b.classList.toggle("is-on", liked);
     b.title = liked ? "取消点赞" : "点赞";
+    b.setAttribute("aria-label", b.title);
     b.innerHTML = liked ? ICON.heart : ICON.heartOutline;
     /* 没人点过赞时只留一颗心,「0」不提供任何信息。 */
     if (anno.likeCount > 0) {
@@ -2870,66 +2465,132 @@
 
   /** 悬浮窗上的选中态:画法、颜色各一组。 */
   function syncToolbar() {
-    var i;
-    var styles = toolbar.querySelectorAll(".aipm-anno__tb-style");
-    for (i = 0; i < styles.length; i++) {
-      styles[i].classList.toggle("is-active", styles[i].getAttribute("data-style") === activeStyle);
+    var marked = !!pendingSelection.highlight;
+    drawButton.setAttribute("aria-pressed", String(marked));
+    drawButton.lastChild.nodeValue = marked ? "删除划线" : "划线";
+    syncPalette(palette, activeStyle, activeColor);
+  }
+
+  function setPalette(expanded, focus) {
+    drawButton.setAttribute("aria-expanded", String(expanded));
+    palette.hidden = !expanded;
+    if (expanded) {
+      var left = toolbar.offsetLeft;
+      var centered = left + (toolbar.offsetWidth - palette.offsetWidth) / 2;
+      palette.style.left = Math.max(8, Math.min(centered, window.innerWidth - palette.offsetWidth - 8)) - left + "px";
     }
-    var sws = toolbar.querySelectorAll(".aipm-anno__swatch");
-    for (i = 0; i < sws.length; i++) {
-      sws[i].classList.toggle("is-active", sws[i].getAttribute("data-color") === activeColor);
+    if (focus) {
+      var target = expanded ? palette.querySelector(".aipm-anno__tb-style.is-active") : drawButton;
+      target.focus({ preventScroll: true });
     }
   }
 
   function showToolbar(range) {
     var rect = range.getBoundingClientRect();
     if (rect.width === 0 && rect.height === 0) return;
+    var quote = range.toString();
+    var selectors = computeSelectors(range);
+    var existing = selectedHighlight(range, selectors, quote);
+    pendingSelection = { range: range, selectors: selectors, quote: quote,
+      highlight: existing ? Promise.resolve(existing.id) : null };
+    if (existing) {
+      activeColor = existing.color;
+      activeStyle = styleOf(existing);
+    }
     syncToolbar();
     toolbar.hidden = false;
-    // 先显示再量尺寸,免得取到 0
-    var tw = toolbar.offsetWidth || 260;
-    var th = toolbar.offsetHeight || 40;
-    var left = Math.min(
-      Math.max(8, rect.left + rect.width / 2 - tw / 2),
-      window.innerWidth - tw - 8
-    );
-    var top = rect.top - th - 8;
-    if (top < 8) top = rect.bottom + 8;
+    var tw = toolbar.offsetWidth;
+    var th = toolbar.offsetHeight;
+    var center = rect.left + rect.width / 2;
+    var left = Math.max(8, Math.min(center - tw / 2, window.innerWidth - tw - 8));
+    /* 为固定页头、指示箭头、画法与颜色预留空间，展开时保持首行按钮位置。 */
+    var header = document.querySelector(".md-header");
+    var minTop = 8 + (header ? Math.max(0, header.getBoundingClientRect().bottom) : 0);
+    var extra = palette.offsetHeight + 10;
+    var aboveSpace = rect.top - minTop;
+    var below = aboveSpace < th + extra + 14 && window.innerHeight - rect.bottom - 8 > aboveSpace;
+    var top = below ? rect.bottom + 14 : rect.top - th - 14;
+    var maxTop = window.innerHeight - th - 8 - (below ? extra : 0);
+    top = Math.max(minTop + (below ? 0 : extra), Math.min(top, maxTop));
+    toolbar.classList.toggle("is-below", below);
+    toolbar.style.setProperty("--aipm-anno-tip", center - left + "px");
     toolbar.style.left = left + "px";
     toolbar.style.top = top + "px";
+    if (existing) setPalette(true, false);
   }
 
+  var selectionPointer = null;
+  var selectingWithKeyboard = false;
+  var selectionChanged = false;
+  var toolbarTimer = 0;
+
   function hideToolbar() {
+    clearTimeout(toolbarTimer);
+    toolbarTimer = 0;
+    selectionChanged = false;
     toolbar.hidden = true;
+    if (!palette.hidden) setPalette(false, false);
     pendingSelection = null;
   }
 
-  /**
-   * 收工具条的**同时**把正文选区撤掉。
-   *
-   * 光 hideToolbar() 挡不住它在原地弹回来:划词那一步的收尾是往正文里插一层
-   * 高亮 <mark>,而选区就在被插的那几个节点之间 —— DOM 一变,浏览器会再报一次
-   * selectionchange,选中范围还在正文里,handler 于是又把工具条摆回同一个位置。
-   * 用户看到的「挑完颜色它还赖着不走」就是这条回路。
-   *
-   * 只在动作**已经落地**的地方用(落高亮、开面板);滚页面收工具条时绝不能撤选区,
-   * 「重新锚定」靠的就是手里那份还活着的正文选区。
-   */
+  /** 绘制之前清除浏览器选区，工具条通过记录 id 管理后续操作。 */
   function clearSelection() {
     var sel = window.getSelection();
     if (sel && sel.removeAllRanges) sel.removeAllRanges();
   }
 
+  /* 松开后等待浏览器提交末次选区变化。触屏调整选区手柄时也可能只收到
+     selectionchange，连续事件共用一次计时。 */
+  function scheduleToolbar() {
+    if (!selectionChanged || selectionPointer !== null || selectingWithKeyboard) return;
+    selectionChanged = false;
+    toolbarTimer = setTimeout(function () {
+      toolbarTimer = 0;
+      if (locked()) return;
+      var range = selectionInContent();
+      if (range) showToolbar(range);
+    }, 60);
+  }
+
   document.addEventListener("selectionchange", function () {
-    if (!open && toolbar.hidden === false) hideToolbar();
-    if (locked() && open) return;
-    var range = selectionInContent();
-    if (range === null) {
-      hideToolbar();
-      return;
+    var selection = window.getSelection();
+    if (pendingSelection && pendingSelection.highlight && selection && selection.isCollapsed) return;
+    hideToolbar();
+    if (locked() || !selection || selection.isCollapsed) return;
+    selectionChanged = true;
+    scheduleToolbar();
+  });
+
+  document.addEventListener("pointerdown", function (e) {
+    if (!e.isPrimary || e.button !== 0 || toolbar.contains(e.target)) return;
+    hideToolbar();
+    if (!contentRoot().contains(e.target)) return;
+    selectionPointer = e.pointerId;
+  }, true);
+
+  function endSelectionPointer(e) {
+    if (selectionPointer !== e.pointerId) return;
+    selectionPointer = null;
+    if (e.type === "pointercancel") hideToolbar();
+    else scheduleToolbar();
+  }
+  window.addEventListener("pointerup", endSelectionPointer, true);
+  window.addEventListener("pointercancel", endSelectionPointer, true);
+
+  document.addEventListener("keydown", function (e) {
+    if (e.shiftKey && /^(Arrow(Up|Down|Left|Right)|Home|End|PageUp|PageDown)$/.test(e.key)) {
+      selectingWithKeyboard = true;
     }
-    pendingSelection = { range: range, selectors: computeSelectors(range) };
-    showToolbar(range);
+  });
+  document.addEventListener("keyup", function (e) {
+    if (!selectingWithKeyboard || e.shiftKey) return;
+    selectingWithKeyboard = false;
+    scheduleToolbar();
+  });
+  window.addEventListener("blur", function () {
+    selectionPointer = null;
+    selectingWithKeyboard = false;
+    hideToolbar();
   });
 
   toolbar.addEventListener("mousedown", function (e) {
@@ -2937,37 +2598,64 @@
     e.preventDefault();
   });
 
+  toolbar.addEventListener("keydown", function (e) {
+    if (e.target === drawButton && pendingSelection?.highlight && (e.key === "ArrowDown" || e.key === "ArrowUp")) {
+      e.preventDefault();
+      setPalette(true, true);
+      return;
+    }
+    if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(e.key)) return;
+    e.preventDefault();
+    var buttons = palette.contains(e.target)
+      ? palette.querySelectorAll("button") : toolbar.querySelectorAll(":scope > button");
+    var index = Array.prototype.indexOf.call(buttons, e.target);
+    if (e.key === "Home") index = 0;
+    else if (e.key === "End") index = buttons.length - 1;
+    else index = (index + (e.key === "ArrowRight" ? 1 : -1) + buttons.length) % buttons.length;
+    buttons[index].focus({ preventScroll: true });
+  });
+
+  toolbar.addEventListener("focusout", function (e) {
+    if (e.relatedTarget && !toolbar.contains(e.relatedTarget)) hideToolbar();
+  });
+
   /* 面板里的按钮同理:「重新锚定」的流程就是「先在正文里选好一段话,再回面板点
      这个按钮」,而 mousedown 的默认行为会把正文选区收掉 —— 等 click 跑到时
      selectionInContent() 已经是空的,用户只会看到「先在正文里选中一段话」。
      只对按钮 preventDefault:输入框与列表里的正文仍要能正常落下光标、拖选文字。 */
   panel.addEventListener("mousedown", function (e) {
-    if (e.target && e.target.closest && e.target.closest("button")) e.preventDefault();
+    if (e.target.closest("button") && !e.target.closest(".aipm-anno__composer")) e.preventDefault();
   });
   toolbar.addEventListener("click", function (e) {
+    if (!pendingSelection) return;
+    if (drawButton.contains(e.target)) {
+      quickHighlight();
+      return;
+    }
     if (e.target.closest(".aipm-anno__tb-cancel")) {
       hideToolbar();
+      clearSelection();
       return;
     }
     var style = e.target.closest(".aipm-anno__tb-style");
     if (style) {
+      if (activeStyle === style.dataset.style) return;
       activeStyle = style.getAttribute("data-style");
       store.setPrefs({ lastStyle: activeStyle });
-      syncToolbar();
+      updateHighlight({ style: activeStyle });
       return;
     }
     var swatch = e.target.closest(".aipm-anno__swatch");
     if (swatch) {
-      /* 选颜色 = 当场落这条高亮(用当前选中的画法)。这是「划词 → 挑个颜色」这条
-         最短路径:不打开面板、不要一个字,挑完这段就划上了。要给它配文字的人才
-         去点右边那支笔 —— 那条路才开编辑卡。 */
+      if (activeColor === swatch.dataset.color) return;
       activeColor = swatch.getAttribute("data-color");
       store.setLastColor(activeColor);
-      quickHighlight();
+      updateHighlight({ color: activeColor });
       return;
     }
     if (e.target.closest(".aipm-anno__tb-annotate")) {
-      startCreate();
+      if (pendingSelection.highlight) editHighlight(pendingSelection);
+      else startCreate();
       return;
     }
     if (e.target.closest(".aipm-anno__tb-ask")) {
@@ -2994,14 +2682,10 @@
   var DRAFT_ID = "__draft__";
 
   function mountEditor(nodes) {
-    // 回复框没有卡片那套控件,缺的一律落成 null —— syncComposer 见 els.draft 为
-    // 空就整体跳过,其余读 els.input/hint/save 的地方照常工作。
     els.composer = nodes.form;
     els.draft = nodes.card || null;
-    els.draftDot = nodes.dot || null;
-    els.draftMeta = nodes.meta || null;
-    els.quote = nodes.quote || null;
-    els.swatches = nodes.swatches || null;
+    els.marker = nodes.marker || null;
+    els.ink = nodes.ink || null;
     els.visbtn = nodes.visbtn || null;
     els.vislist = nodes.vislist || null;
     els.input = nodes.input;
@@ -3013,8 +2697,8 @@
 
   /* 只清节点指针,不清 editorDraft —— 列表每重建一次就调一遍,状态得留着。 */
   function unmountEditor() {
-    els.composer = els.draft = els.draftDot = els.draftMeta = null;
-    els.quote = els.swatches = els.visbtn = els.vislist = null;
+    els.composer = els.draft = els.marker = els.ink = null;
+    els.visbtn = els.vislist = null;
     els.input = els.hint = els.cancel = els.save = null;
   }
 
@@ -3023,8 +2707,7 @@
     if (editorDraft === null) return null;
     var nodes;
     if (editorDraft.kind === "reply") nodes = buildReplyEditor(editorDraft);
-    else if (isCommentDraft()) nodes = buildCommentEditor(editorDraft);
-    else nodes = buildEditor(editorDraft);
+    else nodes = buildEditor(editorDraft, isCommentDraft());
     var on = annoById(editorDraft.annoId);
     if (defaultVisibility() === "local" || (on && isLocal(on))) nodes.form.classList.add("rr-block");
     mountEditor(nodes);
@@ -3078,10 +2761,7 @@
     return { form: form, card: null, input: input, hint: hint, cancel: cancel, save: save };
   }
 
-  /* ---- 评论卡:另一套骨架 ----
-     评论不锚正文,所以批注卡顶栏那一排(色点 / 引文 / 可见范围 / 角标)在评论这里
-     全是空的。评论要的是另一件事:谁、什么时候、说了什么 —— 头像是它的锚点,
-     时间戳是它的顺序感。这套骨架同时给「看评论」和「写评论」用。 */
+  /* 评论和批注共用作者、时间与可见范围。 */
 
   /** 撑开一条 flex 行的尾巴,把后面的东西推到右边。 */
   function spacerNode() {
@@ -3135,7 +2815,7 @@
     return owner.githubId === who.githubId;
   }
 
-  /** 当前用户的作者形状。未登录就是「本机」那份 —— 与 syncComposer 里的落款一致。 */
+  /** 当前用户的作者信息。 */
   function meAuthor() {
     var me = auth && auth.isLoggedIn() ? auth.user() : null;
     return me || { githubId: 0, login: "本机" };
@@ -3227,20 +2907,22 @@
     return author;
   }
 
-  /**
-   * 评论顶栏：头像、GitHub 登录 ID 和发布时间。草稿省略发布时间。
-   * 名字那一行留给调用方追加可见范围(见 visChip)。
-   */
-  function commentHead(author, iso) {
+  /** 未登录时，本机评论合并作者和可见范围入口。 */
+  function commentHead(anno) {
     var head = document.createElement("div");
     head.className = "aipm-anno__chead";
-    head.appendChild(avatarOf(author));
+    var author = displayAuthor(anno.author);
+    var acts = itemActions(anno, false);
     var who = document.createElement("span");
     who.className = "aipm-anno__cwho";
-    var line = document.createElement("span");
-    line.className = "aipm-anno__cline";
-    line.appendChild(nameOf(author, "aipm-anno__cname"));
-    who.appendChild(line);
+    if (isLocal(anno) && (!author || (!author.githubId && author.login === "本机"))) {
+      who.appendChild(visChip(anno, true));
+    } else {
+      head.appendChild(avatarOf(author));
+      who.appendChild(nameOf(author, "aipm-anno__cname"));
+      acts.prepend(visChip(anno));
+    }
+    var iso = anno.createdAt;
     if (iso) {
       var t = document.createElement("time");
       t.className = "aipm-anno__ctime";
@@ -3249,110 +2931,37 @@
       t.title = absTime(iso);
       who.appendChild(t);
     }
-    head.appendChild(who);
+    acts.appendChild(headTools(anno));
+    head.append(who, acts);
     return head;
   }
 
-  /** 名字旁的可见范围。自己能改的那条是一颗按钮,点开三选一;别人的那条只是标签。 */
-  function visChip(anno) {
+  /** 卡片共用范围图标，可编辑的记录附带菜单箭头。 */
+  function visChip(anno, showLabel) {
     var v = visOptionOf(anno.visibility);
-    if (!canEdit(anno)) {
-      var tag = document.createElement("span");
-      tag.className = "aipm-anno__vischip is-" + v.id;
-      tag.title = v.hint;
-      tag.textContent = v.label;
-      return tag;
+    var editable = canEdit(anno);
+    var chip = document.createElement(editable ? "button" : "span");
+    chip.className = "aipm-anno__vischip is-" + v.id;
+    chip.title = "可见范围：" + v.label;
+    chip.setAttribute("aria-label", chip.title);
+    chip.innerHTML = v.icon + (showLabel ? "<span>" + v.label + "</span>" : "") +
+      (editable ? ICON.chevron : "");
+    if (!editable) {
+      chip.setAttribute("role", "img");
+      return chip;
     }
     var wrap = document.createElement("span");
     wrap.className = "aipm-anno__viswrap";
-    var chip = document.createElement("button");
     chip.type = "button";
-    chip.className = "aipm-anno__vischip is-" + v.id;
     chip.setAttribute("data-action", "visibility");
     chip.setAttribute("aria-haspopup", "listbox");
     chip.setAttribute("aria-expanded", "false");
-    chip.setAttribute("aria-label", "可见范围：" + v.label);
-    chip.title = "更改可见范围";
-    var label = document.createElement("span");
-    label.textContent = v.label;
-    chip.appendChild(label);
-    chip.insertAdjacentHTML("beforeend", ICON.caret);
     chip.addEventListener("click", function (e) {
       e.stopPropagation();
       toggleVisPop(wrap, chip, anno);
     });
     wrap.appendChild(chip);
     return wrap;
-  }
-
-  /**
-   * 评论编辑卡。它落在「写一条评论」那颗按钮的位置上,骨架与评论卡同形
-   * (.aipm-anno__comment)—— 写的时候看到的排版,就是发出去之后的排版。
-   *
-   * 与批注编辑卡的差别同样是「评论不锚正文」:没有引文、没有色板、没有画法,
-   * 只留一颗可见范围按钮(评论一样能只存本机)。
-   */
-  function buildCommentEditor(opts) {
-    var form = document.createElement("form");
-    form.className = "aipm-anno__composer";
-    form.setAttribute("data-editor", "comment");
-    form.noValidate = true;
-
-    var card = document.createElement("article");
-    card.className = "aipm-anno__comment is-draft";
-    form.appendChild(card);
-
-    var head = commentHead(meAuthor(), null);
-    /* 名字那一行只写名字,可见范围由底部那颗菜单按钮说明。 */
-    var meta = head.querySelector(".aipm-anno__cname");
-    head.appendChild(spacerNode());
-    var badge = document.createElement("span");
-    badge.className = "aipm-anno__badge";
-    badge.textContent = opts.kind === "edit" ? "编辑中" : "新评论";
-    head.appendChild(badge);
-    card.appendChild(head);
-
-    var input = document.createElement("textarea");
-    input.className = "aipm-anno__input aipm-anno__input--comment";
-    input.rows = 3;
-    input.setAttribute("aria-label", "评论正文");
-    input.placeholder = "写下你的评论…";
-    input.value = opts.body || "";
-    card.appendChild(input);
-
-    var hint = document.createElement("div");
-    hint.className = "aipm-anno__hint";
-    hint.setAttribute("role", "status");
-    hint.setAttribute("aria-live", "polite");
-    hint.hidden = true;
-    card.appendChild(hint);
-
-    var actions = document.createElement("div");
-    actions.className = "aipm-anno__actions";
-    actions.appendChild(spacerNode());
-
-    var cancel = document.createElement("button");
-    cancel.type = "button";
-    cancel.className = "aipm-anno__cancel";
-    cancel.textContent = "取消";
-    actions.appendChild(cancel);
-
-    var save = document.createElement("button");
-    save.type = "submit";
-    save.className = "aipm-anno__save";
-    save.textContent = opts.kind === "edit" ? "保存" : "发表";
-    actions.appendChild(save);
-
-    var vis = buildVisPicker();
-    actions.insertBefore(vis.root, cancel);
-    card.appendChild(actions);
-
-    return {
-      form: form, card: card, dot: null, meta: meta, quote: null,
-      input: input, hint: hint, actions: actions,
-      swatches: null, cancel: cancel, save: save,
-      visbtn: vis.btn, vislist: vis.list
-    };
   }
 
   /** 可见范围选择器。 */
@@ -3366,90 +2975,53 @@
     btn.setAttribute("aria-expanded", "false");
     btn.setAttribute("aria-label", "可见范围");
     btn.title = "可见范围";
-    btn.innerHTML = '<span class="aipm-anno__visicon"></span><span class="aipm-anno__vislabel"></span>' + ICON.caret;
+    btn.innerHTML = '<span class="aipm-anno__visicon"></span><span class="aipm-anno__vislabel"></span>' + ICON.chevron;
     root.appendChild(btn);
     var list = document.createElement("div");
     list.className = "aipm-anno__vislist";
     list.setAttribute("role", "listbox");
+    list.setAttribute("aria-label", "可见范围");
     list.hidden = true;
     list.innerHTML = visOptionsHtml();
     root.appendChild(list);
     return { root: root, btn: btn, list: list };
   }
 
-  /**
-   * 造一张编辑卡。与列表项共用 .aipm-anno__item 的骨架(见 CSS),所以「新批注」
-   * 与「已有批注」的高度与排版一致。
-   */
-  function buildEditor(opts) {
-    var kind = opts.kind;
+  /** 批注与评论共用编辑卡，只有批注显示引文和画法。 */
+  function buildEditor(opts, comment) {
     var form = document.createElement("form");
     form.className = "aipm-anno__composer";
-    form.setAttribute("data-editor", kind);
+    form.setAttribute("data-editor", comment ? "comment" : opts.kind);
+    form.setAttribute("aria-label", (opts.kind === "edit" ? "编辑" : "新建") + (comment ? "评论" : "批注"));
     form.noValidate = true;
 
-    var card = document.createElement("article");
+    var card = document.createElement("div");
     card.className = "aipm-anno__draft";
-    card.setAttribute("data-color", activeColor);
-    card.setAttribute("data-style", activeStyle);
     form.appendChild(card);
 
-    var top = document.createElement("div");
-    top.className = "aipm-anno__item-top";
-    /* 外面这层 wrap 只负责给浮层当定位锚(与已存卡片同构) */
-    var dotWrap = document.createElement("span");
-    dotWrap.className = "aipm-anno__dotwrap";
-    var dot = document.createElement("button");
-    dot.type = "button";
-    dot.className = "aipm-anno__dot";
-    dot.setAttribute("data-color", activeColor);
-    dot.setAttribute("aria-haspopup", "group");
-    dot.setAttribute("aria-label", "画法与颜色");
-    dot.title = "画法与颜色";
-    dot.addEventListener("click", function (e) {
-      e.stopPropagation();
-      togglePop(dotWrap, { style: activeStyle, color: activeColor }, function (patch) {
-        if (patch.style) {
-          activeStyle = patch.style;
-          store.setPrefs({ lastStyle: activeStyle });
-        }
-        if (patch.color) {
-          activeColor = patch.color;
-          store.setLastColor(activeColor);
-        }
-        syncComposer();
-      });
-    });
-    dotWrap.appendChild(dot);
-    top.appendChild(dotWrap);
-    top.appendChild(avatarOf(meAuthor()));
-    var meta = nameOf(meAuthor(), "aipm-anno__iname");
-    top.appendChild(meta);
-    var spacer = document.createElement("span");
-    spacer.className = "aipm-anno__spacer";
-    top.appendChild(spacer);
-    var badge = document.createElement("span");
-    badge.className = "aipm-anno__badge";
-    badge.textContent = kind === "edit" ? "编辑中" : "新批注";
-    top.appendChild(badge);
-    card.appendChild(top);
-
-    var quote = null;
-    if (opts.quote) {
-      quote = document.createElement("blockquote");
+    var ink = null;
+    if (!comment && opts.quote) {
+      var quote = document.createElement("blockquote");
       quote.className = "aipm-anno__quote";
-      quote.appendChild(quoteInk(activeStyle, String(opts.quote).slice(0, 200)));
+      ink = quoteInk(activeStyle, shownQuote(opts.quote));
+      quote.appendChild(ink);
       card.appendChild(quote);
     }
 
     var input = document.createElement("textarea");
     input.className = "aipm-anno__input";
+    if (comment) input.classList.add("aipm-anno__input--comment");
     input.rows = 2;
-    input.setAttribute("aria-label", "批注正文");
-    /* 「可留空」是批注独有的:空正文 = 只划线不写字。评论编辑卡不再走这里,
-       它有自己的占位语(见 buildCommentEditor)。 */
-    input.placeholder = "写点什么(可留空,只做高亮)…";
+    input.setAttribute("aria-label", comment ? "评论正文" : "批注正文");
+    input.placeholder = comment ? "写下你的评论…" : "写下批注（可留空）…";
     input.value = opts.body || "";
+    input.addEventListener("input", function () {
+      opts.body = input.value;
+      if (input.value.trim() && input.hasAttribute("aria-invalid")) {
+        input.removeAttribute("aria-invalid");
+        setHint("");
+      }
+    });
     card.appendChild(input);
 
     var hint = document.createElement("div");
@@ -3461,17 +3033,14 @@
 
     var actions = document.createElement("div");
     actions.className = "aipm-anno__actions";
-
-    var swatches = document.createElement("div");
-    swatches.className = "aipm-anno__swatches";
-    swatches.setAttribute("role", "radiogroup");
-    swatches.setAttribute("aria-label", "高亮颜色");
-    swatches.innerHTML = swatchHtml();
-    actions.appendChild(swatches);
-
-    var gap = document.createElement("span");
-    gap.className = "aipm-anno__spacer";
-    actions.appendChild(gap);
+    var vis = buildVisPicker();
+    actions.appendChild(vis.root);
+    var marker = null;
+    if (!comment) {
+      var control = markerControl(null);
+      marker = control.querySelector("button");
+      actions.appendChild(control);
+    }
 
     var cancel = document.createElement("button");
     cancel.type = "button";
@@ -3482,17 +3051,13 @@
     var save = document.createElement("button");
     save.type = "submit";
     save.className = "aipm-anno__save";
-    save.textContent = "保存";
+    save.textContent = comment && opts.kind === "create" ? "发表" : "保存";
     actions.appendChild(save);
-
-    var vis = buildVisPicker();
-    actions.insertBefore(vis.root, cancel);
     card.appendChild(actions);
 
     return {
-      form: form, card: card, dot: dot, meta: meta, quote: quote,
-      input: input, hint: hint, actions: actions,
-      swatches: swatches, cancel: cancel, save: save,
+      form: form, card: card, marker: marker, ink: ink,
+      input: input, hint: hint, cancel: cancel, save: save,
       visbtn: vis.btn, vislist: vis.list
     };
   }
@@ -3507,25 +3072,19 @@
     nodes.cancel.addEventListener("click", function () {
       closeEditor();
     });
-    if (nodes.swatches) {
-      nodes.swatches.addEventListener("click", function (e) {
-        var swatch = e.target.closest(".aipm-anno__swatch");
-        if (!swatch) return;
-        activeColor = swatch.getAttribute("data-color");
-        store.setLastColor(activeColor);
-        setHint("");
-        syncComposer();
-      });
-    }
-    if (nodes.visbtn) {
-      nodes.visbtn.addEventListener("click", function () {
-        if (uncertainDraft()) return;
-        if (nodes.vislist.hidden) openVisMenu(nodes);
-        else closeVisMenu(nodes);
-      });
-    }
-    if (!els.vislist) return;
-    els.vislist.addEventListener("click", function (e) {
+    if (!nodes.visbtn) return;
+    nodes.visbtn.addEventListener("click", function () {
+      if (uncertainDraft()) return;
+      var expanded = !nodes.vislist.hidden;
+      closePop();
+      if (expanded) {
+        nodes.visbtn.focus({ preventScroll: true });
+        return;
+      }
+      showCardPopover(nodes.visbtn.parentNode, nodes.visbtn, nodes.vislist, false);
+      nodes.vislist.querySelector('[aria-selected="true"]').focus({ preventScroll: true });
+    });
+    nodes.vislist.addEventListener("click", function (e) {
       if (uncertainDraft()) return;
       var b = e.target.closest("button[data-vis]");
       if (!b) return;
@@ -3533,43 +3092,21 @@
       /* 先记下这次选择,登录往返的草稿才带得上它。 */
       if (editorDraft.kind === "edit") editorDraft.visibility = vis;
       else activeVis = vis;
-      closeVisMenu(nodes);
+      closePop();
       if ((vis === "public" || vis === "private") && !(auth && auth.isLoggedIn())) {
         if (auth) auth.loginForDraft(draftForLogin());
         return;
       }
       syncComposer();
-      nodes.visbtn.focus();
+      nodes.visbtn.focus({ preventScroll: true });
     });
-    nodes.vislist.addEventListener("keydown", function (e) {
-      menuKeys(e, nodes.vislist, function () {
-        closeVisMenu(nodes);
-        nodes.visbtn.focus();
-      });
-    });
-  }
-
-  function openVisMenu(nodes) {
-    var list = nodes ? nodes.vislist : els.vislist;
-    var btn = nodes ? nodes.visbtn : els.visbtn;
-    if (!list || !btn) return;
-    list.hidden = false;
-    btn.setAttribute("aria-expanded", "true");
-    var selected = list.querySelector('button[aria-selected="true"]');
-    if (selected) selected.focus();
-  }
-  function closeVisMenu(nodes) {
-    var list = nodes ? nodes.vislist : els.vislist;
-    var btn = nodes ? nodes.visbtn : els.visbtn;
-    if (!list || !btn) return;
-    list.hidden = true;
-    btn.setAttribute("aria-expanded", "false");
   }
 
   /* ---- 三种进入方式 ---- */
 
   /** 划词之后落在「批注」列表里 —— 在「评论」视图里划的词也一样。 */
   function showInAnnotations() {
+    passage = null;
     if (panelMode !== "comments") return;
     panelMode = "annotations";
     syncMode();
@@ -3579,7 +3116,7 @@
     if (!pendingSelection) return;
     composerSelection = {
       selectors: pendingSelection.selectors,
-      quote: pendingSelection.range.toString()
+      quote: pendingSelection.quote
     };
     /* 在「评论」视图里划词加批注:先把视图切回「批注」。否则这条新建的批注落在
        一个只列整页评论的列表里 —— 卡片会被筛掉,用户看到的就是「点了没反应」。 */
@@ -3587,26 +3124,87 @@
     beginEditor({ kind: "create", quote: composerSelection.quote });
   }
 
-  /**
-   * 划词之后直接挑了个颜色:当场落一条**只有高亮、没有文字**的批注。不开面板,
-   * 也不要用户输一个字 —— 「把这段划出来」本身就是完整的动作。
-   *
-   * 正文为空是服务端明确允许的(见 annotations.ts 的 normalizeBody:智能高亮落的
-   * 就是这种批注),所以这条路没有绕开任何校验。想给这段配文字的人走笔那条路
-   * (startCreate → 编辑卡),落库前还能改颜色、改范围。
-   */
+  /** 工具栏只允许直接删除本人没有笔记、回复的手动划线。 */
+  function editableHighlight(id) {
+    var anno = annoById(id);
+    if (!anno || anno.page !== pagePath() || !canEdit(anno) || isShadow(anno) ||
+        anno.origin === "smart" || anno.body || repliesOf(anno) || isPageComment(anno)) return null;
+    return anno;
+  }
+
+  function selectedHighlight(range, selectors, quote) {
+    var position = selectors.find(function (s) { return s.type === "TextPositionSelector"; });
+    var marks = contentRoot().querySelectorAll('mark.aipm-anno-mark[tabindex="0"]');
+    for (var i = 0; i < marks.length; i++) {
+      if (!range.intersectsNode(marks[i])) continue;
+      var id = marks[i].dataset.annoId;
+      var pos = positions.get(id);
+      if (position && (!pos || pos.start !== position.start || pos.end !== position.end)) continue;
+      if (!position && !range.isPointInRange(marks[i].firstChild, 0)) continue;
+      var anno = editableHighlight(id);
+      if (anno && quoteOf(anno) === quote) return anno;
+    }
+    return null;
+  }
+
   function quickHighlight() {
-    if (!pendingSelection) return;
-    var selectors = pendingSelection.selectors;
+    var selection = pendingSelection;
+    clearSelection();
+    if (selection.highlight) {
+      hideToolbar();
+      selection.highlight.then(function (id) {
+        var anno = editableHighlight(id);
+        if (anno) removeAnnotation(anno);
+      });
+      return;
+    }
+    showInAnnotations();
     var visibility = defaultVisibility();
-    hideToolbar();
-    /* 这一条是**已经完成**的动作,选区留着只会把工具条再招回来(见 clearSelection),
-       顺手点第二下的人还会在同一段上叠出第二条。 */
+    var requestId;
+    if (visibility !== "local") {
+      requestId = store.uid();
+      /* 服务端确认前先在原文显示本次划线。 */
+      markRange(selection.range, {
+        id: requestId, visibility: visibility, author: meAuthor(), color: activeColor, style: activeStyle
+      }, collectTextNodes(contentRoot())).forEach(function (mark) {
+        mark.setAttribute("aria-busy", "true");
+        mark.tabIndex = -1;
+      });
+    }
+    selection.highlight = submitAnnotation(selection.selectors, "", visibility, false,
+      activeColor, activeStyle, requestId).then(function (result) {
+      if (result.ok) return result.id;
+      if (selection === pendingSelection) hideToolbar();
+      if (visibility !== "local" && currentPage === pagePath()) {
+        applyAll();
+        syncGroupVisibility();
+      }
+      return null;
+    });
+    syncToolbar();
+    setPalette(true, false);
+  }
+
+  /** 创建、连续修改和删除共用同一条记录，按点击顺序提交。 */
+  function updateHighlight(patch) {
+    var selection = pendingSelection;
+    clearSelection();
+    syncToolbar();
+    selection.highlight = selection.highlight.then(async function (id) {
+      var anno = editableHighlight(id);
+      if (!anno) return null;
+      var ok = await patchAnnotation(anno, patch);
+      if (!ok && selection === pendingSelection) hideToolbar();
+      return id;
+    });
+  }
+
+  async function editHighlight(selection) {
+    var anno = editableHighlight(await selection.highlight);
+    if (selection !== pendingSelection || !anno) return;
     clearSelection();
     showInAnnotations();
-    /* 落上了就落上了,不再弹一条「已高亮 · 仅本机」的道贺:高亮当场画在正文里,
-       看得见,那句话只是把视线从被划的那段拉到屏幕底下去。 */
-    submitAnnotation(selectors, "", visibility, false);
+    startEdit(anno);
   }
 
   /* ================================================================
@@ -3656,7 +3254,7 @@
         : ctxItem.forSelection({
             page: pagePath(),
             title: pageTitle(),
-            quote: pendingSelection.range.toString(),
+            quote: pendingSelection.quote,
             selectors: pendingSelection.selectors
           });
     hideToolbar();
@@ -3696,7 +3294,8 @@
   }
 
   /** 全页评论:不需要选区,整条针对这一页。 */
-  function startPageComment() {    composerSelection = null;
+  function startPageComment() {
+    composerSelection = null;
     beginEditor({ kind: "create", page: true });
   }
 
@@ -3780,56 +3379,36 @@
     render();
   }
 
-  /**
-   * 同步当前编辑卡的外观。色板与可见范围改了就调它 —— 只动这张卡,不重建列表,
-   * 否则每点一次颜色输入框都会失焦。
-   */
+  /** 同步引文预览和操作栏，保留输入内容与光标位置。 */
   function syncComposer() {
     syncAccountButton();
     if (!els.draft) return;
-    /* 色板与色点是「批注怎么画」那一套,评论编辑卡没有 —— 两边各自缺什么就跳什么。 */
-    if (els.swatches) {
-      var swatches = els.swatches.querySelectorAll(".aipm-anno__swatch");
-      for (var i = 0; i < swatches.length; i++) {
-        swatches[i].classList.toggle(
-          "is-active",
-          swatches[i].getAttribute("data-color") === activeColor
-        );
+    var pending = !!uncertainDraft();
+    if (els.marker) {
+      els.draft.setAttribute("data-color", activeColor);
+      if (els.ink) els.ink.dataset.style = activeStyle;
+      els.marker.disabled = pending;
+      if (openPop && openPop.trigger === els.marker) {
+        syncPalette(openPop.node, activeStyle, activeColor);
       }
     }
-    if (els.draftDot) {
-      els.draft.setAttribute("data-color", activeColor);
-      els.draft.setAttribute("data-style", activeStyle);
-      els.draftDot.setAttribute("data-color", activeColor);
-    }
     var vis = defaultVisibility();
-    var label = visLabel({ visibility: vis });
-    if (els.visbtn) {
-      els.visbtn.querySelector(".aipm-anno__visicon").innerHTML = visOptionOf(vis).icon;
-      els.visbtn.querySelector(".aipm-anno__vislabel").textContent = label.text;
-      els.visbtn.setAttribute("aria-label", "可见范围：" + label.text);
-      VIS_OPTIONS.forEach(function (v) {
-        els.visbtn.classList.toggle("is-" + v.id, v.id === vis);
-      });
-    }
+    var option = visOptionOf(vis);
+    els.visbtn.querySelector(".aipm-anno__visicon").innerHTML = option.icon;
+    els.visbtn.querySelector(".aipm-anno__vislabel").textContent = option.label;
+    els.visbtn.setAttribute("aria-label", "可见范围：" + option.label);
+    VIS_OPTIONS.forEach(function (v) {
+      els.visbtn.classList.toggle("is-" + v.id, v.id === vis);
+    });
     if (vis === "local") els.composer.classList.add("rr-block");
-    var loggedIn = auth ? auth.isLoggedIn() : false;
-    var me = loggedIn && auth.user() ? auth.user().login : "";
-    els.draftMeta.textContent = me || "本机";
-    var opts = els.vislist.querySelectorAll("button[data-vis]");
-    var pending = uncertainDraft();
-    if (els.visbtn) els.visbtn.disabled = !!pending;
-    if (els.input) els.input.readOnly = !!pending;
-    if (els.cancel) els.cancel.disabled = !!pending;
-    if (els.swatches) {
-      var colors = els.swatches.querySelectorAll("button");
-      for (var k = 0; k < colors.length; k++) colors[k].disabled = !!pending;
-    }
-    for (var j = 0; j < opts.length; j++) {
-      opts[j].disabled = !!pending;
-      opts[j].classList.toggle("is-active", opts[j].getAttribute("data-vis") === vis);
-      opts[j].setAttribute("aria-selected", String(opts[j].getAttribute("data-vis") === vis));
-    }
+    els.visbtn.disabled = pending;
+    els.input.readOnly = pending;
+    els.cancel.disabled = pending;
+    els.vislist.querySelectorAll("button[data-vis]").forEach(function (button) {
+      button.disabled = pending;
+      button.classList.toggle("is-active", button.dataset.vis === vis);
+      button.setAttribute("aria-selected", String(button.dataset.vis === vis));
+    });
   }
 
   /** 账号按钮:未登录是登录图标,登录后是圆形头像。 */
@@ -3968,6 +3547,13 @@
       return;
     }
 
+    if (isCommentDraft() && !body) {
+      els.input.setAttribute("aria-invalid", "true");
+      setHint("评论不能是空的。");
+      els.input.focus();
+      return;
+    }
+
     if (kind === "edit") {
       var target = annoById(editorDraft.annoId);
       if (target === null) {
@@ -4007,15 +3593,9 @@
       setHint("先在正文里选中一段话,或者把标题切到「评论」对整页说话。");
       return;
     }
-    /* 批注可以「只有高亮、没有文字」,评论不行 —— 一条没有正文的评论在列表里
-       是一块空白。回复同理(见上)。 */
-    if (isPage && !body) {
-      setHint("评论不能是空的。");
-      return;
-    }
     if (visibility === "local") {
       setBusy(true);
-      submitAnnotation(selectors, body, visibility, isPage, undefined, undefined, undefined, true)
+      submitAnnotation(selectors, body, visibility, isPage)
         .then(function (result) {
           setBusy(false);
           if (result.ok) {
@@ -4064,7 +3644,7 @@
     render();
     setBusy(true);
     submitAnnotation(
-      selectors, body, visibility, isPage, draft.color, draft.style, draft.requestId, true
+      selectors, body, visibility, isPage, draft.color, draft.style, draft.requestId
     ).then(function (result) {
       setBusy(false);
       if (result.ok) {
@@ -4095,8 +3675,6 @@
    * 本机批注的回复只落 localStorage。
    */
   function postReply(anno, body, parentId) {
-    /* 先放开落点再发:发完的那次重渲染才不会把新回复自己藏起来。 */
-    openReplyTarget(anno, parentId);
     if (isLocal(anno)) {
       var replies = (anno.replies || []).slice();
       var now = new Date().toISOString();
@@ -4110,6 +3688,7 @@
       if (parentId) reply.parentId = parentId;
       replies.push(reply);
       store.localUpdate(anno.page, anno.id, { replies: replies });
+      openReplyTarget(anno, reply.id);
       refreshLocal();
       return Promise.resolve(true);
     }
@@ -4139,6 +3718,8 @@
           setHint("回复失败:" + ((res.body && res.body.message) || res.status));
           return false;
         }
+        var saved = res.body.annotation.replies;
+        openReplyTarget(anno, saved[saved.length - 1].id);
         invalidate();
         return ensureAnnotationsLoaded().then(function () {
           return true;
@@ -4166,7 +3747,7 @@
    * color / style 不给时用面板当前选中的那一对(手写批注走的就是这条路);
    * Agent 建议那条路把它们显式带进来 —— 颜色是那条建议的一部分。
    */
-  function submitAnnotation(selectors, body, visibility, pageScope, color, style, requestId, detailed) {
+  function submitAnnotation(selectors, body, visibility, pageScope, color, style, requestId) {
     var page = pagePath();
     var now = new Date().toISOString();
     var annoColor = colorOf(color);
@@ -4193,15 +3774,16 @@
         store.localAdd(anno);
       } catch (err) {
         setHint(err.message);
-        return Promise.resolve(detailed ? { ok: false, code: "write_failed" } : false);
+        return Promise.resolve({ ok: false, code: "write_failed" });
       }
+      revealVisibility(pageScope ? "comments" : "annotations", visibility);
       refreshLocal();
-      return Promise.resolve(detailed ? { ok: true } : true);
+      return Promise.resolve({ ok: true, id: anno.id });
     }
 
     if (!auth || !auth.token()) {
       setHint("登录已过期,请重新登录。");
-      return Promise.resolve(detailed ? { ok: false, code: "write_failed" } : false);
+      return Promise.resolve({ ok: false, code: "write_failed" });
     }
     var token = auth.token();
     var payload = {
@@ -4220,16 +3802,16 @@
       .then(function (res) {
         if (res.status === 401) {
           setHint("登录已过期,请重新登录。");
-          return detailed ? { ok: false, code: "write_failed" } : false;
+          return { ok: false, code: "write_failed" };
         }
         if (res.outcome !== "succeeded") {
           setHint(serverFailText("保存失败", res));
-          if (detailed) return { ok: false, code: res.outcome === "unknown" ? "unknown" : "write_failed" };
-          return false;
+          return { ok: false, code: res.outcome === "unknown" ? "unknown" : "write_failed" };
         }
+        revealVisibility(pageScope ? "comments" : "annotations", visibility);
         invalidate();
         return ensureAnnotationsLoaded().then(function () {
-          return detailed ? { ok: true } : true;
+          return { ok: true, id: res.body.annotation.id };
         });
       });
   }
@@ -4991,12 +4573,14 @@
 
   /** 切换批注与评论列表。 */
   function togglePanelMode() {
+    passage = null;
     panelMode = panelMode === "comments" ? "annotations" : "comments";
     // 换模式等于换了一份列表,正在写的那张卡不该跨模式跟过去
     editorDraft = null;
     composerSelection = null;
     syncMode();
     render();
+    els.list.scrollTop = 0;
   }
 
   /** 同步标题文字、切换提示与当前模式。 */
@@ -5005,6 +4589,8 @@
     var label = isComments ? "评论" : "批注";
     var hint = modeSwitchHint();
     els.titleLabel.textContent = label;
+    els.list.classList.toggle("is-comments", isComments);
+    els.filter.setAttribute("aria-label", "筛选" + label);
     els.title.title = hint;
     els.title.setAttribute("aria-label", hint);
     els.title.setAttribute("aria-pressed", isComments ? "true" : "false");
@@ -5012,39 +4598,29 @@
 
   els.title.addEventListener("click", togglePanelMode);
 
-  /* 分组头:箭头折叠、眼睛整栏不显示。两件事都写进 prefs,刷新后保持。 */
-  els.list.addEventListener("click", function (e) {
-    var btn = e.target.closest ? e.target.closest("button[data-action]") : null;
-    if (!btn) return;
-    var action = btn.getAttribute("data-action");
-    var group = btn.getAttribute("data-group");
-    if (!group) return;
-    var prefs = store.prefs();
-    if (action === "fold-group") {
-      var foldPatch = {};
-      foldPatch[prefKey("collapsed", group)] = !prefs[prefKey("collapsed", group)];
-      store.setPrefs(foldPatch);
-      render();
-      return;
-    }
-    if (action === "toggle-group") {
-      var showPatch = {};
-      showPatch[groupShownKey(group)] = prefs[groupShownKey(group)] === false;
-      /* 随意显隐,不做「至少留一栏」的拦截:眼睛收走的是栏的**内容**而不是栏本身,
-         三个标题与眼睛一直留在那儿(见 render 的分组循环),点哪只都能回来。 */
-      store.setPrefs(showPatch);
-      render();
-    }
+  els.smart.addEventListener("click", smartAnnotationAction);
+  els.filter.addEventListener("change", function () {
+    filters[panelMode] = els.filter.value;
+    if (panelMode === "annotations") applyAll();
+    render();
+    els.list.scrollTop = 0;
+  });
+  els.allPassages.addEventListener("click", function () {
+    passage = null;
+    render();
+    els.list.scrollTop = 0;
+    els.filter.focus({ preventScroll: true });
   });
 
   /* 账号按钮提供登录与账号管理入口。 */
-  els.account.addEventListener("click", function () {
+  function openAccount() {
     if (auth && auth.isLoggedIn()) {
       els.acct.hidden = !els.acct.hidden;
       return;
     }
     if (auth) auth.loginForDraft(draftForLogin());
-  });
+  }
+  els.account.addEventListener("click", openAccount);
   els.logout.addEventListener("click", function () {
     if (!auth) return;
     els.acct.hidden = true;
@@ -5058,9 +4634,6 @@
      没有自己的遮罩,靠这一处统一收。 */
   document.addEventListener("mousedown", function (e) {
     if (!e.target || !e.target.closest) return;
-    if (els.vislist && !els.vislist.hidden && !e.target.closest(".aipm-anno__vismenu")) {
-      closeVisMenu();
-    }
     if (openPop !== null && !openPop.wrap.contains(e.target)) closePop();
   });
 
@@ -5081,7 +4654,7 @@
       composerSelection !== null
         ? composerSelection
         : pendingSelection !== null
-          ? { selectors: pendingSelection.selectors, quote: pendingSelection.range.toString() }
+          ? { selectors: pendingSelection.selectors, quote: pendingSelection.quote }
           : null;
     var editing = editorDraft && editorDraft.kind === "edit";
     return {
@@ -5188,14 +4761,14 @@
       submitAnnotation(
         current.selectors || [], current.body, current.visibility,
         current.scope === "page", current.color, current.style,
-        current.requestId, true
+        current.requestId
       ).then(function (result) {
         restoringDraft = false;
         setBusy(false);
         if (result.ok) {
           clearMatchingDraft(current);
           if (editorDraft && editorDraft.requestId === current.requestId) closeEditor();
-          flash("已写入：" + groupTitle(current.visibility), "success");
+          flash("已写入：" + visOptionOf(current.visibility).label, "success");
           return;
         }
         var latest = store.peekDraft();
@@ -5293,6 +4866,7 @@
 
   /** 手动显示当前页面的智能批注；管理员同时重新生成建议。 */
   function smartAnnotationAction() {
+    revealVisibility("annotations", "local");
     manualSmartPage = pagePath();
     refreshLocal();
     syncSmartbar();
@@ -5310,19 +4884,20 @@
      两边都点得回去 —— 点正文里那一笔落到卡上,点卡上的引文落回正文。
      ================================================================ */
 
-  /**
-   * 这条批注在正文里的落点。
-   *
-   * 两级:先是它自己那一笔 <mark>;没有的话退到文字所在的那个块。后一档对应
-   * 「锚到了、但那段文字已被别人的高亮占住」—— 同一句话被两个人划线是常见情况,
-   * markRange 画不出第二笔,于是这条进了「未在正文中定位」。可文字明明就在页面
-   * 上,跳过去仍然是对的,只是那一笔不在它名下。两样都没有才是真没定位到。
-   */
+  /** 同一句有多条批注时，共用正文中已经绘制的标记。 */
   function passageAnchor(anno) {
     var mark = document.querySelector('mark.aipm-anno-mark[data-anno-id="' + CSS.escape(anno.id) + '"]');
     if (mark) return mark;
     var range = resolved[anno.id];
     if (!range) return null;
+    var pos = positions.get(anno.id);
+    if (pos) {
+      var shared = rangeFromOffsets(collectTextNodes(contentRoot()), pos.start, pos.end);
+      var marks = contentRoot().querySelectorAll("mark.aipm-anno-mark");
+      for (var i = 0; i < marks.length; i++) {
+        if (shared && shared.intersectsNode(marks[i])) return marks[i];
+      }
+    }
     var node = range.startContainer;
     var el = node && node.nodeType === 3 ? node.parentNode : node;
     return el && el.closest ? el.closest(BLOCK_SELECTOR) : null;
@@ -5446,7 +5021,15 @@
     if (mode === "sheet" && snap !== "peek") setSnap("peek");
     target.scrollIntoView({ block: "center", behavior: "smooth" });
     var fragments = Array.from(document.querySelectorAll('mark.aipm-anno-mark[data-anno-id="' + CSS.escape(anno.id) + '"]'));
-    if (!fragments.length) fragments = [target];
+    if (!fragments.length) {
+      var pos = positions.get(anno.id);
+      var shared = pos && rangeFromOffsets(collectTextNodes(contentRoot()), pos.start, pos.end);
+      if (shared) {
+        flashPassage([], [shared]);
+        return;
+      }
+      fragments = [target];
+    }
     flashPassage(fragments);
   }
 
@@ -5494,13 +5077,36 @@
     jumpFromQuote(q);
   });
 
-  /* ---- 反方向:正文里那一笔 → 面板里那张卡 ---- */
-  document.addEventListener("click", function (e) {
-    var mark = e.target.closest && e.target.closest("mark.aipm-anno-mark");
-    if (!mark) return;
+  /** 在点击位置所在的正文块内分句，相同文字出现在其他位置时独立讨论。 */
+  function sentenceAt(mark, event) {
     var id = mark.getAttribute("data-anno-id");
+    var block = mark.closest(BLOCK_SELECTOR) || mark.parentElement;
+    var nodes = collectTextNodes(block);
+    var base = offsetOf(collectTextNodes(contentRoot()), nodes[0], 0);
+    var text = nodes.map(function (node) { return node.nodeValue; }).join("");
+    var caret = event.type === "click" && document.caretPositionFromPoint
+      ? document.caretPositionFromPoint(event.clientX, event.clientY) : null;
+    var index = caret && mark.contains(caret.offsetNode) && caret.offsetNode.nodeType === 3
+      ? Math.min(caret.offsetOffset, mark.firstChild.length - 1) : 0;
+    var at = offsetOf(nodes, mark.firstChild, index);
+    var sentence = new Intl.Segmenter("zh", { granularity: "sentence" }).segment(text).containing(at);
+    var start = base + sentence.index;
+    return { id: id, start: start, end: start + sentence.segment.length };
+  }
+
+  function openPassage(e) {
+    var mark = e.target.closest && e.target.closest("mark.aipm-anno-mark");
+    if (!mark || mark.tabIndex < 0 || editorDraft) return;
+    if (e.type === "keydown") {
+      if (e.key !== "Enter" && e.key !== " ") return;
+      e.preventDefault();
+    } else if (!window.getSelection().isCollapsed) return;
+    showInAnnotations();
+    passage = sentenceAt(mark, e);
+    var id = passage.id;
     if (!open && panels) panels.claim("annotation");
     else if (!open) openPanel();
+    else render();
     var item = els.list.querySelector('[data-anno-id="' + id + '"]');
     if (item) {
       item.scrollIntoView({ block: "center", behavior: "smooth" });
@@ -5509,18 +5115,31 @@
         item.classList.remove("is-flash");
       }, 900);
     }
-  });
+  }
+  document.addEventListener("click", openPassage);
+  document.addEventListener("keydown", openPassage);
 
   /* ================================================================
      Escape 与焦点环
      ================================================================ */
   document.addEventListener("keydown", function (e) {
+    var escape = e.key === "Escape" && !e.isComposing;
+    if (escape && !palette.hidden) {
+      setPalette(false, toolbar.contains(document.activeElement));
+      return;
+    }
+    if (!toolbar.hidden && e.key === "Tab" && !e.shiftKey && !toolbar.contains(e.target) &&
+        (e.target === document.body || contentRoot().contains(e.target))) {
+      e.preventDefault();
+      drawButton.focus({ preventScroll: true });
+      return;
+    }
+    if (escape && (!toolbar.hidden || toolbarTimer || selectionChanged)) {
+      hideToolbar();
+      return;
+    }
     if (!open) return;
-    if (e.key === "Escape" && !e.isComposing) {
-      if (!toolbar.hidden) {
-        hideToolbar();
-        return;
-      }
+    if (escape) {
       if (document.activeElement && panel.contains(document.activeElement) &&
           document.activeElement.tagName === "TEXTAREA") {
         document.activeElement.blur();
@@ -5531,7 +5150,7 @@
     }
     /* 色板快捷键 1–5:只在面板开着、且没在输入框里打字时生效 */
     if (document.activeElement === els.input) return;
-    if (/^[1-5]$/.test(e.key)) {
+    if (/^[1-5]$/.test(e.key) && !uncertainDraft()) {
       var idx = Number(e.key) - 1;
       if (idx < store.PALETTE.length) {
         activeColor = store.PALETTE[idx].id;
@@ -5543,7 +5162,7 @@
     }
     if (e.key !== "Tab" || !locked()) return;
     var items = panel.querySelectorAll(
-      'button:not([disabled]), textarea, input:not([type="hidden"]), a[href], [tabindex]:not([tabindex="-1"])'
+      'button:not([disabled]):not([hidden]), select:not([disabled]), textarea, input:not([type="hidden"]), a[href], [tabindex]:not([tabindex="-1"])'
     );
     if (!items.length) return;
     var first = items[0];
@@ -5581,6 +5200,8 @@
   }
 
   function onPageChange() {
+    filters = { annotations: "all", comments: "all" };
+    passage = null;
     manualSmartPage = null;
     smartRevision++;
     pendingRefresh = null;
@@ -5625,14 +5246,14 @@
   window.addEventListener(
     "scroll",
     function (e) {
-      if (toolbar.hidden || !pendingSelection) return;
+      if (!toolbarTimer && !pendingSelection) return;
       var target = e.target;
       if (target === document || target === window) {
         hideToolbar();
         return;
       }
       if (!target || target.nodeType !== 1) return;
-      var anchor = pendingSelection.range.startContainer;
+      var anchor = pendingSelection ? pendingSelection.range.startContainer : window.getSelection().anchorNode;
       if (target === anchor || target.contains(anchor)) hideToolbar();
     },
     { capture: true, passive: true }

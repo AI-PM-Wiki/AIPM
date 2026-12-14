@@ -1,8 +1,121 @@
 import assert from 'node:assert/strict';
 import { readFile, writeFile } from 'node:fs/promises';
+import { waitForEditorLayout } from './editor_input_trace.mjs';
 
 const COMMENT = '这条本机评论用于检查编辑器、回复、可见范围和键盘操作。';
 const REPLY = '这条本机回复用于检查保存与刷新。';
+const NOTE = '先检索资料，再组织回答。';
+
+async function checkComposer(page, kind) {
+  const form = `form[data-editor="${kind}"]`;
+  assert.ok((await waitForEditorLayout(page, form + ' .aipm-anno__visbtn')).ready);
+  const state = await page.evaluate(selector => {
+    const editor = document.querySelector(selector);
+    const actions = editor.querySelector('.aipm-anno__actions');
+    const row = actions.getBoundingClientRect();
+    const buttons = [...actions.querySelectorAll('button')].filter(button => button.offsetWidth);
+    return {
+      height: editor.getBoundingClientRect().height,
+      fits: editor.scrollWidth <= editor.clientWidth + 1 &&
+        buttons.every(button => {
+          const rect = button.getBoundingClientRect();
+          return rect.width >= 44 && rect.height >= 44 &&
+            rect.left >= row.left - 6 && rect.right <= row.right + 1 &&
+            Math.abs(rect.top - buttons[0].getBoundingClientRect().top) < 1;
+        }),
+      marker: !!actions.querySelector('button[data-action="recolor"] svg'),
+      scope: !!actions.querySelector('.aipm-anno__visicon svg'),
+      quote: editor.querySelector('.aipm-anno__quote-ink')?.textContent,
+      blocked: editor.classList.contains('rr-block'),
+      extras: editor.querySelectorAll('.aipm-anno__swatch, .aipm-anno__badge, .aipm-anno__cavatar').length,
+    };
+  }, form);
+  assert.ok(state.fits && state.scope && state.blocked, JSON.stringify(state));
+  assert.equal(state.extras, 0);
+  assert.equal(state.marker, kind !== 'comment');
+  assert.equal(Boolean(state.quote), kind !== 'comment');
+  return state;
+}
+
+async function checkAnnotationEditor(page, name, capture) {
+  const create = 'form[data-editor="create"]';
+  const marker = create + ' .aipm-anno__dot';
+  const menu = create + ' .aipm-anno__pop:popover-open';
+  const text = await page.evaluate(() => {
+    const target = document.querySelector('.md-content__inner > p:nth-of-type(2) strong');
+    const range = document.createRange();
+    range.selectNodeContents(target);
+    const selection = getSelection();
+    selection.removeAllRanges();
+    selection.addRange(range);
+    return selection.toString();
+  });
+  await page.waitForSelector('.aipm-anno__tb-annotate', {state: 'visible'});
+  await page.click('.aipm-anno__tb-annotate');
+  await page.waitForSelector(create + ' textarea', {state: 'visible'});
+  const layout = await checkComposer(page, 'create');
+  assert.equal(layout.quote, text);
+  await capture(name + '-annotation');
+  await page.fill(create + ' textarea', NOTE.repeat(10));
+  assert.ok(await page.evaluate(height => document.querySelector('.aipm-anno__draft').offsetHeight > height, layout.height));
+  await page.fill(create + ' textarea', NOTE);
+  await page.click(marker);
+  await page.waitForSelector(menu, {state: 'visible'});
+  assert.ok(await page.evaluate(selector => {
+    const pop = document.querySelector(selector);
+    const rect = pop.getBoundingClientRect();
+    const panel = document.querySelector('.aipm-anno').getBoundingClientRect();
+    const card = pop.closest('.aipm-anno__draft').getBoundingClientRect();
+    return rect.left >= panel.left && rect.right <= panel.right && rect.top >= 0 && rect.bottom <= innerHeight &&
+      rect.top >= card.bottom + 4 &&
+      pop.querySelectorAll('button').length === 8 && pop.scrollWidth <= pop.clientWidth + 1;
+  }, menu));
+  await page.keyboard.press('ArrowDown');
+  assert.ok(await page.evaluate(() => document.activeElement.matches('.aipm-anno__swatch.is-active')));
+  await page.keyboard.press('Home');
+  await page.keyboard.press('ArrowRight');
+  assert.equal(await page.evaluate(() => document.activeElement.dataset.color), 'green');
+  await page.keyboard.press('ArrowUp');
+  assert.ok(await page.evaluate(() => document.activeElement.matches('.aipm-anno__tb-style.is-active')));
+  for (const [style, color] of [['underline', 'blue'], ['both', 'green']]) {
+    await page.click(menu + ` button[data-style="${style}"]`);
+    await page.click(menu + ` button[data-color="${color}"]`);
+    const preview = await page.evaluate(() => {
+      const card = document.querySelector('.aipm-anno__draft');
+      const ink = card.querySelector('.aipm-anno__quote-ink');
+      const css = getComputedStyle(ink);
+      return [ink.dataset.style, card.dataset.color, card.querySelector('textarea').value,
+        card.querySelector('button[aria-pressed="true"]').dataset.style,
+        card.querySelector('button[aria-current="true"]').dataset.color,
+        css.borderBottomColor !== 'rgba(0, 0, 0, 0)', css.backgroundColor !== 'rgba(0, 0, 0, 0)',
+        window.__aipmAnnoStore.localList(location.pathname).length];
+    });
+    assert.deepEqual(preview, [style, color, NOTE, style, color, true, style === 'both', 0]);
+  }
+  await capture(name + '-appearance');
+  await page.keyboard.press('Escape');
+  assert.ok(await page.evaluate(selector => document.activeElement.matches(selector), marker));
+  await page.click(create + ' button[type="submit"]');
+  await page.waitForSelector('.aipm-anno__item .aipm-anno__item-body', {state: 'visible'});
+  await page.click('.aipm-anno__item .aipm-anno__headtools > button[data-action="options"]');
+  await page.click('.aipm-anno__item button[data-action="edit"]');
+  await checkComposer(page, 'edit');
+  await page.click('form[data-editor="edit"] .aipm-anno__visbtn');
+  assert.equal(await page.evaluate(() => document.activeElement.dataset.vis), 'local');
+  await page.keyboard.press('ArrowUp');
+  assert.equal(await page.evaluate(() => document.activeElement.dataset.vis), 'private');
+  await page.keyboard.press('Escape');
+  assert.ok(await page.evaluate(() => document.activeElement.matches('.aipm-anno__visbtn[aria-expanded="false"]')));
+  await page.click('form[data-editor="edit"] .aipm-anno__dot');
+  await page.click('.aipm-anno__pop button[data-color="pink"]');
+  await page.click('form[data-editor="edit"] .aipm-anno__cancel');
+  await page.reload();
+  await page.waitForFunction(() => window.__aipmIntegrityReady && document.querySelector('mark.aipm-anno-mark'));
+  const [saved] = await page.evaluate(() => window.__aipmAnnoStore.localList(location.pathname));
+  assert.deepEqual([saved.body, saved.style, saved.color], [NOTE, 'both', 'green']);
+  await page.evaluate(id => window.__aipmAnnoStore.localRemove(location.pathname, id), saved.id);
+  return layout;
+}
 
 export async function checkEditorUi({ directory, taskSpace, spaceId, phase = 'after' }) {
   const config = JSON.parse(await readFile(`${directory}/runtime-config.json`, 'utf8'));
@@ -44,9 +157,12 @@ export async function checkEditorUi({ directory, taskSpace, spaceId, phase = 'af
         document.body.setAttribute('data-md-color-scheme',scheme);
       }, {scheme,body:COMMENT});
       await page.click('.aipm-anno-entry');
+      assert.ok((await waitForEditorLayout(page, '.aipm-anno__title')).ready);
       await page.click('.aipm-anno__title');
+      assert.ok((await waitForEditorLayout(page, '.aipm-anno__newbtn')).ready);
       await page.click('.aipm-anno__newbtn');
       await page.waitForSelector('form[data-editor="comment"] textarea', {state:'visible'});
+      if (phase === 'after') await checkComposer(page, 'comment');
       await page.click('form[data-editor="comment"] .aipm-anno__visbtn');
       await page.click('form[data-editor="comment"] button[data-vis="local"]');
       if(phase==='after') {
@@ -57,6 +173,7 @@ export async function checkEditorUi({ directory, taskSpace, spaceId, phase = 'af
         await capture(`${name}-comment-error`);
       }
       await page.fill('form[data-editor="comment"] textarea', COMMENT);
+      if (phase === 'after') assert.ok(await page.evaluate(() => document.querySelector('.aipm-anno__hint').hidden));
       await capture(`${name}-comment`);
       const comment=await editorState('form[data-editor="comment"]');
       if(phase==='after') {
@@ -82,6 +199,10 @@ export async function checkEditorUi({ directory, taskSpace, spaceId, phase = 'af
         await page.waitForFunction(body=>window.__aipmAnnoStore.localList(location.pathname).some(item=>item.replies?.some(reply=>reply.body===body)),REPLY,{timeout:5000});
         await page.click('.aipm-anno__comment .aipm-anno__headtools > button[data-action="options"]');
         await page.click('.aipm-anno__comment button[data-action="edit"]');
+        await page.fill('form[data-editor="comment"] textarea',' ');
+        await page.click('form[data-editor="comment"] button[type="submit"]');
+        await page.waitForSelector('form[data-editor="comment"] textarea[aria-invalid="true"]',{state:'visible'});
+        assert.equal(await page.evaluate(()=>window.__aipmAnnoStore.localList(location.pathname)[0].body),COMMENT);
         await page.fill('form[data-editor="comment"] textarea',COMMENT+'已完成编辑。');
         await page.click('form[data-editor="comment"] button[type="submit"]');
         await page.waitForFunction(body=>window.__aipmAnnoStore.localList(location.pathname).some(item=>item.body===body),COMMENT+'已完成编辑。',{timeout:5000});
@@ -92,8 +213,10 @@ export async function checkEditorUi({ directory, taskSpace, spaceId, phase = 'af
         assert.equal(saved[0].body,COMMENT+'已完成编辑。');
         assert.equal(saved[0].replies.length,1);
         assert.equal(saved[0].replies[0].body,REPLY);
-        cases.push({name,status:'pass',comment,reply,emptyRejected:true,keyboardSave:true,commentEditSaveRefresh:true,replySaveRefresh:true});
         await page.evaluate(id=>window.__aipmAnnoStore.localRemove(location.pathname,id),saved[0].id);
+        await page.evaluate(scheme => document.body.setAttribute('data-md-color-scheme', scheme), scheme);
+        const annotation = await checkAnnotationEditor(page, name, capture);
+        cases.push({name,status:'pass',comment,reply,annotation,emptyRejected:true,keyboardSave:true,commentEditSaveRefresh:true,replySaveRefresh:true});
       } else cases.push({name,status:'observed',comment});
     }
   }
