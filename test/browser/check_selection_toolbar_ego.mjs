@@ -52,6 +52,7 @@ export async function checkSelectionToolbar({ page, site }) {
       const buttons = [...bar.querySelectorAll('button')];
       return buttons.length === 12 && buttons.every(button => {
         const box = button.getBoundingClientRect();
+        if (button.parentElement === bar && (box.width < 44 || box.height < 44)) return false;
         return box.left >= 8 && box.right <= innerWidth - 8 && box.top >= top &&
           box.bottom <= innerHeight - 8 && button.contains(document.elementFromPoint(
             box.left + box.width / 2, box.top + box.height / 2));
