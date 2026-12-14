@@ -1342,7 +1342,7 @@
       { label: "全部折叠", folded: true }
     ].forEach(function (item) {
       all.appendChild(
-        moreButton("aipm-anno__replies-fold", item.label, 0, function () {
+        moreButton("aipm-anno__replies-fold", item.label, function () {
           foldAllComments(item.folded);
         })
       );
@@ -1463,20 +1463,6 @@
        重算一次,否则 peek 会停在上一轮的数值上。refreshPeek 内部对 data-snap 的
        存取在同一个任务里完成,浏览器只画一帧,不会闪。 */
     if (mode === "sheet") applyMetrics();
-
-    /* 「回复 @某人」点下去的那一下落在这儿:节点要等整棵列表建完才在文档里,
-       在上面边建边滚是滚不动的。与正文高亮点击走同一套「滚过去 + 闪一下」。 */
-    if (pendingFocus !== null) {
-      var target = els.list.querySelector('[data-reply-id="' + pendingFocus + '"]');
-      pendingFocus = null;
-      if (target) {
-        target.scrollIntoView({ block: "center", behavior: "smooth" });
-        target.classList.add("is-flash");
-        setTimeout(function () {
-          target.classList.remove("is-flash");
-        }, 900);
-      }
-    }
   }
 
   /* 外观、可见范围和更多操作共用浮层定位。 */
@@ -1631,47 +1617,11 @@
     current.focus({ preventScroll: true });
   }
 
-  /* ---------------------------------------------------------------
-     回复的账号信息、折叠与翻页
-     ---------------------------------------------------------------
-     一条热评底下挂着几十条回复时,列表不该被它一条占满 —— B 站与 YouTube 用的
-     是同一个办法:先露几条,剩下的折在一颗「展开」下面;顶层回复本身也翻页。
-     缩进只留一档(原始评论 → 回复 → 回复回复),再往里的那条改口称「回复 @某人」,
-     层次由文字说清,而不是由左边的空白说清(400px 宽的面板里,第二档缩进之后
-     正文只剩一条竖线)。
-
-     这一整套是**批注卡与评论卡共用**的:「收起回复」、逐层折叠、@ 拍平、翻页、
-     计数都长在 repliesBox 里,两边的层级不可能各漂一套。
-
-     **折叠是逐层独立的**:每个节点只管自己那几条直接子回复,一个楼层底下挂了
-     几十条、其中某一条底下又挂了几十条,两处各收各的 —— 一刀切在楼层上的话,
-     「这一层很多」与「那一层很多」只能一起收,想看其中一个就得把整层铺开。
-     开合态因此按 **节点 id** 记(楼层也就是个节点),不是按楼层记。
-
-     逐层折叠治的是「某一层特别宽」;**治不了「每一层都不少」** —— 每层露 3 条,
-     三层下去就是 1 + 3 + 9,再深一层又翻三倍。所以每个楼层另有一道总行数
-     上限(REPLY_ROWS_MAX),铺满了就折成一颗「本层还有 N 条回复」。两道各管一头:
-     前者管读起来顺不顺,后者管画出来的行数有没有底。
-
-     展开态存在 replyView 里,**不属于任何一次渲染** —— 面板每敲一个字就整个重建
-     一遍,状态要是记在节点上,刚展开的那几条会当场收回去。
-     */
+  /* 批注和评论共用回复列表。每条回复独立开合，一级回复和每组讨论分别分页。 */
   var REPLY_PREVIEW = 3;
-  /* 一个楼层一次最多铺多少行。取 20 是因为逐层折叠之后,一棵「每层都满 3 条」的树
-     到第二层是 1+3 = 4 行,到第三层是 13,再深一层就是 40 —— 上限正好卡在开始
-     不像话的那一档之前。 */
   var REPLY_ROWS_MAX = 20;
   var REPLY_PAGE = 20;
-  /**
-   * annoId -> { page: 1, open: { <replyId>: true }, closed: { <replyId>: true },
-   *             rows: { <floorId>: n }, unfolded: bool }
-   *
-   * open / closed 是一层的两个方向:open = 这一层全铺开(越过「先露三条」的预览),
-   * closed = 这一层一条不露。两个都没有 = 按默认来(先露 REPLY_PREVIEW 条)。
-   */
   var replyView = {};
-  /** 「回复 @某人」点下去要跳的那一条。跳转发生在 render 末尾 —— 节点那时才在文档里。 */
-  var pendingFocus = null;
 
   function replyViewOf(annoId) {
     var v = replyView[annoId];
@@ -1682,54 +1632,27 @@
     return v;
   }
 
-  /** 顶层的祖先 —— 这条回复挂在哪个楼层下。父级悬空时就是它自己。 */
-  function floorIdOf(byId, reply) {
-    var cur = reply;
-    var guard = 0;
-    while (cur && cur.parentId && byId[cur.parentId] && guard < 1000) {
-      cur = byId[cur.parentId];
-      guard++;
-    }
-    return cur ? cur.id : null;
-  }
-
-  /**
-   * 按当前的开合态,这个节点连它自己在内**本该**铺几行。与真实铺开的那一轮
-   * (paintReply)走的是同一条规则,只是不设上限 —— 两个数一减,就是被楼层总行数
-   * 上限截掉的那些,楼层末尾那颗「本层还有 N 条回复」据此报数。
-   *
-   * 只看真实存在的节点,所以这里是 O(这棵子树里真正有几条回复),不是按每层
-   * 乘 3 指数展开的。
-   */
+  /** 按对话顺序排列可见回复，父回复始终在自己的子回复前面。 */
   function plannedRows(childrenOf, openSet, closedSet, node) {
-    var kids = childrenOf[node.id] || [];
-    var n = 1;
-    for (var i = 0; i < limitOf(node, kids, openSet, closedSet); i++) {
-      n += plannedRows(childrenOf, openSet, closedSet, kids[i]);
+    var rows = [];
+    var stack = [node];
+    while (stack.length) {
+      var reply = stack.pop();
+      rows.push(reply);
+      var kids = childrenOf[reply.id] || [];
+      var limit = limitOf(reply, kids, openSet, closedSet);
+      for (var i = limit - 1; i >= 0; i--) stack.push(kids[i]);
     }
-    return n;
+    return rows;
   }
 
-  /**
-   * 这一层铺几条。三态:
-   *   closed        → 一条不露
-   *   open          → 全铺
-   *   都没有(默认) → 先露 REPLY_PREVIEW 条
-   *
-   * 默认态只对**第一层**(原始批注/评论 → 回复)有意义 —— 那一层是「这条下面有些
-   * 什么人在说话」,先露三条让人扫得动。再往里(回复 → 回复回复)那一层本来常常
-   * 只有一两条,「先露三条」在那儿等于没有折叠,所以它靠 closed 明确收放。
-   */
   function limitOf(node, kids, openSet, closedSet) {
     if (closedSet[node.id] === true) return 0;
     if (openSet[node.id] === true) return kids.length;
     return Math.min(REPLY_PREVIEW, kids.length);
   }
 
-  /**
-   * 从某个节点一路往上到楼层,把沿途每个节点都记进来(含它自己)。回复框与刚发出
-   * 的那条回复都要靠它:它们落在最里面,沿途任何一层收着都看不见。
-   */
+  /** 从当前回复向上查找到一级回复，返回沿途每条回复的 ID。 */
   function ancestorChain(byId, reply) {
     var chain = [];
     var cur = reply;
@@ -1742,70 +1665,23 @@
     return chain;
   }
 
-  /**
-   * 自己刚发的回复一定要看得见 —— 它要是落进一个收着的楼层、或落到还没翻到的那一页
-   * 里,发完就像没发出去。所以发之前先把落点放开。
-   *
-   * 落点拿**当前**数据算:父回复一定已经在本地(服务端只收已经存在的楼层),新回复
-   * 本身还没回来,但它在哪一层完全由父级决定。
-   */
-  function openReplyTarget(anno, parentId) {
-    var byId = {};
-    (anno.replies || []).forEach(function (r) {
-      byId[r.id] = r;
-    });
+  /** 成功写入后，按新回复的实际位置展开对话并翻页。 */
+  function openReplyTarget(anno, replyId) {
     var view = replyViewOf(anno.id);
-    /* 发回复同理:发完那次重渲染不能把新回复连同整块回复区一起折回去。 */
     view.folded = false;
-    if (parentId && byId[parentId]) {
-      /* 新回复恒挂在父级的**最后**,而父级那一层要是正收着(只露前几条),它正好
-         落在折叠外面 —— 所以沿途每一层都得放开,不只是楼层那一层。 */
-      ancestorChain(byId, byId[parentId]).forEach(function (id) {
-        view.open[id] = true;
-      });
-      return;
-    }
-    /* 回的是这条批注自己 → 新回复是一条新的顶层楼层,排在最后一条之后。它落在
-       第几页现在就能算出来:现有的顶层楼层数就是它的下标。 */
-    var floors = 0;
-    (anno.replies || []).forEach(function (r) {
-      if (!(r.parentId && byId[r.parentId])) floors++;
-    });
-    view.page = Math.max(view.page, Math.floor(floors / REPLY_PAGE) + 1);
+    view.revealId = replyId;
   }
 
-  /**
-   * 跳到被回复的那一条。滚动落在 render 的末尾 —— 这儿建出来的节点那时才在文档里。
-   *
-   * 放开楼层、翻到它那一页这两步其实**够不着**:@ 那一行与它指的那一条在同一个
-   * 楼层里,而父级在 DFS 里恒排在子级之前,所以父级露得出来时子级一定也露着 ——
-   * 能点到那颗 @,就说明目标已经画在屏幕上了。留着是因为这两条是从「折叠规则」
-   * 推出来的,规则哪天改了(比如折叠改成按热度挑几条),跳转不该跟着坏在一处
-   * 没人会想到的地方。
-   */
-  function jumpToReply(anno, replyId) {
-    var view = replyViewOf(anno.id);
-    var byId = {};
-    var floorless = [];
-    (anno.replies || []).forEach(function (r) {
-      byId[r.id] = r;
+  function jumpToReply(target) {
+    target.focus({ preventScroll: true });
+    target.scrollIntoView({
+      block: "center",
+      behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "instant" : "smooth"
     });
-    (anno.replies || []).forEach(function (r) {
-      /* 顶层 = 没有父级,或父级已经找不到(悬空 parentId)。与 repliesBox 同一套判定。 */
-      if (!(r.parentId && byId[r.parentId])) floorless.push(r);
-    });
-    var target = byId[replyId];
-    if (!target) return;
-    var floor = floorIdOf(byId, target);
-    if (floor) {
-      view.open[floor] = true;
-      floorless.forEach(function (f, i) {
-        if (f.id !== floor) return;
-        view.page = Math.max(view.page, Math.floor(i / REPLY_PAGE) + 1);
-      });
-    }
-    pendingFocus = replyId;
-    render();
+    target.classList.add("is-flash");
+    setTimeout(function () {
+      target.classList.remove("is-flash");
+    }, 900);
   }
 
   /** 回复标题：头像、GitHub 登录 ID、作者标识和时间。 */
@@ -1864,62 +1740,37 @@
     return head;
   }
 
-  /**
-   * 回复的正文。缩进到顶之后(`parent` 非空)在最前面补一句「回复 @某人」——
-   * B 站与 YouTube 都是这个写法:层次说在正文里,不再往右缩。那颗 @ 可点,
-   * 点了跳到被回复的那一条;高楼里「他到底在回谁」因此不用靠猜。
-   */
-  function replyBody(anno, reply, parent) {
+  /** @ 只用于定位当前卡片里的直接父回复，正文保持原样。 */
+  function replyBody(reply, parent) {
     var p = document.createElement("p");
     p.className = "aipm-anno__reply-body";
     if (parent) {
       var at = document.createElement("button");
       at.type = "button";
       at.className = "aipm-anno__reply-at";
-      at.textContent = "回复 @" + loginOf(displayAuthor(parent.author));
-      at.title = "跳到这条回复";
+      at.textContent = "@" + loginOf(displayAuthor(parent.author));
+      at.title = "查看原回复";
+      at.setAttribute("aria-label", "查看 " + at.textContent + " 的原回复");
       at.addEventListener("click", function () {
-        jumpToReply(anno, reply.parentId);
+        var box = at.closest(".aipm-anno__replies");
+        jumpToReply(box.querySelector('[data-reply-id="' + CSS.escape(parent.id) + '"]'));
       });
-      p.appendChild(at);
-      /* 登录 ID 与正文用全角冒号分隔。 */
-      p.appendChild(document.createTextNode("："));
+      p.append(at, " ");
     }
     p.appendChild(document.createTextNode(reply.body));
     return p;
   }
 
-  /**
-   * 各处「还能展开」共用的那颗按钮。`depth` 是它将要展开的那一层 —— 按钮自己缩进
-   * 到那一层的宽度上,读者才知道按下去多出来的是谁的回复(逐层折叠之后,同一屏上
-   * 可能有好几颗,不缩进就分不清哪颗管哪条)。
-   */
-  function moreButton(className, label, depth, onClick) {
+  function moreButton(className, label, onClick) {
     var b = document.createElement("button");
     b.type = "button";
     b.className = className;
     b.textContent = label;
-    /* 缩进由调用方按 repliesBox 的 MAX_DEPTH 计算。 */
-    if (depth > 0) b.setAttribute("data-depth", String(depth));
     b.addEventListener("click", onClick);
     return b;
   }
 
-  /**
-   * 回复区。批注卡与评论卡共用 —— 「回复」这件事两边长得一样,没理由两套。
-   * 没有回复时返回 null。
-   *
-   * 卡片级开合由两个开关决定:
-   *   `opts.cardFold` = 这张卡**能**把整块回复区收起来(两张卡都传);
-   *   `opts.folded`   = 默认就收着(只有批注卡传)。
-   *
-   * 批注卡默认收起:批注模式是拿来扫读正文里那些标记的,一屏十几条,每条都摊开
-   * 几十行回复就没法扫了。评论卡默认展开 —— 去评论面板就是来看对话的,再折一道
-   * 只是多一次点击;但「全部折叠」那颗全局按钮要靠它才收得动。
-   *
-   * 收起来那一版只挂一颗「展开 N 条回复」;摊开之后仍旧走下面那整套(逐层折叠、
-   * @ 拍平、楼层上限、翻页),末尾再留一条回去的路。
-   */
+  /** 批注卡默认收起回复，评论卡默认展开。整张卡片和每条回复独立保存开合状态。 */
   function repliesBox(anno, opts) {
     var replies = anno.replies || [];
     var replyingHere =
@@ -1936,7 +1787,7 @@
       var wrap = document.createElement("div");
       wrap.className = "aipm-anno__replies-foldwrap";
       wrap.appendChild(
-        moreButton("aipm-anno__replies-fold", "展开 " + replies.length + " 条回复", 0, function () {
+        moreButton("aipm-anno__replies-fold", "展开 " + replies.length + " 条回复", function () {
           card.folded = false;
           render();
         })
@@ -1950,41 +1801,34 @@
       replies.forEach(function (r) {
         byId[r.id] = r;
       });
-      /* 楼层先按「谁回了谁」挂成一棵树,再顺着树铺开 —— 不是照收到的顺序平铺。
-         平铺时后写的那条总排在最后:回第一层的那条会落在「顶层第二条」底下、
-         缩进还是一层,读起来就是「回的是顶层第二条」—— 回复挂到了不是它回的那条
-         名下。回复挨着它回的那条站,缩进才说明得了问题。
-         父回复被删之后 parentId 会悬空,那种按顶层渲染(缩进到看不见的层级里更糟)。
-         父级恒在子级之前(服务端只收已经存在的楼层),所以这棵树不会有环。 */
+      /* 父回复被删除后，其直接回复作为一级回复显示。 */
       var childrenOf = {};
       replies.forEach(function (r) {
         var parent = r.parentId && byId[r.parentId] ? r.parentId : "";
         if (!childrenOf[parent]) childrenOf[parent] = [];
         childrenOf[parent].push(r);
       });
-      /* 缩进只留**一档**:原始评论 → 回复 → 回复回复。再深的那一层不再往右缩,
-         改由正文开头那句「回复 @某人」说清层次 —— 400px 宽的面板里,第二档缩进
-         之后正文就只剩一条竖线,而楼中楼之间的回复本来也不该再开一层。 */
-      var MAX_DEPTH = 1;
-
       var view = replyViewOf(anno.id);
       var floors = childrenOf[""] || [];
-      /* 正在回复的那一条必须看得见:它在哪一页就翻到哪一页,缩在哪个收着的楼层里
-         就把它展开。写的时候看不见自己回的是谁,这个输入框就没有出口。 */
-      var openSet = {};
-      Object.keys(view.open).forEach(function (id) {
-        if (view.open[id]) openSet[id] = true;
-      });
-      var closedSet = {};
-      Object.keys(view.closed).forEach(function (id) {
-        if (view.closed[id]) closedSet[id] = true;
-      });
-      /* 逐层折叠之后,要让某一条看得见就得把它**沿途每一层**都放开 —— 只放开楼层
-         不够,中间任何一层收着,它就还是画不出来。编辑器与 @ 跳转都走这一条。 */
+      var saved = byId[view.revealId];
+      if (saved) {
+        var path = ancestorChain(byId, saved);
+        path.slice(1).forEach(function (id) {
+          view.open[id] = true;
+          delete view.closed[id];
+        });
+        var index = floors.indexOf(byId[path[path.length - 1]]);
+        view.page = Math.max(view.page, Math.floor(index / REPLY_PAGE) + 1);
+        delete view.revealId;
+      }
+
+      /* 写回复时保持目标可见。取消编辑后恢复原来的开合状态。 */
+      var openSet = Object.assign({}, view.open);
+      var closedSet = Object.assign({}, view.closed);
       var editorChain = replyingHere && replyParent ? ancestorChain(byId, byId[replyParent]) : [];
-      editorChain.forEach(function (id) {
+      editorChain.slice(1).forEach(function (id) {
         openSet[id] = true;
-        delete closedSet[id]; // 收着的层要放开,不能同时又收着
+        delete closedSet[id];
       });
       var editorFloor = editorChain.length > 0 ? editorChain[editorChain.length - 1] : null;
       var page = view.page;
@@ -2004,105 +1848,60 @@
         box.appendChild(count);
       }
 
-      /* budget = 这个楼层还剩几行可铺(见 REPLY_ROWS_MAX)。返回这一趟真正铺了几行
-         —— 含它自己,楼层末尾拿它跟 plannedRows 一比就知道被截掉了多少。 */
-      var paintReply = function (r, depth, budget) {
-        /* 一行都铺不出来了就回头,调用方据此停手 —— 检查放在入口而不是循环里,
-           这样「还剩几行」与实际铺出来的行数永远对得上。 */
-        if (budget.left <= 0) return 0;
-        budget.left--;
-        var rows = 1;
-
-        var line = document.createElement("div");
-        line.className = "aipm-anno__reply";
-        line.setAttribute("data-reply-id", r.id);
-        if (depth > 0) line.setAttribute("data-depth", String(Math.min(depth, MAX_DEPTH)));
-
-        /* 回复排成「头一行 + 正文」两段,而不是**作者**正文一串连排:操作按钮
-           挂在这条回复自己的头一行右端,位置就固定了 —— 连排时它们跟在正文尾巴
-           后面,每条回复的按钮都落在不同的横坐标上,越读越散。这也正是批注卡
-           自己的排法(左边是谁、右边是能对它做的事)。 */
-        line.appendChild(replyHead(anno, r));
-        /* 缩进已经到顶、这条却又是在回某一条 —— 层次改由正文里那句「回复 @某人」
-           说清。父级悬空时 parent 取不到,那就不说(它按顶层渲染)。 */
-        var over = depth > MAX_DEPTH && r.parentId ? byId[r.parentId] : null;
-        line.appendChild(replyBody(anno, r, over || null));
-
-        box.appendChild(line);
-        /* 这一层自己收自己的(三态见 limitOf)。它与楼层那道总行数上限是两回事
-           —— 前者说不清「还有几条」的时候,后者兜底。
-
-           「收起」只挂在缩进的最深一档(`MAX_DEPTH`)上,也就是槽位里那一层
-           「回复」:它收的是自己那串「回复回复」。更深的不挂 —— 缩进到顶之后
-           它们的子回复跟它们铺在同一个档位上,每层各挂一颗,读者看到的就是三四颗
-           一模一样的「收起回复」摞在一起,而且收的深度各不相同,点哪颗全靠猜。
-           一档一颗还保证了相邻两颗之间必定隔着别的行,不会再连成一片。 */
-        var kids = childrenOf[r.id] || [];
-        var open = openSet[r.id] === true;
-        var closed = closedSet[r.id] === true;
-        var limit = limitOf(r, kids, openSet, closedSet);
-        var sweepable = depth === MAX_DEPTH && kids.length > 0;
-        var painted = 0;
-        for (var i = 0; i < kids.length && painted < limit; i++) {
-          var got = paintReply(kids[i], depth + 1, budget);
-          if (got === 0) break;
-          painted++;
-          rows += got;
-        }
-        /* 「还剩几条」只有把这一层数完了才敢报。被楼层总额截断时这一层的开合不挂:
-           那一刻「还剩几条」是总额说了算,挂在这儿会报一个只数了本层的数,点下去
-           也补不齐(补得齐的那颗在楼层末尾)。 */
-        if (painted >= limit) {
-          var rest = closed || open ? 0 : kids.length - painted;
-          var label = null;
-          var foldTo = null;
-          if (closed) {
-            label = "展开 " + kids.length + " 条回复";
-            foldTo = "open";
-          } else if (rest > 0) {
-            label = "展开剩余 " + rest + " 条回复";
-            foldTo = "open";
-          } else if (sweepable) {
-            /* 全铺着、还有子回复可收 —— 挂一颗「收起」。最深那一档里常常只有一
-               两条,「先露三条」的预览在那儿等于没有折叠,不挂这颗就根本收不掉。
-               槽位里那一层自己不挂 —— 它那三条预览是有用的,不该再多一颗按钮。
-
-               上面「还剩几条」那一支不看 depth:铺不下的回复再不给颗按钮,它们就
-               永远露不出来了,那一支必须到处都能挂。 */
-            label = "收起回复";
-            foldTo = "closed";
-          }
-          if (label !== null) {
-            box.appendChild(
-              moreButton(
-                "aipm-anno__reply-more",
-                label,
-                /* 缩进到它将要开合的那一层的**实际**档位上 —— 深过封顶的那几层
-                   是平铺的,按钮要是还按 depth + 1 缩,就会飘在它露出的那几条右边。 */
-                Math.min(depth + 1, MAX_DEPTH),
-                (function (node, how) {
-                  return function () {
-                    view.open[node.id] = how === "open";
-                    view.closed[node.id] = how === "closed";
-                    render();
-                  };
-                })(r, foldTo)
-              )
-            );
-          }
-        }
-        return rows;
-      };
-
       shownFloors.forEach(function (floor) {
-        /* 逐层折叠之后「本该铺几行」与「真的铺了几行」一比,差出来的就是被楼层总
-           行数截掉的那些。这道上限自己是可以顶开的:点一次多给一页。 */
+        var rows = plannedRows(childrenOf, openSet, closedSet, floor);
         var cap = view.rows[floor.id] || REPLY_ROWS_MAX;
-        var paintedRows = paintReply(floor, 0, { left: cap });
-        var cut = plannedRows(childrenOf, openSet, closedSet, floor) - paintedRows;
+        if (saved && rows.indexOf(saved) >= cap) {
+          cap = (Math.floor(rows.indexOf(saved) / REPLY_ROWS_MAX) + 1) * REPLY_ROWS_MAX;
+          view.rows[floor.id] = cap;
+        }
+        if (floor.id === editorFloor) cap = Math.max(cap, rows.indexOf(byId[replyParent]) + 1);
+        var visible = new Set(rows.slice(0, cap));
+        visible.forEach(function (r) {
+          var line = document.createElement("div");
+          line.className = "aipm-anno__reply";
+          line.setAttribute("data-reply-id", r.id);
+          line.tabIndex = -1;
+          line.appendChild(replyHead(anno, r));
+          line.appendChild(replyBody(r, byId[r.parentId]));
+          box.appendChild(line);
+
+          var kids = childrenOf[r.id];
+          if (!kids) return;
+          var shown = kids.filter(function (kid) { return visible.has(kid); }).length;
+          var expanded = shown > 0;
+          function setExpanded(expand) {
+            view.open[r.id] = expand;
+            view.closed[r.id] = !expand;
+            if (expand && rows.length >= cap) view.rows[floor.id] = cap + REPLY_ROWS_MAX;
+            render();
+            var selector = '[data-anno-id="' + CSS.escape(anno.id) + '"] [data-reply-id="' +
+              CSS.escape(r.id) + '"] > .aipm-anno__reply-more';
+            els.list.querySelector(selector).focus({ preventScroll: true });
+          }
+
+          var label = expanded ? "收起 " + shown + " 条回复" : "展开 " + kids.length + " 条回复";
+          var toggle = moreButton("aipm-anno__reply-more", label, function () {
+            setExpanded(!expanded);
+          });
+          toggle.setAttribute("aria-expanded", String(expanded));
+          toggle.insertAdjacentHTML("beforeend", ICON.chevron);
+          if (editorChain.indexOf(r.id) > 0) {
+            toggle.disabled = true;
+            toggle.title = "正在回复这组讨论";
+          }
+          line.appendChild(toggle);
+          if (expanded && shown === REPLY_PREVIEW && !openSet[r.id] && kids.length > shown) {
+            line.appendChild(moreButton("aipm-anno__replies-more",
+              "展开剩余 " + (kids.length - shown) + " 条", function () {
+                setExpanded(true);
+              }));
+          }
+        });
+        var cut = rows.length - visible.size;
         if (cut > 0) {
           box.appendChild(
-            moreButton("aipm-anno__replies-more", "本层还有 " + cut + " 条回复", 0, function () {
+            moreButton("aipm-anno__replies-more", "本层还有 " + cut + " 条回复", function () {
               view.rows[floor.id] = cap + REPLY_ROWS_MAX;
               render();
             })
@@ -2114,7 +1913,7 @@
       var restFloors = floors.length - shownFloors.length;
       if (restFloors > 0) {
         box.appendChild(
-          moreButton("aipm-anno__replies-more", "展开更多回复(" + restFloors + " 条)", 0, function () {
+          moreButton("aipm-anno__replies-more", "展开更多回复(" + restFloors + " 条)", function () {
             view.page = page + 1;
             render();
           })
@@ -2124,7 +1923,7 @@
          从此一直摊着,「全部折叠」也就无从收起单张卡。 */
       if (cardFold) {
         box.appendChild(
-          moreButton("aipm-anno__replies-fold", "收起全部回复", 0, function () {
+          moreButton("aipm-anno__replies-fold", "收起全部回复", function () {
             card.folded = true;
             render();
           })
@@ -4077,8 +3876,6 @@
    * 本机批注的回复只落 localStorage。
    */
   function postReply(anno, body, parentId) {
-    /* 先放开落点再发:发完的那次重渲染才不会把新回复自己藏起来。 */
-    openReplyTarget(anno, parentId);
     if (isLocal(anno)) {
       var replies = (anno.replies || []).slice();
       var now = new Date().toISOString();
@@ -4092,6 +3889,7 @@
       if (parentId) reply.parentId = parentId;
       replies.push(reply);
       store.localUpdate(anno.page, anno.id, { replies: replies });
+      openReplyTarget(anno, reply.id);
       refreshLocal();
       return Promise.resolve(true);
     }
@@ -4121,6 +3919,8 @@
           setHint("回复失败:" + ((res.body && res.body.message) || res.status));
           return false;
         }
+        var saved = res.body.annotation.replies;
+        openReplyTarget(anno, saved[saved.length - 1].id);
         invalidate();
         return ensureAnnotationsLoaded().then(function () {
           return true;

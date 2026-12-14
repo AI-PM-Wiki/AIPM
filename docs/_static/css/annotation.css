@@ -1151,11 +1151,7 @@ button.aipm-anno__vischip:focus-visible {
   padding-top: .2rem;
   border-top: 1px solid var(--aipm-anno-divider);
 }
-/* 左边那条灰条归**每一条**回复自己。它以前长在整段回复上:从「共 N 条回复」
-   一路拉到最底下,是一根不断的线,一层楼里几条回复看着像一整块。挂到条目上之后,
-   条与条之间随条目间距自然断开(下一条 .3rem 的上下边距),一层里有几条一眼数得清。
-   缩进一档的那几条回复本来就是这么长的(见 .aipm-anno__reply[data-depth]),现在
-   两层一个样。 */
+/* 所有回复共用同一条左边线位置。 */
 .aipm-anno__reply {
   margin: .3rem 0;
   padding-left: .5rem;
@@ -1193,12 +1189,6 @@ button.aipm-anno__vischip:focus-visible {
   line-height: 1.65;
   white-space: pre-wrap;
 }
-/* 回复缩进**一档**就到头:原始评论 → 回复 → 回复回复。再深的那一层不再往右缩
-   (400px 宽的面板里,第二档之后正文只剩一条竖线),改由正文开头那句「回复 @某人」
-   说清层次。脚本那边同样只封一档(MAX_DEPTH)。 */
-.aipm-anno__reply[data-depth] {
-  margin-left: calc(var(--aipm-anno-thread-inset) + .7rem);
-}
 /* 回复的操作链。触屏没有 hover,所以它一直看得见 —— 靠一档浅灰压住存在感,
    不再用 opacity 藏一半(那会让浅灰变到几乎看不见,点也点不准)。 */
 .aipm-anno__reply-tools {
@@ -1233,18 +1223,34 @@ button.aipm-anno__vischip:focus-visible {
   text-align: left;
   cursor: pointer;
 }
-/* 每层各有一颗开合 —— 一屏上可能同时有好几颗,缩进到它将要展开的那一层上,
-   读者才分得清哪颗管哪条(不缩进的话全挤在同一个横坐标上)。档位与回复的缩进
-   一致,对齐到它下面那几条回复的左沿。 */
-.aipm-anno__reply-more[data-depth] {
-  margin-left: calc(var(--aipm-anno-thread-inset) + .7rem);
-}
-/* 整段末尾那颗「本层还有 N 条回复」与「下一页」都不属于任何一层,不缩进;
-   与上面那层楼之间留一道缝,免得读成楼里的最后一条。 */
 .aipm-anno__replies-more {
   margin-top: .45rem;
 }
-.aipm-anno__reply-more:hover,
+.aipm-anno__reply-more,
+.aipm-anno__reply > .aipm-anno__replies-more {
+  display: inline-flex;
+  align-items: center;
+  gap: .16rem;
+  margin-block: .05rem 0;
+  min-height: 1.55rem;
+  font-size: .65rem;
+}
+.aipm-anno__reply-more svg {
+  width: .75rem;
+  height: .75rem;
+}
+.aipm-anno__reply-more[aria-expanded="true"] {
+  color: var(--md-default-fg-color--light);
+}
+.aipm-anno__reply-more[aria-expanded="true"] svg {
+  transform: rotate(180deg);
+}
+.aipm-anno__reply-more:disabled {
+  cursor: default;
+}
+.aipm-anno__reply-more:enabled:hover {
+  color: var(--aipm-anno-accent);
+}
 .aipm-anno__replies-more:hover,
 .aipm-anno__replies-fold:hover {
   text-decoration: underline;
@@ -1255,15 +1261,17 @@ button.aipm-anno__vischip:focus-visible {
   outline: 2px solid var(--md-accent-fg-color);
   outline-offset: 2px;
 }
-/* 正文开头那句「回复 @某人」。缩进到顶之后由它来说层次,并且可点 —— 点一下跳到
-   被回复的那一条。它长得像链接,但不是 <a>:它不导航到任何地址,只是个跳转动作。 */
+/* @用户名与正文同一基线，长用户名在卡片内换行。 */
 .aipm-anno__reply-at {
+  max-width: 100%;
   padding: 0;
   border: 0;
-  color: var(--md-accent-fg-color);
+  color: var(--aipm-anno-accent);
   background: transparent;
-  font-family: inherit;
-  font-size: inherit;
+  font: inherit;
+  text-align: left;
+  overflow-wrap: anywhere;
+  white-space: normal;
   cursor: pointer;
 }
 .aipm-anno__reply-at:hover {
@@ -1277,10 +1285,10 @@ button.aipm-anno__vischip:focus-visible {
 .aipm-anno__replies-fold {
   font-weight: 600;
 }
-/* 「回复 @某人」跳过来的那一下,与点击正文高亮后的反馈同款。 */
 .aipm-anno__reply.is-flash {
   border-radius: .2rem;
-  background: var(--md-default-fg-color--lightest);
+  border-left-color: var(--aipm-anno-accent);
+  background: var(--aipm-anno-tint);
 }
 /* 回复区域在卡片底部保持独立的留白和背景。 */
 .aipm-anno__replybox {

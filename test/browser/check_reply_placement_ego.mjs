@@ -12,6 +12,7 @@ export async function checkReplyPlacement({ directory, taskSpace, spaceId }) {
   const form = 'form[data-editor="reply"]';
   const menu = '.aipm-anno__toolmenu:popover-open';
   const results = [];
+  const threads = [];
   async function ready() {
     await page.waitForFunction(() => window.__aipmIntegrityReady === true && window.__aipmAnno);
   }
@@ -86,12 +87,93 @@ export async function checkReplyPlacement({ directory, taskSpace, spaceId }) {
     assert.ok(state.buttons.every(button => button.height >= 44 && button.contained));
     return state;
   }
+  async function checkThread(card, { first, later, nested, deepest, sibling, child }, saveReply) {
+    const row = reply => `${card} [data-reply-id="${reply.id}"]`;
+    const toggle = reply => `${row(reply)} > button.aipm-anno__reply-more[aria-expanded]`;
+    const all = [first, nested, deepest, sibling, child, later];
+    const parents = [first, nested, sibling];
+    async function checkRows(visible, collapsed = []) {
+      const rows = await page.evaluate(card => {
+        const box = document.querySelector(card + ' .aipm-anno__replies');
+        const list = box.closest('.aipm-anno__list');
+        const bounds = list.getBoundingClientRect();
+        return [...box.querySelectorAll('[data-reply-id]')].filter(node => node.getClientRects().length)
+          .map(node => {
+            const body = node.querySelector('.aipm-anno__reply-body');
+            const rect = node.getBoundingClientRect();
+            const bodyRect = body.getBoundingClientRect();
+            const button = node.querySelector(':scope > button.aipm-anno__reply-more');
+            return {
+              id: node.dataset.replyId, direct: node.parentElement === box,
+              left: rect.left, bodyLeft: bodyRect.left, bodyHeight: bodyRect.height,
+              lineHeight: parseFloat(getComputedStyle(body).lineHeight),
+              fits: rect.left >= bounds.left && rect.right <= bounds.right + 1 &&
+                [list, node, body].every(el => el.scrollWidth <= el.clientWidth + 1),
+              mention: body.querySelector('.aipm-anno__reply-at')?.textContent ?? null,
+              controls: node.querySelectorAll('.aipm-anno__reply-more').length,
+              expanded: button?.getAttribute('aria-expanded') ?? null,
+            };
+          });
+      }, card);
+      assert.deepEqual(rows.map(r => r.id), visible.map(r => r.id));
+      for (const [index, state] of rows.entries()) {
+        const reply = visible[index];
+        const parent = visible.find(candidate => candidate.id === reply.parentId);
+        assert.ok(state.direct && state.fits, JSON.stringify(state));
+        assert.ok(Math.abs(state.left - rows[0].left) < 1 && Math.abs(state.bodyLeft - rows[0].bodyLeft) < 1,
+          JSON.stringify(rows));
+        assert.equal(state.mention, parent ? '@' + parent.author.login : null);
+        assert.equal(state.controls, parents.includes(reply) ? 1 : 0);
+        assert.equal(state.expanded, parents.includes(reply) ? String(!collapsed.includes(reply)) : null);
+      }
+      return rows;
+    }
+    await stable();
+    assert.equal(await page.evaluate(() => innerWidth), 320);
+    const rows = await checkRows(all);
+    const long = rows.find(r => r.id === child.id);
+    assert.ok(long.bodyHeight >= 2 * long.lineHeight);
+    await page.press(toggle(nested), 'Enter');
+    await checkRows([first, nested, sibling, child, later], [nested]);
+    await page.click(toggle(first));
+    await checkRows([first, later], [first]);
+    await page.click(toggle(first));
+    await checkRows([first, nested, sibling, child, later], [nested]);
+    await page.click(toggle(sibling));
+    await checkRows([first, nested, sibling, later], [nested, sibling]);
+    await page.press(toggle(nested), 'Space');
+    await checkRows([first, nested, deepest, sibling, later], [sibling]);
+    await page.click(toggle(sibling));
+    await checkRows(all);
+    for (const [reply, parent] of [[nested, first], [deepest, nested]]) {
+      const at = row(reply) + ' .aipm-anno__reply-at';
+      if (reply === nested) await page.click(at);
+      else await page.press(at, 'Enter');
+      await page.waitForSelector(row(parent) + '.is-flash', { state: 'visible' });
+      await page.waitForSelector(row(parent) + '.is-flash', { state: 'hidden' });
+    }
+    await page.click(toggle(nested));
+    await checkRows([first, nested, sibling, child, later], [nested]);
+    const added = await saveReply('补充一条检索结果。', nested);
+    await checkRows([first, nested, deepest, added, sibling, child, later]);
+    const content = await page.evaluate(selector =>
+      document.querySelector(selector + ' .aipm-anno__reply-body').innerText, row(added));
+    assert.ok(content.includes(added.body));
+    await page.click(row(sibling) + ' .aipm-anno__reply-tools > button[data-action="options"]');
+    await clickMenuItem('delete-reply');
+    await page.click('.aipm-anno__delete-confirm');
+    await page.waitForSelector(row(sibling), { state: 'hidden' });
+    const afterDelete = await checkRows([first, nested, deepest, added, later, child]);
+    await page.click(toggle(first));
+    await checkRows([first, later, child], [first]);
+    return { rows, afterDelete };
+  }
   for (const kind of ['annotation', 'comment']) {
-    for (const visibility of ['local', 'public']) {
+    for (const visibility of ['local', 'public', 'private']) {
       await page.cdp('Emulation.setDeviceMetricsOverride', { width: 1280, height: 900, deviceScaleFactor: 1, mobile: false });
       await page.goto(`${config.site}/ai/rag/`);
       await ready();
-      if (visibility === 'public') {
+      if (visibility !== 'local') {
         await page.evaluate(async annotation => {
           const response = await fetch(`${annotation}/api/auth/dev`, {
             method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}',
@@ -132,6 +214,15 @@ export async function checkReplyPlacement({ directory, taskSpace, spaceId }) {
       async function readRecord() {
         if (visibility === 'local') {
           return page.evaluate(body => window.__aipmAnnoStore.localList(location.pathname).find(record => record.body === body), body);
+        }
+        if (visibility === 'private') {
+          return page.evaluate(async body => {
+            const result = await window.__aipmAnnoStore.request(
+              '/api/annotations?page=' + encodeURIComponent(location.pathname) + '&scope=mine',
+              { token: window.__aipmAnnoAuth.token() });
+            if (!result.ok) throw new Error('Private annotation lookup failed: ' + result.status);
+            return result.body.annotations.find(item => item.visibility === 'private' && item.body === body);
+          }, body);
         }
         const response = await fetch(`${config.annotation}/api/annotations?page=%2Fai%2Frag%2F&scope=public`);
         assert.equal(response.ok, true);
@@ -188,20 +279,26 @@ export async function checkReplyPlacement({ directory, taskSpace, spaceId }) {
         }
       }
       const deepest = await saveReply(`${body} 最后回复`, nested);
+      const sibling = await saveReply(`${body} 同级回复`, first);
+      const child = await saveReply('检索结果的来源标识 ' + 'SearchResultReference'.repeat(4), sibling);
+      const thread = await checkThread(card, { first, later, nested, deepest, sibling, child }, saveReply);
+      threads.push({ kind, visibility, width: 320, ...thread });
       await page.reload();
       await ready();
       await openPanel(kind);
       record = await readRecord();
       assert.equal(record.replies.find(reply => reply.id === deepest.id).parentId, nested.id);
+      assert.ok(!record.replies.some(reply => reply.id === sibling.id));
+      assert.equal(record.replies.find(reply => reply.id === child.id).body, child.body);
       await reply(first);
       await page.click(`${form} .aipm-anno__cancel`);
       await page.click(rootTrigger);
       await clickMenuItem('delete');
       await page.click('.aipm-anno__delete-confirm');
       await page.waitForSelector(card, { state: 'hidden' });
-      await writeFile(`${directory}/reply-placement-results.json`, JSON.stringify({ spaceId: task.spaceId, results }, null, 2));
+      await writeFile(`${directory}/reply-placement-results.json`, JSON.stringify({ spaceId: task.spaceId, results, threads }, null, 2));
       console.log({ kind, visibility, status: 'passed' });
     }
   }
-  return { spaceId: task.spaceId, results };
+  return { spaceId: task.spaceId, results, threads };
 }

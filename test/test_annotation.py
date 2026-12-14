@@ -1730,12 +1730,7 @@ class TestUiRoundFive(unittest.TestCase):
 
 
 class TestReplyThreadFollowsItsParent(unittest.TestCase):
-    """楼层按「谁回了谁」排,不是照收到的顺序平铺。
-
-    平铺时后写的那条总落在最末尾:回第一层的那条会排在「顶层第二条」底下,缩进
-    还是一层 —— 读起来就是「回的是顶层第二条」,回复挂到了不是它回的那条名下。
-    回复挨着它回的那条站,缩进才说明得了问题。
-    """
+    """回复按照讨论关系排列，删除父回复后保留后续对话。"""
 
     @classmethod
     def setUpClass(cls):
@@ -1745,15 +1740,13 @@ class TestReplyThreadFollowsItsParent(unittest.TestCase):
 
     def test_replies_are_walked_as_a_tree(self):
         box = self.box
-        self.assertIn("childrenOf", box)
-        self.assertIn("paintReply", box)
-        # 子回复紧跟在父回复后面铺开(第三个参数是这个楼层还剩几行可铺)
-        self.assertIn("paintReply(kids[i], depth + 1, budget)", box)
-        # 顶层:没有父级的、以及父级已经找不到的(悬空 parentId),都从同一个桶里出来
+        rows = _block(self.js, "function plannedRows(")
+        self.assertIn("stack.pop()", rows)
+        self.assertIn("rows.push(reply)", rows)
+        self.assertIn("for (var i = limit - 1; i >= 0; i--) stack.push(kids[i]);", rows)
+        self.assertIn("plannedRows(childrenOf, openSet, closedSet, floor)", box)
         self.assertIn('byId[r.parentId] ? r.parentId : ""', box)
         self.assertIn('childrenOf[""]', box)
-        # 平铺那条老路(照数组顺序 forEach,深度事后另算)整个撤掉
-        self.assertNotIn("depthOf(", box)
 
     def test_editor_is_last_in_both_card_layouts(self):
         for signature in ("function renderItem(anno, isOrphan)", "function renderCommentItem(anno)"):
@@ -1803,12 +1796,7 @@ class TestReplyShowsItsAuthor(unittest.TestCase):
 
 
 class TestRepliesAreFoldedAndPaged(unittest.TestCase):
-    """回复多了以后的读法:楼层先露几条、顶层回复翻页。
-
-    与 B 站、YouTube 同一个办法 —— 一条热评底下挂着几十条回复时,列表不该被它
-    一条占满;顶层回复积到几百条时,一面墙不如翻页好找。缩进另有一条:到顶之后
-    不再往右缩,改口称「回复 @某人」(见 TestDeepRepliesGoFlat)。
-    """
+    """回复预览、讨论开合和分页。"""
 
     @classmethod
     def setUpClass(cls):
@@ -1825,62 +1813,32 @@ class TestRepliesAreFoldedAndPaged(unittest.TestCase):
         self.assertIn("var view = replyViewOf(anno.id);", self.box)
 
     def test_every_level_folds_on_its_own(self):
-        """折叠逐层独立:每个节点只管自己那几条**直接**子回复。一个楼层底下挂了
-        几十条、其中某一条底下又挂了几十条,两处各收各的 —— 一刀切在楼层上的话,
-        这两种「很多」只能一起收,想看其中一个就得把整层铺开。"""
         box = self.box
         self.assertIn("var REPLY_PREVIEW = 3;", self.js)
-        self.assertIn("var limit = limitOf(r, kids, openSet, closedSet);", box)
+        self.assertIn("limitOf(reply, kids, openSet, closedSet)", _block(self.js, "function plannedRows("))
         fn = _block(self.js, "function limitOf(node, kids, openSet, closedSet)")
         self.assertIn("if (closedSet[node.id] === true) return 0;", fn)
         self.assertIn("if (openSet[node.id] === true) return kids.length;", fn)
         self.assertIn("return Math.min(REPLY_PREVIEW, kids.length);", fn)
-        # 开合态按**节点 id** 记,不按楼层 —— 楼层也只是个节点
-        self.assertIn("openSet[r.id] === true", box)
-        self.assertIn('view.open[node.id] = how === "open";', box)
-        self.assertIn('view.closed[node.id] = how === "closed";', box)
-        # 三个方向各有自己的说法:收着的说「还藏了几条」、预览的说「还剩几条」、
-        # 全铺的说「收回去」
-        self.assertIn('label = "展开 " + kids.length + " 条回复";', box)
-        self.assertIn('label = "展开剩余 " + rest + " 条回复";', box)
-        self.assertIn('label = "收起回复";', box)
-        # 「收起」只挂缩进最深那一档(原始批注/评论 → 回复):它的三条预览是有用的,
-        # 不该再多一颗按钮;更深的不挂 —— 理由见 TestChainOfRepliesGetsOneFold
-        self.assertIn("var sweepable = depth === MAX_DEPTH && kids.length > 0;", box)
-        # 每颗开合缩进到它将要展开的那一层**的实际**档位(封顶之后),否则一屏上
-        # 几颗分不清谁管谁,深过封顶的那几颗还会飘到它露出的那几条右边
-        self.assertIn("Math.min(depth + 1, MAX_DEPTH),", box)
-        # 档位与回复一致:两条规则算的是同一个值(见 .aipm-anno__reply[data-depth])
-        self.assertEqual(
-            _decl(_block(self.css, ".aipm-anno__reply-more[data-depth] {"), "margin-left"),
-            _decl(_block(self.css, ".aipm-anno__reply[data-depth] {"), "margin-left"),
-        )
+        self.assertIn("view.open[r.id] = expand;", box)
+        self.assertIn("view.closed[r.id] = !expand;", box)
+        self.assertIn("setExpanded(!expanded)", box)
 
-    def test_a_cut_level_keeps_quiet_about_how_many_are_left(self):
-        """被楼层总额截断的那一层**不挂**开合:那一刻「还剩几条」是总额说了算,
-        挂在这儿会报一个只数了本层的数,点下去也补不齐(补得齐的那颗在楼层末尾)。"""
+    def test_preview_and_pagination_count_different_rows(self):
         box = self.box
-        self.assertIn("var got = paintReply(kids[i], depth + 1, budget);", box)
-        self.assertIn("if (got === 0) break;", box)
-        self.assertIn("if (painted >= limit) {", box)
+        self.assertIn("visible.has(kid)", box)
+        self.assertIn("shown === REPLY_PREVIEW && !openSet[r.id] && kids.length > shown", box)
+        self.assertIn('"展开剩余 " + (kids.length - shown)', box)
+        self.assertIn("if (expand && rows.length >= cap)", box)
 
     def test_a_floor_stops_at_a_row_cap(self):
-        """逐层折叠治的是「某一层特别宽」,治不了「每一层都不少」—— 每层露 3 条,
-        四层下去就是 1 + 3 + 9 + 27,再深一层又翻三倍。楼层那道总行数上限兜这个底。"""
         box = self.box
         self.assertIn("var REPLY_ROWS_MAX = 20;", self.js)
         self.assertIn("var cap = view.rows[floor.id] || REPLY_ROWS_MAX;", box)
-        self.assertIn("paintReply(floor, 0, { left: cap })", box)
-        # 一行都铺不出来就回头:行数在入口扣,报出来的数才与实际铺的对得上
-        self.assertIn("if (budget.left <= 0) return 0;", box)
-        self.assertIn("budget.left--;", box)
-        self.assertIn("plannedRows(childrenOf, openSet, closedSet, floor) - paintedRows", box)
+        self.assertIn("new Set(rows.slice(0, cap))", box)
+        self.assertIn("var cut = rows.length - visible.size;", box)
         self.assertIn('"本层还有 " + cut + " 条回复"', box)
         self.assertIn("view.rows[floor.id] = cap + REPLY_ROWS_MAX;", box)
-        # 「本该铺几行」按当前开合态算,不看上限 —— 两个数一减才是被截掉的
-        fn = _block(self.js, "function limitOf(node, kids, openSet, closedSet)")
-        self.assertIn("openSet[node.id] === true", fn)
-        self.assertIn("closedSet[node.id] === true", fn)
 
     def test_top_level_replies_are_paged(self):
         self.assertIn("var REPLY_PAGE = 20;", self.js)
@@ -1898,22 +1856,24 @@ class TestRepliesAreFoldedAndPaged(unittest.TestCase):
             "? ancestorChain(byId, byId[replyParent]) : [];",
             box,
         )
-        self.assertIn("editorChain.forEach(function (id) {", box)
+        self.assertIn("editorChain.slice(1).forEach(function (id) {", box)
         self.assertIn("openSet[id] = true;", box)
         self.assertIn("page = Math.max(page, Math.floor(i / REPLY_PAGE) + 1);", box)
-        # 强行放出来只对这一次渲染有效,不写回 view
-        self.assertNotIn("view.open[id] = true", box)
+        self.assertIn("rows.indexOf(byId[replyParent]) + 1", box)
+        self.assertIn("Object.assign({}, view.open)", box)
+        self.assertIn("Object.assign({}, view.closed)", box)
 
     def test_a_fresh_reply_opens_its_way_back_into_view(self):
-        """自己刚发的那条恒挂在父级的**最后**,而父级那一层要是正收着(只露前几
-        条),它正好落在折叠外面 —— 所以发之前要沿途放开,不然发完就像没发出去。"""
-        fn = _block(self.js, "function openReplyTarget(anno, parentId)")
-        self.assertIn("ancestorChain(byId, byId[parentId]).forEach(function (id) {", fn)
-        self.assertIn("view.open[id] = true;", fn)
-        # 回整条批注时新回复是一条新的顶层楼层,落在最后一页 —— 翻到那一页
-        self.assertIn("view.page = Math.max(view.page, Math.floor(floors / REPLY_PAGE) + 1);", fn)
+        fn = _block(self.js, "function openReplyTarget(anno, replyId)")
+        self.assertIn("view.revealId = replyId;", fn)
+        self.assertIn("ancestorChain(byId, saved)", self.box)
+        self.assertIn("view.open[id] = true;", self.box)
+        self.assertIn("delete view.closed[id];", self.box)
+        self.assertIn("view.page = Math.max(view.page, Math.floor(index / REPLY_PAGE) + 1);", self.box)
+        self.assertIn("rows.indexOf(saved) >= cap", self.box)
         post = _block(self.js, "function postReply(anno, body, parentId)")
-        self.assertIn("openReplyTarget(anno, parentId);", post)
+        self.assertIn("openReplyTarget(anno, reply.id);", post)
+        self.assertIn("openReplyTarget(anno, saved[saved.length - 1].id);", post)
 
     def test_the_count_only_shows_when_there_is_something_to_manage(self):
         self.assertIn("if (replies.length > REPLY_PREVIEW) {", self.box)
@@ -1938,92 +1898,34 @@ class TestRepliesAreFoldedAndPaged(unittest.TestCase):
 
 
 class TestReplyToReplyHasItsOwnFold(unittest.TestCase):
-    """「回复回复」那一层也有自己的展开与折叠。
-
-    第一层(原始批注/评论 → 回复)的默认是「先露三条」,那是给人扫的。再往里那一层
-    (回复 → 回复回复)本来常常只有一两条,「先露三条」在那儿等于没有折叠 —— 想收
-    根本收不掉。所以那一层走另一套:只要它有回复回复,就给一颗开合。
-
-    注意这说的是缩进最深的那一档(MAX_DEPTH),不是「除楼层外的每一层」—— 后者会给
-    一条单传链的每一节都挂一颗,摞成一串一模一样的「收起回复」,见
-    TestChainOfRepliesGetsOneFold。
-    """
+    """有后续讨论的回复在自己正文下方显示开合按钮。"""
 
     @classmethod
     def setUpClass(cls):
         cls.js = ANNO_JS.read_text(encoding="utf-8")
         cls.box = _block(cls.js, "function repliesBox(anno, opts)")
 
-    def test_the_second_level_always_gets_a_fold(self):
-        self.assertIn("var sweepable = depth === MAX_DEPTH && kids.length > 0;", self.box)
-        self.assertIn('label = "收起回复";', self.box)
-        self.assertIn("var closed = closedSet[r.id] === true;", self.box)
-        self.assertIn("limitOf(r, kids, openSet, closedSet)", self.box)
+    def test_each_parent_owns_its_toggle(self):
+        self.assertIn("var kids = childrenOf[r.id];", self.box)
+        self.assertLess(self.box.index("if (!kids) return;"), self.box.index("line.appendChild(toggle)"))
+        self.assertLess(self.box.index("line.appendChild(replyBody("), self.box.index("line.appendChild(toggle)"))
+        self.assertEqual(self.box.count("line.appendChild(toggle)"), 1)
 
-    def test_the_first_level_keeps_its_preview(self):
-        """第一层不挂那颗「收起」—— 那儿的「先露三条」是有用的预览,不该再多一颗
-        按钮;多到超过三条时本来就有「展开剩余 N 条 / 收起回复」那一套。"""
-        fn = _block(self.js, "function limitOf(node, kids, openSet, closedSet)")
-        self.assertIn("return Math.min(REPLY_PREVIEW, kids.length);", fn)
-        self.assertIn("var sweepable = depth === MAX_DEPTH && kids.length > 0;", self.box)
-        # depth 的那道闸只卡「收起」那一支:「还剩几条」到处都要挂得出来,否则深层
-        # 铺不下的回复就永远露不出来了
-        self.assertIn('label = "展开剩余 " + rest + " 条回复";', self.box)
-        sweep = self.box.index("} else if (sweepable) {")
-        rest = self.box.index('label = "展开剩余 " + rest + " 条回复";')
-        self.assertLess(rest, sweep)
+    def test_toggle_describes_the_direct_replies(self):
+        self.assertIn('toggle.setAttribute("aria-expanded", String(expanded))', self.box)
+        self.assertIn('"收起 " + shown + " 条回复"', self.box)
+        self.assertIn('"展开 " + kids.length + " 条回复"', self.box)
+        self.assertIn("ICON.chevron", self.box)
 
-    def test_folding_is_a_three_way_state(self):
-        """一条不露 / 先露三条 / 全铺 —— 三个方向各有各的说法,不能混成一个开关。"""
-        fn = _block(self.js, "function limitOf(node, kids, openSet, closedSet)")
-        self.assertIn("if (closedSet[node.id] === true) return 0;", fn)
-        self.assertIn("if (openSet[node.id] === true) return kids.length;", fn)
-        self.assertIn('label = "展开 " + kids.length + " 条回复";', self.box)
-        self.assertIn('label = "展开剩余 " + rest + " 条回复";', self.box)
-        self.assertIn('view.closed[node.id] = how === "closed";', self.box)
-        # 「本该铺几行」也要认收起来的那一态,否则楼层那道总额会报错数
-        plan = _block(self.js, "function plannedRows(childrenOf, openSet, closedSet, node)")
-        self.assertIn("limitOf(node, kids, openSet, closedSet)", plan)
+    def test_toggle_restores_keyboard_focus(self):
+        change = _block(self.box, "function setExpanded(expand)")
+        self.assertIn("CSS.escape(anno.id)", change)
+        self.assertIn("CSS.escape(r.id)", change)
+        self.assertLess(change.index("render();"), change.index(".focus({ preventScroll: true })"))
 
-
-class TestChainOfRepliesGetsOneFold(unittest.TestCase):
-    """一条「单传链」只挂一颗「收起回复」,不每节挂一颗。
-
-    每层的开合都挂在**自己那一行后面**,而缩进到 MAX_DEPTH 就封顶 —— 再深的回复
-    全铺在同一个档位上。于是「凡是底下有回复就挂一颗」这条规则,在一条 A→B→C→D
-    的链上会挂出三颗一模一样的「收起回复」,而且它们挨在一起、又各自收着不同的
-    深度,点哪颗全靠猜(实际截图里就是三颗摞成一串)。
-
-    改法不是去重,是把挂的位置钉死在**缩进最深那一档**:一个槽位里那一层回复只能
-    收自己下面那串「回复回复」,一档一颗。相邻两颗之间必定隔着行,不可能再连成一片;
-    而「回复回复的展开与折叠」(这一档能收掉它底下的一切)照旧成立。
-    """
-
-    @classmethod
-    def setUpClass(cls):
-        cls.js = ANNO_JS.read_text(encoding="utf-8")
-        cls.box = _block(cls.js, "function repliesBox(anno, opts)")
-
-    def test_only_the_deepest_indent_level_owns_the_sweep(self):
-        self.assertIn("var MAX_DEPTH = 1;", self.js)
-        self.assertIn("var sweepable = depth === MAX_DEPTH && kids.length > 0;", self.box)
-        # 深过封顶的那几层缩进一样、铺的位置也挨着,谁都不许再挂
-        self.assertNotIn("depth >= 1 && kids.length > 0", self.box)
-
-    def test_the_sweep_is_anchored_to_the_level_it_hides(self):
-        """那颗按钮缩进到它将要开合的那一档:它收的是自己底下那串,不是整个槽位。"""
-        self.assertIn("var kids = childrenOf[r.id] || [];", self.box)
-        self.assertIn("var limit = limitOf(r, kids, openSet, closedSet);", self.box)
-        self.assertIn("Math.min(depth + 1, MAX_DEPTH),", self.box)
-        # 收的是**这一条之下**的树,所以节点还是自己 —— 状态记在 r.id 上
-        self.assertIn('view.open[node.id] = how === "open";', self.box)
-
-    def test_a_chain_still_has_somewhere_to_collapse(self):
-        """链上那一颗必须真的有:楼层(第 0 层)不挂「收起」,所以链根(第 1 层)
-        得自己顶上 —— 否则整条链一颗开合都没有,只能整张卡一起收。"""
-        self.assertIn("var sweepable = depth === MAX_DEPTH && kids.length > 0;", self.box)
-        # 第 0 层只在超过预览条数时才挂,且走的是另一支(「展开剩余」),不是 sweep
-        self.assertIn('label = "展开剩余 " + rest + " 条回复";', self.box)
+    def test_the_editor_keeps_its_ancestors_open(self):
+        self.assertIn("editorChain.indexOf(r.id) > 0", self.box)
+        self.assertIn("toggle.disabled = true;", self.box)
 
 
 class TestCommentPanelFoldsAllOriginalComments(unittest.TestCase):
@@ -2121,7 +2023,7 @@ class TestAnnotationCardFoldsItsRepliesByDefault(unittest.TestCase):
         start = _block(self.js, "function startReply(anno, reply)")
         self.assertIn("replyViewOf(anno.id).folded = false;", start)
         # 发完那次重渲染也不能把它折回去
-        post = _block(self.js, "function openReplyTarget(anno, parentId)")
+        post = _block(self.js, "function openReplyTarget(anno, replyId)")
         self.assertIn("view.folded = false;", post)
 
     def test_the_particle_looks_like_the_other_expanders(self):
@@ -2142,54 +2044,38 @@ class TestAnnotationCardFoldsItsRepliesByDefault(unittest.TestCase):
 
 
 class TestDeepRepliesGoFlat(unittest.TestCase):
-    """缩进只封一档:原始评论 → 回复 → 回复回复,再往里的那条改口称「回复 @某人」。
-
-    400px 宽的面板里,第二档缩进之后正文就只剩一条竖线 —— 层次改由文字说清,
-    而不是由左边的空白说清。这正是 B 站与 YouTube 的做法(楼中楼之间的回复一律
-    平铺,靠 @ 指认对象)。那颗 @ 还可点:点一下跳到被回复的那一条,高楼里
-    「他到底在回谁」因此不用靠猜。
-    """
+    """所有回复对齐，子回复通过 @ 定位父回复。"""
 
     @classmethod
     def setUpClass(cls):
         cls.js = ANNO_JS.read_text(encoding="utf-8")
         cls.css = ANNO_CSS.read_text(encoding="utf-8")
         cls.box = _block(cls.js, "function repliesBox(anno, opts)")
-        cls.body = _block(cls.js, "function replyBody(anno, reply, parent)")
+        cls.body = _block(cls.js, "function replyBody(reply, parent)")
 
-    def test_past_the_cap_the_depth_is_spelled_out_in_words(self):
-        self.assertIn("depth > MAX_DEPTH && r.parentId", self.box)
-        self.assertIn("replyBody(anno, r, over || null)", self.box)
-        self.assertIn('"回复 @" + loginOf(displayAuthor(parent.author))', self.body)
-        # 用户名与正文用全角冒号分隔。
-        self.assertIn('createTextNode("：")', self.body)
-        # 父级悬空时取不到,那就不说 —— 它按顶层渲染
-        self.assertIn("byId[r.parentId] : null", self.box)
-        # 缩进只封一档
-        self.assertIn("var MAX_DEPTH = 1;", self.box)
-        self.assertIn("String(Math.min(depth, MAX_DEPTH))", self.box)
+    def test_only_replies_with_an_existing_parent_show_a_mention(self):
+        self.assertIn("replyBody(r, byId[r.parentId])", self.box)
+        self.assertIn("if (parent) {", self.body)
+        self.assertIn('"@" + loginOf(displayAuthor(parent.author))', self.body)
+        self.assertLess(self.body.index('p.append(at, " ")'), self.body.index("createTextNode(reply.body)"))
+        self.assertNotIn("data-depth", self.box)
 
     def test_the_at_mark_jumps_to_the_reply_it_answers(self):
-        self.assertIn("jumpToReply(anno, reply.parentId)", self.body)
+        self.assertIn('at.closest(".aipm-anno__replies")', self.body)
+        self.assertIn("CSS.escape(parent.id)", self.body)
         self.assertIn("aipm-anno__reply-at", self.body)
-        fn = _block(self.js, "function jumpToReply(anno, replyId)")
-        # 先展开、先翻页,再滚 —— 不在 DOM 里的节点滚不动
-        self.assertIn("view.open[floor] = true;", fn)
-        self.assertIn("view.page = Math.max(", fn)
-        self.assertIn("pendingFocus = replyId;", fn)
-        self.assertIn("render();", fn)
+        fn = _block(self.js, "function jumpToReply(target)")
+        self.assertIn("target.focus({ preventScroll: true })", fn)
+        self.assertIn("target.scrollIntoView(", fn)
+        self.assertIn("prefers-reduced-motion: reduce", fn)
+        self.assertNotIn("render();", fn)
 
-    def test_the_scroll_waits_until_the_node_is_in_the_document(self):
-        """repliesBox 建出来的节点在 append 到列表之前不属于文档,那时候滚不动 ——
-        所以跳转落在 render 的末尾。」"""
-        render = _block(self.js, "function render()")
-        self.assertIn("if (pendingFocus !== null) {", render)
-        self.assertIn("pendingFocus = null;", render)
-        self.assertIn("scrollIntoView({ block: \"center\", behavior: \"smooth\" })", render)
-        self.assertIn('classList.add("is-flash")', render)
-        # 闪一下的样子与被点的高亮同款
+    def test_the_target_is_highlighted_temporarily(self):
+        fn = _block(self.js, "function jumpToReply(target)")
+        self.assertIn('classList.add("is-flash")', fn)
+        self.assertIn('classList.remove("is-flash")', fn)
         self.assertIn(
-            "background: var(--md-default-fg-color--lightest)",
+            "background: var(--aipm-anno-tint)",
             _block(self.css, ".aipm-anno__reply.is-flash {"),
         )
 
@@ -2198,19 +2084,14 @@ class TestDeepRepliesGoFlat(unittest.TestCase):
         面板里「这次点击算不算点在正文上」靠 e.target.closest("button") 判断,
         它因此也不会顺手清掉正文的选区。"""
         rule = _block(self.css, ".aipm-anno__reply-at {")
-        self.assertIn("color: var(--md-accent-fg-color)", rule)
+        self.assertIn("color: var(--aipm-anno-accent)", rule)
+        self.assertIn("overflow-wrap: anywhere", rule)
         self.assertIn("background: transparent", rule)
         self.assertIn('at.type = "button"', self.body)
 
 
 class TestTheThreadBarBelongsToEachReply(unittest.TestCase):
-    """左边那条灰条挂在**每一条**回复上,不是长在整段回复上。
-
-    以前它是 .aipm-anno__replies 的 border-left:从「共 N 条回复」一路拉到最底下,
-    一根不断的线,一层楼里几条回复看着像一整块。挂到条目上之后,条与条之间随条目
-    间距自然断开,一层里有几条一眼数得清 —— 缩进一档的那几条本来就是这么长的,
-    现在两层一个样。
-    """
+    """每条回复都有独立的左边线。"""
 
     @classmethod
     def setUpClass(cls):
@@ -2228,13 +2109,8 @@ class TestTheThreadBarBelongsToEachReply(unittest.TestCase):
             _decl(rule, "border-left"), "2px solid var(--md-default-fg-color--lightest)"
         )
         self.assertEqual(_decl(rule, "padding-left"), ".5rem")
-        # 缩进一档的那条不再自己写一遍灰条 —— 灰条与呼吸在上面那条里,它只补横移
-        deep = _block(self.css, ".aipm-anno__reply[data-depth] {")
-        self.assertEqual(_decl(deep, "border-left"), "")
-        self.assertEqual(_decl(deep, "padding-left"), "")
-        self.assertEqual(
-            _decl(deep, "margin-left"), "calc(var(--aipm-anno-thread-inset) + .7rem)"
-        )
+        self.assertNotIn(".aipm-anno__reply[data-depth]", self.css)
+        self.assertNotIn(".aipm-anno__reply-more[data-depth]", self.css)
 
     def test_the_gap_between_bars_is_the_item_spacing(self):
         """条与条之间的间隔不是另画的一笔 —— 就是条目自己那 .3rem 的上下边距。"""
@@ -2311,9 +2187,9 @@ class TestReplyAndDeleteAreIcons(unittest.TestCase):
         一句话」,而不是一长串文字。"""
         box = _block(self.js, "function repliesBox(anno, opts)")
         head = _block(self.js, "function replyHead(anno, reply)")
-        body = _block(self.js, "function replyBody(anno, reply, parent)")
+        body = _block(self.js, "function replyBody(reply, parent)")
         self.assertIn("replyHead(anno, r)", box)
-        self.assertIn("replyBody(anno, r,", box)
+        self.assertIn("replyBody(r, byId[r.parentId])", box)
         self.assertIn("aipm-anno__reply-head", head)
         self.assertIn("relTime(reply.createdAt)", head)
         self.assertIn("aipm-anno__reply-body", body)
