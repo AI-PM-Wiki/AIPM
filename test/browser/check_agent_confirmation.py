@@ -13,10 +13,7 @@ class AgentConfirmationAcceptance(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.stack = _Stack()
-
-    @classmethod
-    def tearDownClass(cls):
-        cls.stack.close()
+        cls.addClassCleanup(cls.stack.close)
 
     def setUp(self):
         self.stack.api.reset()

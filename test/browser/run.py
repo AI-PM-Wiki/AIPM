@@ -79,6 +79,12 @@ class RecordingResult(unittest.TextTestResult):
         super().addError(test, err)
         self.records.append({"test": test.id(), "status": "failed", "reason": str(err[1])})
 
+    def addSubTest(self, test, subtest, err):
+        super().addSubTest(test, subtest, err)
+        if err is not None:
+            self.records.append({"test": test.id(), "subtest": subtest.id(), "status": "failed",
+                                 "reason": str(err[1])})
+
     def addSkip(self, test, reason):
         super().addSkip(test, reason)
         self.records.append({"test": test.id(), "status": "skipped", "reason": reason})
@@ -118,8 +124,12 @@ def main() -> int:
     if not selected and not pending:
         parser.error("No matching browser tests")
     result = unittest.TextTestRunner(verbosity=2, resultclass=RecordingResult).run(unittest.TestSuite(selected))
+    recorded = {row["test"] for row in result.records}
+    pending.extend({"test": test.id(), "status": "not_run", "reason": "no result from test fixture"}
+                   for test in selected if test.id() not in recorded)
     for record in pending:
-        print(f"NOT RUN {record['test']}: missing {', '.join(record['missing'])}")
+        reason = "missing " + ", ".join(record["missing"]) if "missing" in record else record["reason"]
+        print(f"NOT RUN {record['test']}: {reason}")
     report = result.report(args.group, pending)
     if args.report:
         args.report.parent.mkdir(parents=True, exist_ok=True)

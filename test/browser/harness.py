@@ -30,6 +30,7 @@ import threading
 import time
 import unittest
 import urllib.request
+from contextlib import ExitStack
 from http import HTTPStatus
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
@@ -523,14 +524,15 @@ class AgentServer:
     """Run the actual Agent service with its local index and authorized provider."""
 
     def __init__(self, site: StaticSite, model: RealModel, max_turns: int = 2,
-                 search_index_url: str | None = None):
+                 search_index_url: str | None = None, *, port: int = AGENT_PORT):
+        self.base = f"http://127.0.0.1:{port}"
         self.proc = subprocess.Popen(
             ["node", "--import", "tsx", "src/server.ts"],
             cwd=str(AGENT_SERVER),
             env={
                 "PATH": _path_env(),
                 "HOME": str(Path.home()),
-                "PORT": str(AGENT_PORT),
+                "PORT": str(port),
                 "HOST": "127.0.0.1",
                 "ANTHROPIC_API_KEY": model.api_key,
                 "ANTHROPIC_BASE_URL": model.base,
@@ -550,14 +552,17 @@ class AgentServer:
             stderr=subprocess.STDOUT,
             text=True,
         )
-        self._wait_ready()
+        with ExitStack() as startup:
+            startup.callback(self.close)
+            self._wait_ready()
+            startup.pop_all()
 
     def _wait_ready(self) -> None:
         for _ in range(600):
             if self.proc.poll() is not None:
                 raise RuntimeError(f"agent-server 起不来:\n{self.proc.stdout.read()}")
             try:
-                with urllib.request.urlopen(f"http://127.0.0.1:{AGENT_PORT}/healthz", timeout=1) as res:
+                with urllib.request.urlopen(self.base + "/healthz", timeout=1) as res:
                     if res.status == 200:
                         return
             except OSError:

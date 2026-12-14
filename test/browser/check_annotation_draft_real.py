@@ -115,9 +115,16 @@ class RealDraftCase(unittest.TestCase):
         cls.proxy_thread.join()
         cls.site.close()
 
-    def new_context(self):
+    def new_context(self, *, with_agent=False):
+        origin = AGENT_ORIGIN
+        if with_agent:
+            model = RealModel()
+            self.addCleanup(model.close)
+            agent = AgentServer(self.site, model, port=configured_port("AIPM_TEST_AGENT_PORT"))
+            self.addCleanup(agent.close)
+            origin = agent.base
         context = self.engine.new_context()
-        context.add_init_script("window.__aipmLocalApi = " + json.dumps({"agent": AGENT_ORIGIN, "annotation": ANNO_ORIGIN}))
+        context.add_init_script("window.__aipmLocalApi = " + json.dumps({"agent": origin, "annotation": ANNO_ORIGIN}))
         return context
 
     def setUp(self):
@@ -140,10 +147,6 @@ class RealDraftCase(unittest.TestCase):
         page.locator(f"button[data-vis={visibility}]").click()
 
     def request_proposal(self, page, proposal):
-        model = RealModel()
-        self.addCleanup(model.close)
-        agent = AgentServer(self.site, model)
-        self.addCleanup(agent.close)
         page.locator(".aipm-chat__fab").click()
         page.locator(".aipm-chat__input").fill(
             "请调用 propose_annotation，使用以下参数：" + json.dumps(proposal, ensure_ascii=False))
@@ -456,7 +459,7 @@ class RealDraftCase(unittest.TestCase):
     def test_unsent_proposal_with_request_id_remains_editable_after_login_failure(self):
         ResponseDropProxy.writes.clear()
         ResponseDropProxy.drop_next = False
-        context = self.new_context()
+        context = self.new_context(with_agent=True)
         page = context.new_page()
         proposal = {"id": "unsent-proposal", "requestId": "unsent-proposal-id",
                     "page": "/ai/rag/", "scope": "page", "quote": "", "body": "Unsent proposal",
@@ -495,7 +498,7 @@ class RealDraftCase(unittest.TestCase):
                                          headers={"Content-Type": "application/json"})
         with urllib.request.urlopen(request) as response:
             session = json.load(response)
-        context = self.new_context()
+        context = self.new_context(with_agent=True)
         page = context.new_page()
         body = "Proposal unknown login lifecycle"
         proposal = {"id": "unknown-proposal", "page": "/ai/rag/", "scope": "page",
@@ -561,7 +564,7 @@ class RealDraftCase(unittest.TestCase):
                                          headers={"Content-Type": "application/json"})
         with urllib.request.urlopen(request) as response:
             session = json.load(response)
-        context = self.new_context()
+        context = self.new_context(with_agent=True)
         page = context.new_page()
         quote = "检索增强生成"
         body = "Proposal anchored text after login"

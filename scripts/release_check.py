@@ -9,11 +9,9 @@ import subprocess
 import sys
 import tempfile
 import time
-from concurrent.futures import ThreadPoolExecutor, as_completed
-from contextlib import nullcontext
+from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, as_completed, wait
 from importlib.metadata import version
 from pathlib import Path
-from threading import Semaphore
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
@@ -105,38 +103,51 @@ def check_sources(base, output, env, oauth):
 
 
 def check_browsers(modules, variables, group, jobs, output, env):
-    model = Semaphore(2)
-    ego = Semaphore(1)
-
     def check(name):
         work = ROOT / "meta/browser" / output.name / name
         work.mkdir(parents=True)
         report = output / f"{name}.json"
         command = [sys.executable, "test/browser/run.py", "--module", name,
                    "--group", group, "--report", str(report)]
-        limit = nullcontext()
-        if variables[name].intersection(browser.MODEL_CONFIG):
-            limit = model
-        if name in {"check_annotation_likes", "check_annotation_ui"}:
-            limit = ego
         credentials = {key: os.environ[key] for key in variables[name]}
-        with limit:
-            status = run_command(name, command, output, dict(env, **credentials, AIPM_TEST_WORK_DIR=str(work),
-                                                             AIPM_TEST_BUILT_SITE=str(ROOT / "site")))
+        child = dict(env, **credentials, AIPM_TEST_WORK_DIR=str(work), AIPM_TEST_BUILT_SITE=str(ROOT / "site"))
+        status = run_command(name, command, output, child)
         if status:
             return False
         if not complete(json.loads(report.read_text()), modules[name]):
             raise RuntimeError(f"Incomplete browser report: {report}")
         return True
 
-    # 让耗时较长的模型、旧版构建和阅读设置检查尽早启动。
-    priority = ["check_chart_flow", "check_agent_annotation", "check_annotation_cache_consent",
-                "check_article_navigation", "check_reading_style", "check_mathjax", "check_cache_upgrade",
-                "check_smart_annotation", "check_book_navigation", "check_error_filter"]
-    order = sorted(modules, key=lambda name: priority.index(name) if name in priority else len(priority))
+    waiting = list(modules)
+    running = {}
+    passed = {}
     with ThreadPoolExecutor(max_workers=jobs) as pool:
-        tasks = {pool.submit(check, name): name for name in order}
-        return {tasks[task]: task.result() for task in as_completed(tasks)}
+        while waiting or running:
+            while waiting and len(running) < jobs:
+                name = next_module(waiting, running.values(), variables)
+                if name is None:
+                    break
+                waiting.remove(name)
+                running[pool.submit(check, name)] = name
+            finished, _ = wait(running, return_when=FIRST_COMPLETED)
+            for task in finished:
+                passed[running.pop(task)] = task.result()
+    return passed
+
+
+def next_module(waiting, running, variables):
+    # 先启动耗时长的检查。某组达到并行上限时，让其他组使用剩余名额。
+    priority = ["check_chart_flow", "check_agent_annotation", "check_annotation_cache_consent",
+                "check_article_navigation", "check_annotation_draft_real", "check_agent_confirmation_real",
+                "check_agent_confirmation", "check_reading_style", "check_mathjax", "check_cache_upgrade",
+                "check_smart_annotation", "check_book_navigation", "check_error_filter"]
+    model = {name for name, keys in variables.items() if keys.intersection(browser.MODEL_CONFIG)}
+    ego = {"check_annotation_likes", "check_annotation_ui"}
+    blocked = model.copy() if len(model.intersection(running)) >= 2 else set()
+    if ego.intersection(running):
+        blocked.update(ego)
+    available = [name for name in waiting if name not in blocked]
+    return min(available, key=lambda name: priority.index(name) if name in priority else len(priority), default=None)
 
 
 def main():
@@ -197,7 +208,7 @@ def main():
         (output / "proof.json").write_bytes(result.read_bytes())
         (output / "proof.json").replace(proof)
     failures = [name for name, ok in passed.items() if not ok]
-    print(f"{args.group}: {sum(map(len, modules.values()))} tests, {len(cached)} modules reused, "
+    print(f"{args.group}: {sum(map(len, modules.values()))} tests selected, {len(cached)} modules reused, "
           f"{len(failures)} modules failed, {summary['seconds']}s")
     if failures:
         raise SystemExit("Failed: " + ", ".join(failures))

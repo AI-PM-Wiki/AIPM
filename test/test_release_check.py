@@ -5,7 +5,7 @@ import sys
 import time
 import unittest
 
-from scripts.release_check import browser, complete, git, reusable
+from scripts.release_check import browser, complete, git, next_module, reusable
 
 
 class ReleaseChecks(unittest.TestCase):
@@ -32,3 +32,12 @@ class ReleaseChecks(unittest.TestCase):
 
     def test_module_selector_excludes_similarly_named_modules(self):
         self.assertEqual(browser.discover(module="check_agent_confirm"), [])
+
+    def test_busy_groups_do_not_hold_other_workers(self):
+        models = {name: set(browser.MODEL_CONFIG) for name in browser.MODEL_MODULES}
+        running = ["check_agent_annotation", "check_chart_flow", "check_annotation_ui"]
+        waiting = ["check_agent_confirmation", "check_annotation_likes", "check_search"]
+        self.assertEqual(next_module(waiting, running, models), "check_search")
+        self.assertIsNone(next_module(waiting[:-1], running, models))
+        self.assertEqual(next_module(waiting, running[1:], models), "check_agent_confirmation")
+        self.assertEqual(next_module(waiting, running[:-1], models), "check_annotation_likes")
