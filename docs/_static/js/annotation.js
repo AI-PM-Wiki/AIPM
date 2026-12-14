@@ -75,6 +75,8 @@
       没有它,块数上限一抬,字符密的页面就会撞服务端 400 too_many_chars。 */
   var MAX_BLOCK_TOTAL_CHARS = 55000;
   var BLOCK_SELECTOR = "p, li, blockquote, td, th, dd, dt";
+  var sentences = new Intl.Segmenter("zh", { granularity: "sentence" });
+  var words = new Intl.Segmenter("zh", { granularity: "word" });
 
   /* 画法与颜色正交。图标照阅读器的惯例画成小图示:两条文字条 + 一条下划线 /
      一块浅底 / 两者叠加 —— 比「U」之类的字形更好认,也不必依赖字体。 */
@@ -1161,7 +1163,9 @@
       var nodes = collectTextNodes(contentRoot());
       var start = offsetOf(nodes, range.startContainer, range.startOffset);
       var end = offsetOf(nodes, range.endContainer, range.endOffset);
-      if (start >= 0 && end > start) positions.set(anno.id, { start: start, end: end });
+      if (start >= 0 && end > start) {
+        positions.set(anno.id, { start: start, end: end, context: quoteContext(anno, range) });
+      }
       markRange(range, anno, nodes);
     }
   }
@@ -1937,18 +1941,12 @@
     if (form) card.appendChild(form);
   }
 
-  /** 批注和评论共用点赞操作，未定位的批注还可重新锚定。 */
-  function itemActions(anno, isOrphan) {
+  /** 批注和评论共用点赞和操作菜单。 */
+  function itemActions(anno) {
     var acts = document.createElement("div");
     acts.className = "aipm-anno__item-actions";
     acts.appendChild(likeButton(anno));
-    if (isOrphan) {
-      acts.appendChild(
-        actionButton("重新锚定", "reanchor", function () {
-          reanchor(anno);
-        })
-      );
-    }
+    acts.appendChild(headTools(anno));
     return acts;
   }
 
@@ -2100,6 +2098,22 @@
     return wrap;
   }
 
+  /** 本机记录可能来自同一设备上登录过的其他账号。 */
+  function annotationByline(anno) {
+    var author = anno.author;
+    var smart = anno.origin === "smart";
+    if (!smart) {
+      if (!author || (!author.githubId && author.login === "本机")) return null;
+      if (author.githubId > 0 && author.githubId === auth.user()?.githubId) return null;
+    }
+    var byline = document.createElement("div");
+    byline.className = "aipm-anno__byline";
+    var who = nameOf(author, "aipm-anno__iname");
+    if (smart) who.textContent = who.textContent.replace(/deepseek/gi, "ds");
+    byline.append(smart ? smartAvatar() : avatarOf(author), who);
+    return byline;
+  }
+
   function renderItem(anno, isOrphan) {
     /* 编辑就在原位置进行:轮到这条时直接把卡片换成编辑态,而不是另起一张。 */
     if (editorDraft && editorDraft.kind === "edit" && editorDraft.annoId === anno.id) {
@@ -2114,8 +2128,8 @@
     wrap.setAttribute("data-color", color);
     wrap.setAttribute("data-style", styleOf(anno));
 
-    var acts = itemActions(anno, isOrphan);
-    if (canEdit(anno)) acts.prepend(markerControl(anno));
+    var byline = annotationByline(anno);
+    if (byline) wrap.appendChild(byline);
 
     var quoteText = quoteOf(anno);
     if (quoteText) {
@@ -2129,7 +2143,10 @@
       q.setAttribute("tabindex", "0");
       q.title = "跳到正文中的位置";
       q.setAttribute("aria-label", "跳到正文:" + quoteText.slice(0, 60));
+      var context = positions.get(anno.id)?.context;
+      if (context?.before) q.appendChild(quoteSurrounding(context.before));
       q.appendChild(quoteInk(styleOf(anno), shownQuote(quoteText)));
+      if (context?.after) q.appendChild(quoteSurrounding(context.after));
       wrap.appendChild(q);
     }
 
@@ -2141,31 +2158,33 @@
       wrap.appendChild(body);
     }
 
+    if (isOrphan) {
+      var notice = document.createElement("div");
+      notice.className = "aipm-anno__orphan";
+      notice.textContent = "未定位";
+      notice.appendChild(actionButton("重新锚定", "reanchor", function () {
+        reanchor(anno);
+      }));
+      wrap.appendChild(notice);
+    }
+
+    var footer = document.createElement("footer");
+    footer.className = "aipm-anno__footer";
     var meta = document.createElement("div");
     meta.className = "aipm-anno__meta";
-    var author = displayAuthor(anno.author);
-    var smart = anno.origin === "smart";
-    if (smart || (author && (author.githubId > 0 || author.login !== "本机"))) {
-      var who = nameOf(author, "aipm-anno__iname");
-      if (smart) who.textContent = who.textContent.replace(/deepseek/gi, "ds");
-      meta.append(smart ? smartAvatar() : avatarOf(author), who);
-    }
+    meta.appendChild(visChip(anno));
     if (anno.createdAt) {
       var time = document.createElement("time");
+      time.className = "aipm-anno__ctime";
       time.dateTime = anno.createdAt;
       time.title = absTime(anno.createdAt);
       time.textContent = relTime(anno.createdAt);
       meta.appendChild(time);
     }
-    if (isOrphan) {
-      var badge = document.createElement("span");
-      badge.className = "aipm-anno__badge";
-      badge.textContent = "未定位";
-      meta.appendChild(badge);
-    }
-    acts.prepend(visChip(anno), meta);
-    acts.appendChild(headTools(anno));
-    wrap.appendChild(acts);
+    var acts = itemActions(anno);
+    if (canEdit(anno)) acts.prepend(markerControl(anno));
+    footer.append(meta, acts);
+    wrap.appendChild(footer);
 
     var box = repliesBox(anno, { cardFold: true, folded: true });
     if (box) wrap.appendChild(box);
@@ -2188,6 +2207,60 @@
 
   function shownQuote(text) {
     return text.length > QUOTE_MAX ? text.slice(0, QUOTE_MAX) + "…" : text;
+  }
+
+  /** 短引文补充同一句中的原文。正文已变化时只显示保存的选区。 */
+  function quoteContext(anno, range) {
+    var quote = quoteOf(anno);
+    if (!quote || quote.length > 10 || range.toString() !== quote) return null;
+    var block = range.endContainer.parentElement.closest(BLOCK_SELECTOR);
+    if (!block) return null;
+    var nodes = collectTextNodes(block);
+    var end = offsetOf(nodes, range.endContainer, range.endOffset);
+    var start = end - quote.length;
+    if (start < 0) return null;
+    var text = nodes.map(function (node) { return node.nodeValue; }).join("");
+    var sentence = sentences.segment(text).containing(start);
+    if (end > sentence.index + sentence.segment.length) return null;
+    var line = sentence.segment.trimEnd();
+    start -= sentence.index;
+    end -= sentence.index;
+    var width = 22;
+    var from = Math.max(0, Math.min(start - Math.floor((width - quote.length) / 2), line.length - width));
+    var to = Math.min(line.length, from + width);
+    if (line.length - to <= 3) {
+      to = line.length;
+      from = Math.max(0, to - width);
+    }
+    // 省略处优先在标点停顿，其次使用完整词语。
+    var tokens = words.segment(line);
+    if (from) {
+      var pause = line.slice(from, Math.min(from + 5, start)).search(/[，、：；]/);
+      var first = tokens.containing(from);
+      if (pause >= 0) from += pause + 1;
+      else if (first.index < from) from = Math.min(start, first.index + first.segment.length);
+    }
+    if (to < line.length) {
+      var last = tokens.containing(to);
+      to = Math.max(end, last.index);
+    }
+    var before = line.slice(from, start).trimStart();
+    var after = line.slice(end, to).trimEnd();
+    return {
+      before: (from ? "…" : "") + before,
+      after: to < line.length ? after.replace(/[，、：；]$/, "") + "…" : after
+    };
+  }
+
+  function quoteSurrounding(text) {
+    var span = document.createElement("span");
+    span.className = "aipm-anno__quote-context";
+    // 左侧容器从左端省略，原文中的标点和英文仍按原顺序显示。
+    var content = document.createElement("bdi");
+    content.dir = "ltr";
+    content.textContent = text;
+    span.appendChild(content);
+    return span;
   }
 
   /**
@@ -2912,7 +2985,7 @@
     var head = document.createElement("div");
     head.className = "aipm-anno__chead";
     var author = displayAuthor(anno.author);
-    var acts = itemActions(anno, false);
+    var acts = itemActions(anno);
     var who = document.createElement("span");
     who.className = "aipm-anno__cwho";
     if (isLocal(anno) && (!author || (!author.githubId && author.login === "本机"))) {
@@ -2931,7 +3004,6 @@
       t.title = absTime(iso);
       who.appendChild(t);
     }
-    acts.appendChild(headTools(anno));
     head.append(who, acts);
     return head;
   }
@@ -4589,7 +4661,6 @@
     var label = isComments ? "评论" : "批注";
     var hint = modeSwitchHint();
     els.titleLabel.textContent = label;
-    els.list.classList.toggle("is-comments", isComments);
     els.filter.setAttribute("aria-label", "筛选" + label);
     els.title.title = hint;
     els.title.setAttribute("aria-label", hint);
@@ -5089,7 +5160,7 @@
     var index = caret && mark.contains(caret.offsetNode) && caret.offsetNode.nodeType === 3
       ? Math.min(caret.offsetOffset, mark.firstChild.length - 1) : 0;
     var at = offsetOf(nodes, mark.firstChild, index);
-    var sentence = new Intl.Segmenter("zh", { granularity: "sentence" }).segment(text).containing(at);
+    var sentence = sentences.segment(text).containing(at);
     var start = base + sentence.index;
     return { id: id, start: start, end: start + sentence.segment.length };
   }
