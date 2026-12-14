@@ -2,7 +2,8 @@
 
 本目录存放用于构建、检查和辅助的脚本。
 
-- `release_check.py dev` 与 `release_check.py main` 并行执行本地 PR 检查，按 Git 文件树、环境和用例清单复用已通过的浏览器模块。准备步骤和报告位置见[发布检查](../test/browser/README.md#发布检查)。
+- `release_check.py dev` 与 `release_check.py main` 根据整个 PR 的差异并行检查，添加 `--plan` 可以查看选中的用例和原因。准备步骤和报告位置见[发布检查](../test/browser/README.md#发布检查)。
+- `release_scope.py` 维护浏览器模块、用例和测试页面的对应关系。`annotation_scope.mjs` 使用 TypeScript 语法树识别批注展示函数。`ci_scope.py` 负责 GitHub Actions 中的脚本检查、单元测试和子模块选择。
 -   `pre-build` 运行于构建前的脚本
     - `install-theme.sh, install-theme-vendor.sh` 安装 mkdocs 主题，并清理主题的第三方 vendor 资源
       （主题克隆来源由 `.gitmodules` 的 `url` 配置；vendored 资源下载已随 MathJax 移除，见 2026-08 清理）

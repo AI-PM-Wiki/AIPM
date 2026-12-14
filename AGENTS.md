@@ -130,30 +130,31 @@ git submodule update --init --recursive --jobs 3
 uv sync --group browser && uv run --group browser playwright install chromium
 ```
 
-> `gates` 刻意只选零 Node 依赖的命令(见下);浏览器用例组带 Node 依赖,归入 PR 前的全量测试。
+> 日常开发使用 `.claude/workflow.json` 中的基础检查。PR 检查根据改动范围选择浏览器用例及服务依赖。
 
 ## 门禁
 
-日常改动的提交不做全量测试。全量测试只在两种时机执行:
-
-- 向 `dev` 发起 PR 之前
-- 向 `main` 发起 PR 之前
-
-在已提交改动的独立工作树中执行对应目标的发布检查。两个目标均要求完整覆盖浏览器用例。
-本机已获授权的测试环境文件见 `test/browser/README.md`。凭据已通过环境变量提供时可省略 `--env-file`。
+向 `dev` 和 `main` 发起 PR 前，在已提交改动的独立工作树执行对应目标的发布检查。
+每次按目标分支与当前提交的共同祖先计算整个 PR 的差异。可用 `--plan` 查看选中的用例、
+原因、子模块与配置名称。仅在选中需要凭据的测试时加载授权环境文件，具体见 `test/browser/README.md`。
 
 ```bash
 git fetch origin
+# 查看检查范围
+uv run --frozen --group browser python scripts/release_check.py dev --plan
 # 功能分支向 dev 提交 PR 前
-uv run --frozen --group browser --env-file ~/.config/ai-pm-wiki/test.env python scripts/release_check.py dev
+uv run --frozen --group browser python scripts/release_check.py dev
 # 集成完成后，在 origin/dev 对应的独立工作树中向 main 提交 PR 前
-uv run --frozen --group browser --env-file ~/.config/ai-pm-wiki/test.env python scripts/release_check.py main
+uv run --frozen --group browser python scripts/release_check.py main
 ```
 
-两个目标都重新检查 PR 差异中的空白错误、站点构建、字符、上游引用、导航和站内链接。
-浏览器检查按模块并行。提交有继承关系、Git 文件树和测试环境一致时，`main` 可以复用
-24 小时内 `dev` 检查中逐项通过的完整模块。失败、缺失、跳过或覆盖范围不符的模块必须重新执行。
-使用 `--fresh` 强制重新执行全部模块。`--group` 仅供独立诊断，不能用于 PR 验收。
+站点改动保留空白、构建、字符、上游引用、导航和站内链接检查。浏览器用例按改动取并集，
+共享构建、主题、测试运行器或无法识别的范围执行全量检查。新增功能和测试时同步维护
+`scripts/release_scope.py` 和 `scripts/ci_scope.py`。
+提交有继承关系、Git 文件树和测试环境一致时，`main` 可复用 24 小时内 `dev` 检查中用例清单
+完全一致且逐项通过的模块。失败、缺失、跳过或覆盖范围不符的模块必须重新执行。
+`--fresh` 重新执行本轮选中的检查，`--full --fresh` 重新执行全部检查。
+`--group` 仅供诊断，不能用于 PR 验收。
 检查结果保存在主仓库的 `meta/development/release-checks/`。不得将失败或未运行项目记为通过。
 
 改动让原本通过的测试不再通过时,先判断这条测试描述的行为是否仍然成立。测试已经过时的,

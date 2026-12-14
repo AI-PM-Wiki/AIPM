@@ -4,7 +4,15 @@
 
 ## 发布检查
 
-首次使用时，在独立工作树初始化主题、两个服务及其依赖。两个服务需要 Node.js 22 或更高版本。批注界面与点赞用例还需要 `ego-browser`。
+在已提交改动的独立工作树中使用 `--plan` 查看本次 PR 的文件、命中原因、用例名称、子模块及环境变量名称。仅查看清单时不会构建、调用模型或登录。目标为 `main` 时把命令中的 `dev` 改为 `main`。
+
+```bash
+git fetch origin
+uv run --frozen --group browser python scripts/release_check.py dev --plan
+uv run --frozen --group browser python scripts/release_check.py dev
+```
+
+站点构建需要 `mkdocs-material`。按清单初始化需要的服务，服务使用 Node.js 22 或更高版本。比较 `annotation.js` 需要 `annotation-server` 或仓库根目录安装的 TypeScript。批注界面与点赞用例还需要 `ego-browser`。准备全部依赖时执行以下命令。
 
 ```bash
 git submodule update --init --recursive --jobs 3
@@ -14,7 +22,7 @@ uv sync --frozen --group browser
 uv run --frozen --group browser playwright install chromium
 ```
 
-向 `dev` 和 `main` 发起 PR 前，分别在对应的独立工作树更新远端引用并运行目标命令。环境文件仅保存下文列出的授权配置。已经设置环境变量时省略 `--env-file`。
+清单中有模型或 OAuth 配置且当前环境未提供时，使用以下命令加载本机授权文件。脚本只向各个浏览器模块传递它需要的测试凭据。
 
 ```bash
 git fetch origin
@@ -22,9 +30,23 @@ uv run --frozen --group browser --env-file ~/.config/ai-pm-wiki/test.env python 
 uv run --frozen --group browser --env-file ~/.config/ai-pm-wiki/test.env python scripts/release_check.py main
 ```
 
-脚本检查已提交的当前版本。先核对凭据、工作树和子模块，然后并行构建站点、编译 OAuth 测试服务及检查空白、字符、上游引用、导航和站内链接。浏览器模块共用本次构建，需要写入资源的模块使用独立副本。历史版本和依赖特定回环网址的页面单独构建。默认最多并行四个模块，其中使用真实模型的模块最多两个，使用 ego-browser 的模块依次执行。指定固定服务端口时使用 `--jobs 1`。
+### 选择范围
 
-在主仓库 `meta/development/release-checks/` 中查看各项日志、浏览器报告与 `summary.json`。同一仓库的多个工作树可以共享通过记录。`main` 只复用最近 24 小时内来自 `dev` 检查、属于当前提交或其祖先、文件树相同、运行环境及测试组一致的完整模块。每次核对用例名称和结果，缺失或失败的模块重新执行。源码检查和站点构建每次执行。需要全部重新执行时使用 `--fresh`。
+脚本从 `origin/dev` 或 `origin/main` 与当前提交的共同祖先计算完整差异。重命名同时检查原路径和新路径，多个改动取并集。站点改动保留空白、构建、字符、上游引用、导航和站内链接检查。只修改仓库说明时执行空白与上游引用检查，单元测试文件单独改动时执行相关单元测试。
+
+| PR 内容 | 浏览器检查 |
+| --- | --- |
+| 普通正文或插图 | 根据用例直接引用的页面、书籍、公式、导航等选择。普通正文无需浏览器 |
+| 批注卡片样式、署名、短引文 | 批注界面、点赞、手写草稿、智能批注及相关设置和搜索交互 |
+| 批注登录、存储、许可或服务 | 扩展到涉及的登录、缓存、Agent 确认和真实服务检查 |
+| 仅修改 `mkdocs.yml` 的 `nav` | 文章导航、站点切换、书籍导航、阅读设置、搜索和智能批注 |
+| 主题、共享构建、测试运行器或无法识别的路径 | 全部浏览器检查 |
+
+从 `scripts/release_scope.py` 维护对应关系。新增浏览器模块在登记依赖前每次都会执行。使用 `--plan --base <基准提交> --head <目标提交>` 可以用当前测试清单核对历史差异，两个参数仅限查看范围。GitHub Actions 的 Check Scripts 根据 `scripts/ci_scope.py` 选择 Python 单测、JavaScript 单测、TypeScript 编译和格式检查。手动触发时执行全部脚本检查。
+
+浏览器模块共用本次构建，需要写入资源的模块使用独立副本。历史版本单独构建。依赖特定回环网址的导航、公式和智能批注测试可与主站构建并行。默认最多并行四个模块，其中真实模型模块最多两个，使用 ego-browser 的模块依次执行。指定固定服务端口时使用 `--jobs 1`。
+
+在主仓库 `meta/development/release-checks/` 中查看各项日志、浏览器报告与 `summary.json`。同一仓库的多个工作树可以共享通过记录。`main` 只复用最近 24 小时内来自 `dev` 检查、属于当前提交或其祖先、文件树相同、运行环境及测试组一致的结果。每个模块必须与本轮用例清单完全一致且逐项通过。缺失、跳过、失败或范围不符时重新执行。`--fresh` 强制重新执行选中的检查，`--full` 选择全部浏览器用例，`--full --fresh` 同时禁用复用。
 
 `--group independent`、`--group model` 和 `--group oauth` 用于诊断，结果与全量检查分开保存。任一必需配置缺失、命令失败、模块缺少结果或有跳过项时，发布检查返回非零退出码。
 
