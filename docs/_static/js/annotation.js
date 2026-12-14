@@ -2255,7 +2255,11 @@
   function quoteSurrounding(text) {
     var span = document.createElement("span");
     span.className = "aipm-anno__quote-context";
-    span.textContent = text;
+    // 左侧容器从左端省略，原文中的标点和英文仍按原顺序显示。
+    var content = document.createElement("bdi");
+    content.dir = "ltr";
+    content.textContent = text;
+    span.appendChild(content);
     return span;
   }
 

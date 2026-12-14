@@ -552,6 +552,23 @@ async function checkSentenceDiscussion(page, directory) {
   });
   assert.deepEqual(layout, { shared: true, longQuote: true, exact: true, context: true,
     separate: true, borders: true, unlocated: false });
+  for (const width of [320, 390, 1280]) {
+    await page.cdp('Emulation.setDeviceMetricsOverride', { width, height: 900, deviceScaleFactor: 1, mobile: false });
+    await waitForPanel(page);
+    const line = await page.evaluate(() => {
+      const quote = document.querySelector('.aipm-anno__quote-context').parentElement;
+      const ink = quote.querySelector('.aipm-anno__quote-ink');
+      const box = quote.getBoundingClientRect();
+      const highlight = ink.getBoundingClientRect();
+      return {
+        singleLine: box.height <= parseFloat(getComputedStyle(quote).lineHeight) + 1,
+        fits: quote.scrollWidth <= quote.clientWidth + 1,
+        complete: highlight.left >= box.left - 1 && highlight.right <= box.right + 1 &&
+          ink.scrollWidth <= ink.clientWidth + 1,
+      };
+    });
+    assert.deepEqual(line, { singleLine: true, fits: true, complete: true }, String(width));
+  }
   await page.screenshot({ path: directory + '/annotation-list.png' });
   await page.click('mark.aipm-anno-mark[data-group="local"] >> nth=0');
   assert.equal(await count(), 2);

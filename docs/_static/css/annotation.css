@@ -1163,14 +1163,26 @@ button.aipm-anno__vischip:focus-visible {
   cursor: pointer;
   transition: color .15s ease;
 }
-.aipm-anno__quote-context {
-  color: var(--md-default-fg-color--light);
-}
+/* 短引文完整显示划线，两侧的文字从远离划线的一端省略。 */
 .aipm-anno__item-quote:has(.aipm-anno__quote-context) {
-  text-wrap: balance;
+  display: flex;
+  align-items: center;
+  white-space: nowrap;
 }
 .aipm-anno__item-quote:has(.aipm-anno__quote-context) .aipm-anno__quote-ink {
-  white-space: nowrap;
+  flex: none;
+  padding-block: 2px 0;
+  line-height: 1.4;
+}
+.aipm-anno__quote-context {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--md-default-fg-color--light);
+  text-overflow: ellipsis;
+  white-space: pre;
+}
+.aipm-anno__quote-context:first-child {
+  direction: rtl;
 }
 .aipm-anno__item-quote:hover {
   color: var(--aipm-anno-accent);
