@@ -3,11 +3,11 @@ import { readFile, writeFile } from 'node:fs/promises';
 import { checkSelectionToolbar } from './check_selection_toolbar_ego.mjs';
 import { checkVisibilityIcon } from './check_action_menu_ego.mjs';
 
-export async function checkAnnotationUi(configPath, phase) {
+export async function checkAnnotationUi(configPath, phase, spaceId) {
   const config = JSON.parse(await readFile(configPath, 'utf8'));
   const resultPath = `${config.directory}/results.json`;
   const result = phase === 'empty' ? { emptyViews: 0 } : JSON.parse(await readFile(resultPath, 'utf8'));
-  const task = await taskSpace(result.spaceId ?? `Annotation filters and profiles ${new URL(config.site).port}`);
+  const task = await taskSpace(result.spaceId ?? spaceId ?? `Annotation filters and profiles ${new URL(config.site).port}`);
   result.spaceId = task.spaceId;
   console.log({ phase, spaceId: task.spaceId });
   const page = task.page('p1');
@@ -70,7 +70,15 @@ export async function checkAnnotationUi(configPath, phase) {
         inViewport: bounds.left >= 0 && bounds.right <= innerWidth + 1 && select.offsetWidth > 0,
         empty: empty.map(node => node.innerText.trim()),
         login: empty[0]?.querySelector('button')?.innerText.trim(),
-        sort: !!list.querySelector('.aipm-anno__sort'),
+        sort: !!panel.querySelector('.aipm-anno__filters .aipm-anno__sort'),
+        cardHeaders: cards.every(card => {
+          const head = card.querySelector('.aipm-anno__chead');
+          const actions = head.querySelector('.aipm-anno__item-actions');
+          return head.querySelector('.aipm-anno__cavatar') && head.querySelector('time') &&
+            actions.querySelector('.aipm-anno__vischip') && actions.querySelector('[data-action="like"]') &&
+            actions.querySelector('[data-action="options"]') && head.scrollWidth <= head.clientWidth + 1 &&
+            head.getBoundingClientRect().bottom <= card.querySelector('.aipm-anno__cbody').getBoundingClientRect().top;
+        }),
         comments: cards.map(card => card.querySelector('.aipm-anno__cbody').innerText),
         contained: boxes.every(box => box.width > 0 && box.left > bounds.left && box.right < bounds.right),
         bordered: cards.every(card => {
@@ -89,6 +97,7 @@ export async function checkAnnotationUi(configPath, phase) {
     assert.ok(state.fits && state.inViewport, JSON.stringify(state));
     assert.deepEqual(state.comments.sort(), comments.map(value => 'Username UI ' + value).sort());
     assert.equal(state.sort, comments.length > 0);
+    assert.equal(state.cardHeaders, true);
     if (comments.length === 0) {
       assert.equal(state.empty.length, 1);
       assert.ok(state.empty[0].length > 0);
@@ -321,7 +330,7 @@ export async function checkAnnotationUi(configPath, phase) {
       result.passed = true;
       delete result.originalToken;
       delete result.beforeRename;
-      await task.finish({ keep: [] });
+      if (spaceId == null) await task.finish({ keep: [] });
     }
   } else {
     throw new Error('unknown annotation UI phase');

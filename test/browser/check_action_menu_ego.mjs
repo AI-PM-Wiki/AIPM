@@ -33,6 +33,44 @@ async function waitForPanel(page) {
   }, undefined, { timeout: 5000 });
 }
 
+async function checkLocalCommentCard(page) {
+  const layout = await page.evaluate(() => {
+    const card = document.querySelector('.aipm-anno__comment');
+    const list = card.parentElement.getBoundingClientRect();
+    const bounds = card.getBoundingClientRect();
+    const head = card.querySelector('.aipm-anno__chead');
+    const scope = head.querySelector('[data-action="visibility"]');
+    const buttons = [...head.querySelectorAll('button')];
+    const style = getComputedStyle(card);
+    const time = head.querySelector('time');
+    return {
+      height: bounds.height,
+      centered: Math.abs((bounds.left - list.left) - (list.right - bounds.right)) <= 1,
+      evenBorder: style.borderLeft === style.borderRight,
+      compact: card.lastElementChild.matches('.aipm-anno__cbody') && !head.querySelector('.aipm-anno__cavatar'),
+      scope: [scope.textContent, scope.querySelectorAll('svg').length],
+      time: Boolean(time.dateTime && time.title && time.innerText),
+      actions: buttons.map(button => button.dataset.action),
+      aligned: buttons.every(button => {
+        const box = button.getBoundingClientRect();
+        const size = innerWidth <= 768 ? 44 : 32;
+        return box.width >= size && box.height >= size &&
+          Math.abs(box.top + box.height / 2 - (head.getBoundingClientRect().top + head.offsetHeight / 2)) <= 1;
+      }),
+    };
+  });
+  assert.ok(layout.compact && layout.centered && layout.evenBorder && layout.height <= 100, JSON.stringify(layout));
+  assert.ok(layout.aligned && layout.time);
+  assert.deepEqual(layout.actions, ['visibility', 'like', 'options']);
+  assert.deepEqual(layout.scope, ['仅本机', 2]);
+  const like = '.aipm-anno__comment [data-action="like"]';
+  await page.click(like);
+  await page.waitForSelector(like + '[aria-pressed="true"] span', { state: 'visible' });
+  await page.click(like);
+  await page.waitForSelector(like + '[aria-pressed="false"]', { state: 'visible' });
+  return layout;
+}
+
 export async function checkActionMenu({ directory, taskSpace, spaceId }) {
   const config = JSON.parse(await readFile(`${directory}/runtime-config.json`, 'utf8'));
   const task = await taskSpace(spaceId);
@@ -128,6 +166,7 @@ export async function checkActionMenu({ directory, taskSpace, spaceId }) {
       await page.fill('form[data-editor="comment"] textarea', body);
       await page.click('form[data-editor="comment"] button[type="submit"]');
       await page.waitForSelector(trigger, { state: 'visible' });
+      const cardLayout = await checkLocalCommentCard(page);
       assert.equal(await page.evaluate(() => document.querySelector('.aipm-anno__headtools').querySelectorAll('button').length), 1);
       await page.click(trigger);
       const state = await inspect(width);
@@ -193,6 +232,10 @@ export async function checkActionMenu({ directory, taskSpace, spaceId }) {
       await page.click('form[data-editor="reply"] button[type="submit"]');
       const replyTrigger = `${card} .aipm-anno__reply-tools > button[data-action="options"]`;
       await page.waitForSelector(replyTrigger, { state: 'visible' });
+      await page.click('.aipm-anno__filters [data-action="collapse-all"]');
+      await page.waitForSelector(replyTrigger, { state: 'detached' });
+      await page.click('.aipm-anno__filters [data-action="expand-all"]');
+      await page.waitForSelector(replyTrigger, { state: 'visible' });
       await page.click(trigger);
       await page.keyboard.press('Escape');
       await page.click(replyTrigger);
@@ -222,7 +265,7 @@ export async function checkActionMenu({ directory, taskSpace, spaceId }) {
       await page.click(`${dialog} button[data-action="confirm-delete"]`);
       await page.waitForFunction(() => window.__aipmAnnoStore.localList(location.pathname).length === 0);
       await closed();
-      results.push({ name, state, confirmation, keyboard: true, outsideDismiss: true, singleMenu: true,
+      results.push({ name, cardLayout, state, confirmation, keyboard: true, outsideDismiss: true, singleMenu: true,
         replyDelete: true, commentEditRefresh: true, commentDelete: true });
       await writeFile(`${directory}/action-menu-results.json`, JSON.stringify({ spaceId: task.spaceId, results }, null, 2));
       console.log({ name, status: 'passed' });

@@ -1306,7 +1306,8 @@ class TestUiRoundFour(unittest.TestCase):
         self.assertLess(block.index(".filter(matchesFilter)"), block.index("els.count.textContent"))
         self.assertIn("items.length ? String(items.length)", block)
         self.assertIn('panelMode === "comments" && items.length > 0', block)
-        self.assertIn('if (!items.some(repliesOf)) sorting.querySelector(".aipm-anno__foldall").remove()', block)
+        self.assertIn("els.filters.appendChild(sortRow(items.some(repliesOf)))", block)
+        self.assertIn("if (!hasReplies) return row", _block(self.js, "function sortRow("))
 
     def test_comment_filter_leaves_page_highlights_alone(self):
         """正文标记始终按批注视图的筛选条件显示。"""
@@ -1461,7 +1462,7 @@ class TestUiRoundFour(unittest.TestCase):
     def test_sort_row_carries_no_label(self):
         """「排序」这个提示语按验收意见去掉 —— 芯片自己写着「最热 / 最新」,
         语义交给 radiogroup 的 aria-label。"""
-        row = _block(self.js, "function sortRow()")
+        row = _block(self.js, "function sortRow(")
         self.assertNotIn("aipm-anno__sort-label", row)
         self.assertIn('setAttribute("aria-label", "评论排序")', row)
         self.assertNotIn("aipm-anno__sort-label", self.css)
@@ -1477,7 +1478,7 @@ class TestUiRoundFour(unittest.TestCase):
         self.assertIn("(anno.likeCount || 0) + repliesOf(anno)", _block(self.js, "function hotOf("))
 
     def test_sort_is_persisted_and_switchable(self):
-        row = _block(self.js, "function sortRow()")
+        row = _block(self.js, "function sortRow(")
         self.assertIn('store.setPrefs({ commentSort: s.id })', row)
         self.assertIn("is-active", row)
         # 批注不参与评论排序
@@ -1619,14 +1620,14 @@ class TestUiRoundFive(unittest.TestCase):
             self.assertIn(unit, fn)
         self.assertIn("absTime(iso).slice(0, 10)", fn)
 
-    def test_mine_gets_a_left_line(self):
-        """评论没有颜色那套语言,「这条是我的」只能靠左边线。"""
+    def test_comment_authorship_is_shown_in_the_header(self):
+        """自己的评论通过用户名颜色标识，卡片四边一致。"""
         item = _block(self.js, "function renderCommentItem(anno)")
         self.assertIn('setAttribute("data-mine"', item)
         self.assertIn("canEdit(anno)", item)
-        rule = self.css[self.css.index('.aipm-anno__comment[data-mine="true"]') :]
-        rule = rule[: rule.index("}")]
-        self.assertIn("border-left-color", rule)
+        rule = _block(self.css, '.aipm-anno__comment[data-mine="true"] .aipm-anno__cname {')
+        self.assertIn("color: var(--aipm-anno-accent)", rule)
+        self.assertNotIn("border-left", _block(self.css, ".aipm-anno__comment {"))
 
     def test_comment_cards_are_measured_for_peek(self):
         """抽屉的 peek 高度按「一张卡」算 —— 评论卡得进这条查询,否则评论视图下
@@ -1658,12 +1659,15 @@ class TestUiRoundFive(unittest.TestCase):
         self.assertIn('.querySelector(".aipm-anno__vislabel").textContent = option.label;', sync)
         self.assertIn('.querySelector(".aipm-anno__visicon").innerHTML = option.icon;', sync)
 
-    def test_comment_card_shows_its_range_next_to_the_name(self):
-        """评论卡的可见范围图标跟在作者名字后面。"""
-        item = _block(self.js, "function renderCommentItem(anno)")
-        self.assertIn('head.querySelector(".aipm-anno__cline").appendChild(visChip(anno));', item)
-        self.assertNotIn('setAttribute("data-vis"', item)
-        self.assertNotIn(".aipm-anno__comment[data-vis", self.css)
+    def test_comment_header_combines_anonymous_local_identity_and_visibility(self):
+        """未登录的本机记录只显示一个带图标的可见范围入口。"""
+        head = _block(self.js, "function commentHead(anno)")
+        local = _block(head, "if (isLocal(anno)")
+        self.assertIn("who.appendChild(visChip(anno, true))", local)
+        self.assertNotIn("avatarOf(", local)
+        self.assertNotIn("nameOf(", local)
+        self.assertIn("acts.prepend(visChip(anno))", head)
+        self.assertIn("acts.appendChild(headTools(anno))", head)
 
     def test_comment_body_cannot_be_empty(self):
         fn = _block(self.js, "function submitEditor()")
@@ -1692,9 +1696,11 @@ class TestUiRoundFive(unittest.TestCase):
         """批注和评论共用回复区、操作菜单与可见范围控件。"""
         item = _block(self.js, "function renderItem(anno, isOrphan)")
         comment = _block(self.js, "function renderCommentItem(anno)")
-        for shared in ("repliesBox(anno", "headTools(anno)", "itemActions(anno,", "visChip(anno)"):
+        self.assertIn("commentHead(anno)", comment)
+        head = _block(self.js, "function commentHead(anno)")
+        for shared in ("headTools(anno)", "itemActions(anno,", "visChip(anno)"):
             self.assertIn(shared, item)
-            self.assertIn(shared.split("(")[0], comment)
+            self.assertIn(shared, head)
         self.assertEqual(self.js.count("function repliesBox("), 1)
         self.assertEqual(self.js.count("function itemActions("), 1)
         self.assertEqual(self.js.count("function cardTools("), 1)
@@ -1750,7 +1756,7 @@ class TestReplyThreadFollowsItsParent(unittest.TestCase):
     def test_editor_is_last_in_both_card_layouts(self):
         for signature in ("function renderItem(anno, isOrphan)", "function renderCommentItem(anno)"):
             card = _block(self.js, signature)
-            self.assertLess(card.index("wrap.appendChild(acts)"), card.index("appendReplyEditor(wrap, anno)"))
+            self.assertLess(card.index("wrap.appendChild(box)"), card.index("appendReplyEditor(wrap, anno)"))
             self.assertEqual(card.count("appendReplyEditor(wrap, anno)"), 1)
 
     def test_reply_box_uses_the_card_width(self):
@@ -1917,17 +1923,16 @@ class TestCommentPanelFoldsAllOriginalComments(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.js = ANNO_JS.read_text(encoding="utf-8")
-        cls.row = _block(cls.js, "function sortRow()")
+        cls.row = _block(cls.js, "function sortRow(")
         cls.fn = _block(cls.js, "function foldAllComments(folded)")
 
     def test_the_two_controls_live_in_the_comment_control_row(self):
-        self.assertIn('"全部展开"', self.row)
-        self.assertIn('"全部折叠"', self.row)
+        self.assertIn('"展开全部回复"', self.row)
+        self.assertIn('"收起全部回复"', self.row)
         self.assertIn("foldAllComments(", self.row)
         # 排序是单选组,这两颗不是它的选项 —— 摆在 radiogroup 外面
         self.assertIn('group.setAttribute("role", "radiogroup")', self.row)
-        self.assertLess(self.row.index('group.setAttribute("role", "radiogroup")'),
-                        self.row.index('"全部展开"'))
+        self.assertLess(self.row.index("row.appendChild(group)"), self.row.index("row.appendChild(all)"))
 
     def test_it_covers_only_comments_in_the_selected_scope(self):
         """全部展开和全部折叠仅作用于当前筛选范围内的整页评论。"""
@@ -2133,10 +2138,10 @@ class TestReplyAndDeleteAreIcons(unittest.TestCase):
         self.assertIn("b.innerHTML = icon", fn)
 
     def test_icon_button_has_hover_and_focus_states(self):
-        rule = _block(self.css, ".aipm-anno__ibtn {")
+        rule = _block(self.css, "\n.aipm-anno__ibtn {")
         self.assertIn("width: 1.4rem", rule)
         self.assertIn("height: 1.4rem", rule)
-        self.assertIn("fill: currentColor", _block(self.css, ".aipm-anno__ibtn svg {"))
+        self.assertIn("fill: currentColor", _block(self.css, "\n.aipm-anno__ibtn svg {"))
         self.assertIn(".aipm-anno__ibtn:hover {", self.css)
         self.assertIn(".aipm-anno__ibtn:focus-visible {", self.css)
 
@@ -2216,7 +2221,7 @@ class TestReplyAndDeleteAreIcons(unittest.TestCase):
         head = _block(self.js, "function cardReplyButton(anno)")
         self.assertIn("iconButton(ICON.reply", head)
         self.assertNotIn('actionButton("回复"', head)
-        for card in ("function renderItem(anno, isOrphan)", "function renderCommentItem(anno)"):
+        for card in ("function renderItem(anno, isOrphan)", "function commentHead(anno)"):
             self.assertIn("headTools(anno)", _block(self.js, card))
         tools = _block(self.js, "function headTools(")
         # 回勾箭头在编辑 / 删除之前:垃圾桶在最右,与每条回复那一行一致
@@ -2231,12 +2236,11 @@ class TestReplyAndDeleteAreIcons(unittest.TestCase):
         self.assertIn('"登录后回复"', head)
         self.assertIn("auth.loginForDraft(draftForLogin())", head)
         self.assertNotIn("canEdit(", head)
-        # 底部那行会整行消失(一条操作都没有),回复按钮不能跟着它一起没
-        self.assertIn("if (acts.childNodes.length > 0)", self.js)
+        self.assertIn("cardReplyButton(anno)", _block(self.js, "function headTools("))
 
     def test_the_bottom_row_lines_up(self):
         """图标按钮自带内边距,点赞与文字链跟着它对齐高度,否则一行里一高一低。"""
-        self.assertIn("height: 1.4rem", _block(self.css, ".aipm-anno__like {"))
+        self.assertIn("height: 1.4rem", _block(self.css, "\n.aipm-anno__like {"))
         self.assertIn(
             "height: 1.4rem",
             _block(self.css, ".aipm-anno__item-actions .aipm-anno__link {"),

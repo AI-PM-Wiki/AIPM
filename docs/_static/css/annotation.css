@@ -374,14 +374,20 @@ html.aipm-anno-mode--sheet .aipm-anno__head {
    5. 列表
    ---------------------------------------------------------------------------- */
 .aipm-anno__list {
+  --aipm-anno-inset: .7rem;
   flex: 1 1 auto;
   min-height: 0;
-  padding: .65rem .7rem calc(1rem + env(safe-area-inset-bottom));
+  padding: .65rem var(--aipm-anno-inset) calc(1rem + env(safe-area-inset-bottom));
   background: color-mix(in srgb, var(--md-default-fg-color) 3%, var(--md-default-bg-color));
   scrollbar-width: thin;
   overflow-y: auto;
   overscroll-behavior: contain;
   scrollbar-gutter: stable;
+}
+/* 滚动条占用右侧留白，筛选前后卡片保持居中。 */
+.aipm-anno__list.is-comments {
+  --card-inset: max(var(--aipm-anno-inset), var(--aipm-anno-gutter) + 3px);
+  padding-inline: var(--card-inset) calc(var(--card-inset) - var(--aipm-anno-gutter));
 }
 .aipm-anno__empty {
   margin: 0;
@@ -405,61 +411,67 @@ html.aipm-anno-mode--sheet .aipm-anno__head {
   outline: 2px solid var(--md-accent-fg-color);
   outline-offset: 2px;
 }
-/* 评论排序与回复展开操作。 */
-.aipm-anno__sort {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: .25rem;
-  margin: .15rem 0 .5rem;
-}
-/* 排序芯片是单选组,「全部展开 / 全部折叠」是旁边两颗动作 —— 分两格摆,
-   中间用 spacer 顶开:左边管顺序,右边管收放。 */
-.aipm-anno__sort-group {
-  display: flex;
-  align-items: center;
-  padding: .15rem;
-  border-radius: .45rem;
-  background: var(--aipm-anno-soft);
-}
+/* 排序与回复控制位于筛选栏右侧。 */
+.aipm-anno__sort,
+.aipm-anno__sort-group,
 .aipm-anno__foldall {
   display: flex;
-  flex: none;
   align-items: center;
-  gap: .55rem;
 }
-/* 这两颗在一条 flex 横排里,不要 .aipm-anno__replies-fold 那套块级外边距。 */
-.aipm-anno__foldall .aipm-anno__replies-fold {
-  margin: 0;
-  min-height: 1.75rem;
-  color: var(--md-default-fg-color--light);
-  font-weight: 500;
+.aipm-anno__sort {
+  margin-inline-end: -.3rem;
 }
-.aipm-anno__foldall .aipm-anno__replies-fold:hover {
-  color: var(--aipm-anno-accent);
-  text-decoration: none;
+.aipm-anno__foldall::before {
+  content: "";
+  width: 1px;
+  height: .8rem;
+  margin-inline: .2rem;
+  background: var(--aipm-anno-line);
+}
+.aipm-anno__foldall .aipm-anno__ibtn {
+  width: 1.8rem;
+  height: 1.8rem;
+  border-radius: .35rem;
+}
+.aipm-anno__foldall .aipm-anno__ibtn svg {
+  width: .95rem;
+  height: .95rem;
+  fill: none;
 }
 .aipm-anno__sort-btn {
-  min-height: 1.5rem;
-  padding: .15rem .6rem;
+  position: relative;
+  min-height: 2.2rem;
+  min-width: 2.2rem;
+  padding: 0 .4rem;
   border: 0;
-  border-radius: .32rem;
+  border-radius: .3rem;
   color: var(--md-default-fg-color--light);
   background: transparent;
   font-family: inherit;
-  font-size: .6875rem;
+  font-size: .675rem;
   white-space: nowrap;
   cursor: pointer;
-  transition: color .15s ease, background-color .15s ease;
+  transition: color .15s ease;
+}
+.aipm-anno__sort button:focus-visible {
+  outline-offset: -2px;
 }
 .aipm-anno__sort-btn:hover {
   color: var(--md-default-fg-color);
 }
 .aipm-anno__sort-btn.is-active {
   color: var(--aipm-anno-accent);
-  background: var(--aipm-anno-surface);
-  box-shadow: 0 1px 3px rgb(0 0 0 / 12%);
   font-weight: 600;
+}
+.aipm-anno__sort-btn.is-active::after {
+  position: absolute;
+  inset: auto 0 .3rem;
+  width: .9rem;
+  height: 2px;
+  margin: auto;
+  border-radius: 2px;
+  background: currentColor;
+  content: "";
 }
 
 /* 评论模式下的新建入口 —— 那里没有划词这个动作,得有一颗看得见的按钮。 */
@@ -503,10 +515,8 @@ html.aipm-anno-mode--sheet .aipm-anno__head {
   overflow-wrap: anywhere;
 }
 .aipm-anno__comment {
-  border-left-width: 3px;
-}
-.aipm-anno__comment[data-mine="true"] {
-  border-left-color: var(--md-accent-fg-color);
+  padding-block: .4rem .7rem;
+  box-shadow: 0 1px 2px rgb(0 0 0 / 3%);
 }
 .aipm-anno__comment.is-flash,
 .aipm-anno__item.is-flash {
@@ -515,15 +525,34 @@ html.aipm-anno-mode--sheet .aipm-anno__head {
 .aipm-anno__chead {
   display: flex;
   align-items: center;
-  gap: .45rem;
+  gap: .35rem;
+  margin-inline-end: -.4rem;
+}
+.aipm-anno__chead .aipm-anno__item-actions {
+  flex: none;
+  flex-wrap: nowrap;
+  gap: 0;
+  margin: 0 0 0 auto;
+}
+.aipm-anno__chead .aipm-anno__like {
+  min-width: 1.8rem;
+  height: 1.8rem;
+  border-radius: .35rem;
+  font-size: .625rem;
+  font-variant-numeric: tabular-nums;
+}
+.aipm-anno__chead .aipm-anno__like svg,
+.aipm-anno__chead .aipm-anno__headtools > button svg {
+  width: .9rem;
+  height: .9rem;
 }
 .aipm-anno__cavatar {
   display: flex;
   flex: none;
   align-items: center;
   justify-content: center;
-  width: 1.5rem;
-  height: 1.5rem;
+  width: 1.25rem;
+  height: 1.25rem;
   overflow: hidden;
   border-radius: 999px;
   background: var(--md-default-fg-color--lightest);
@@ -587,37 +616,53 @@ a.aipm-anno__reply-who:hover {
   color: var(--md-accent-fg-color);
   text-decoration: underline;
 }
-/* 登录 ID 与时间分行显示，可见范围位于登录 ID 后方。 */
+/* 长用户名与时间可以分行，操作始终靠右。 */
 .aipm-anno__cwho {
   display: flex;
-  flex-direction: column;
-  min-width: 0;
-  gap: .12rem;
-  line-height: 1.3;
-}
-.aipm-anno__cline {
-  display: flex;
   align-items: center;
-  gap: .35rem;
+  flex-wrap: wrap;
   min-width: 0;
+  gap: .05rem .45rem;
+  line-height: 1.4;
+}
+.aipm-anno__cwho button.aipm-anno__vischip {
+  gap: .2rem;
+  margin-inline-start: -.25rem;
+  padding-inline: .25rem .15rem;
+  color: color-mix(in srgb, var(--md-default-fg-color) 80%, var(--aipm-anno-surface));
+  font-family: inherit;
+  font-size: .675rem;
+  font-weight: 500;
+}
+.aipm-anno__cwho .aipm-anno__vischip:hover,
+.aipm-anno__cwho .aipm-anno__vischip[aria-expanded="true"] {
+  color: var(--aipm-anno-accent);
+}
+.aipm-anno__cwho .aipm-anno__vischip.is-local svg:first-child {
+  color: color-mix(in srgb, var(--aipm-anno-purple) 70%, var(--md-default-fg-color));
 }
 .aipm-anno__cname {
   min-width: 0;
   overflow: hidden;
-  font-size: .75rem;
+  font-size: .7rem;
   font-weight: 600;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+.aipm-anno__comment[data-mine="true"] .aipm-anno__cname {
+  color: var(--aipm-anno-accent);
+}
 .aipm-anno__ctime {
   color: var(--md-default-fg-color--light);
-  font-size: .625rem;
+  font-size: .6rem;
+  white-space: nowrap;
 }
 .aipm-anno__cbody {
-  margin: .5rem 0 0;
-  line-height: 1.65;
+  margin: .15rem 0 0;
+  font-size: .75rem;
+  line-height: 1.7;
   white-space: pre-wrap;
-  word-break: break-word;
+  overflow-wrap: anywhere;
 }
 
 .aipm-anno__filters {
@@ -627,6 +672,9 @@ a.aipm-anno__reply-who:hover {
   justify-content: space-between;
   padding: .25rem .7rem;
   border-bottom: 1px solid var(--aipm-anno-divider);
+}
+.aipm-anno__filters:has(.aipm-anno__sort) {
+  padding-block: 0;
 }
 html.aipm-anno-mode--dock .aipm-anno__filters {
   min-height: var(--pm-header-h);
@@ -979,6 +1027,11 @@ button.aipm-anno__vischip:focus-visible {
   background: color-mix(in srgb, currentColor 9%, transparent);
 }
 @media (pointer: coarse), (max-width: 48em) {
+  .aipm-anno__foldall .aipm-anno__ibtn,
+  .aipm-anno__chead .aipm-anno__like {
+    min-width: 44px;
+    min-height: 44px;
+  }
   button.aipm-anno__vischip {
     min-width: 44px;
     min-height: 44px;
@@ -1262,6 +1315,15 @@ button.aipm-anno__vischip:focus-visible {
 }
 .aipm-anno__replies-fold {
   font-weight: 600;
+}
+.aipm-anno__comment .aipm-anno__replies-fold {
+  color: var(--md-default-fg-color--light);
+  font-size: .65rem;
+  font-weight: 500;
+}
+.aipm-anno__comment .aipm-anno__replies-fold:hover {
+  color: var(--aipm-anno-accent);
+  text-decoration: none;
 }
 .aipm-anno__reply.is-flash {
   border-radius: .2rem;
@@ -1823,8 +1885,9 @@ button.aipm-anno__vischip:focus-visible {
 }
 .aipm-anno__composer[aria-busy="true"] .aipm-anno__input { opacity: .7; }
 @media (max-width: 24rem) {
-  .aipm-anno__list { padding-inline: .6rem; }
-  .aipm-anno__item, .aipm-anno__comment { padding: .55rem; }
+  .aipm-anno__list { --aipm-anno-inset: .6rem; }
+  .aipm-anno__item { padding: .55rem; }
+  .aipm-anno__comment { padding: .25rem .6rem .6rem; }
   .aipm-anno__draft { padding: .55rem .55rem .15rem; }
   .aipm-anno__filters { padding-inline: .6rem; }
   .aipm-anno__actions { gap: .1rem; }

@@ -107,6 +107,10 @@
   ];
 
   var ICON = {
+    expandAll:
+      '<svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m7 8 5-5 5 5M7 16l5 5 5-5M4 12h16"/></svg>',
+    collapseAll:
+      '<svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m7 3 5 5 5-5M7 21l5-5 5 5M4 12h16"/></svg>',
     marker:
       '<svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m14 4 2-2 6 6-9 9-6-6 7-7ZM8 12l-4 4 2 2 2-1 2 1 2-2"/><path d="M3 21h16" stroke="var(--aipm-mark-ink)" stroke-width="3"/></svg>',
     chevron:
@@ -725,9 +729,11 @@
     refreshPeek();
     var m = metrics();
     var sbw = panels ? panels.scrollbarWidth() : 0;
-    var key = m.peek + "/" + m.half + "/" + m.expanded + "/" + sbw;
+    var gutter = els.list.offsetWidth - els.list.clientWidth;
+    var key = m.peek + "/" + m.half + "/" + m.expanded + "/" + sbw + "/" + gutter;
     if (key === appliedMetrics) return;
     appliedMetrics = key;
+    els.list.style.setProperty("--aipm-anno-gutter", gutter + "px");
     var st = document.documentElement.style;
     st.setProperty("--aipm-anno-sheet-peek", m.peek + "px");
     st.setProperty("--aipm-anno-sheet-half", m.half + "px");
@@ -1268,8 +1274,6 @@
     };
   }
 
-  /* 排序开关:两颗芯片,没有「排序」二字 —— 芯片自己写着「最热 / 最新」,
-     再挂一个提示语只是占地方。语义由 radiogroup 的 aria-label 承担。 */
   /**
    * 一次收放所有**原始评论**的回复区。
    *
@@ -1287,13 +1291,11 @@
     render();
   }
 
-  function sortRow() {
+  function sortRow(hasReplies) {
     var prefs = store.prefs();
     var row = document.createElement("div");
     row.className = "aipm-anno__sort";
 
-    /* 排序是一个单选组,「全部展开 / 全部折叠」不是它的选项 —— 所以后者摆在
-       radiogroup 外面,免得读屏软件把那两颗念成第三、第四种排序。 */
     var group = document.createElement("div");
     group.className = "aipm-anno__sort-group";
     group.setAttribute("role", "radiogroup");
@@ -1319,25 +1321,24 @@
       b.addEventListener("click", function () {
         store.setPrefs({ commentSort: s.id });
         render();
-        els.list.querySelector(".aipm-anno__sort-btn.is-active").focus({ preventScroll: true });
+        els.list.scrollTop = 0;
+        els.filters.querySelector(".aipm-anno__sort-btn.is-active").focus({ preventScroll: true });
       });
       group.appendChild(b);
     });
     row.appendChild(group);
-
-    row.appendChild(spacerNode());
+    if (!hasReplies) return row;
 
     var all = document.createElement("span");
     all.className = "aipm-anno__foldall";
     [
-      { label: "全部展开", folded: false },
-      { label: "全部折叠", folded: true }
+      { label: "展开全部回复", icon: ICON.expandAll, action: "expand-all", folded: false },
+      { label: "收起全部回复", icon: ICON.collapseAll, action: "collapse-all", folded: true }
     ].forEach(function (item) {
-      all.appendChild(
-        moreButton("aipm-anno__replies-fold", item.label, function () {
-          foldAllComments(item.folded);
-        })
-      );
+      all.appendChild(iconButton(item.icon, item.label, item.action, function () {
+        foldAllComments(item.folded);
+        els.filters.querySelector('[data-action="' + item.action + '"]').focus({ preventScroll: true });
+      }));
     });
     row.appendChild(all);
     return row;
@@ -1412,10 +1413,10 @@
     els.count.hidden = items.length === 0;
     els.list.textContent = "";
 
+    var sorting = els.filters.querySelector(".aipm-anno__sort");
+    if (sorting) sorting.remove();
     if (panelMode === "comments" && items.length > 0) {
-      var sorting = sortRow();
-      if (!items.some(repliesOf)) sorting.querySelector(".aipm-anno__foldall").remove();
-      els.list.appendChild(sorting);
+      els.filters.appendChild(sortRow(items.some(repliesOf)));
     }
 
     var inComments = panelMode === "comments";
@@ -2071,11 +2072,7 @@
     return wrap;
   }
 
-  /**
-   * 评论卡。**不复用批注卡的骨架** —— 评论不锚正文,那张卡的顶栏(色点、引文、
-   * 可见范围、角标)在这里全是空的,正文也没有高亮可画。评论要的是另一套:
-   * 谁、什么时候、说了什么。头像是它的锚点,时间戳是它的顺序感。
-   */
+  /** 评论卡依次展示作者与操作、正文、讨论和回复编辑器。 */
   function renderCommentItem(anno) {
     /* 编辑就在原位置进行:轮到这条时直接把卡片换成编辑态,而不是另起一张。 */
     if (editorDraft && editorDraft.kind === "edit" && editorDraft.annoId === anno.id) {
@@ -2086,13 +2083,8 @@
     var wrap = document.createElement("article");
     wrap.className = "aipm-anno__comment" + (isLocal(anno) ? " rr-block" : "");
     wrap.setAttribute("data-anno-id", anno.id);
-    /* 自己发的留一条左边线,那是卡片自己要说的。 */
     wrap.setAttribute("data-mine", canEdit(anno) ? "true" : "false");
-
-    var head = commentHead(displayAuthor(anno.author), anno.createdAt);
-    head.querySelector(".aipm-anno__cline").appendChild(visChip(anno));
-    head.appendChild(headTools(anno));
-    wrap.appendChild(head);
+    wrap.appendChild(commentHead(anno));
 
     var bodyText = escapeText(anno.body);
     if (bodyText) {
@@ -2104,9 +2096,6 @@
 
     var box = repliesBox(anno, { cardFold: true });
     if (box) wrap.appendChild(box);
-
-    var acts = itemActions(anno, false);
-    if (acts.childNodes.length > 0) wrap.appendChild(acts);
     appendReplyEditor(wrap, anno);
     return wrap;
   }
@@ -2918,20 +2907,22 @@
     return author;
   }
 
-  /**
-   * 评论顶栏：头像、GitHub 登录 ID 和发布时间。
-   * 名字那一行留给调用方追加可见范围(见 visChip)。
-   */
-  function commentHead(author, iso) {
+  /** 未登录时，本机评论合并作者和可见范围入口。 */
+  function commentHead(anno) {
     var head = document.createElement("div");
     head.className = "aipm-anno__chead";
-    head.appendChild(avatarOf(author));
+    var author = displayAuthor(anno.author);
+    var acts = itemActions(anno, false);
     var who = document.createElement("span");
     who.className = "aipm-anno__cwho";
-    var line = document.createElement("span");
-    line.className = "aipm-anno__cline";
-    line.appendChild(nameOf(author, "aipm-anno__cname"));
-    who.appendChild(line);
+    if (isLocal(anno) && (!author || (!author.githubId && author.login === "本机"))) {
+      who.appendChild(visChip(anno, true));
+    } else {
+      head.appendChild(avatarOf(author));
+      who.appendChild(nameOf(author, "aipm-anno__cname"));
+      acts.prepend(visChip(anno));
+    }
+    var iso = anno.createdAt;
     if (iso) {
       var t = document.createElement("time");
       t.className = "aipm-anno__ctime";
@@ -2940,19 +2931,21 @@
       t.title = absTime(iso);
       who.appendChild(t);
     }
-    head.appendChild(who);
+    acts.appendChild(headTools(anno));
+    head.append(who, acts);
     return head;
   }
 
   /** 卡片共用范围图标，可编辑的记录附带菜单箭头。 */
-  function visChip(anno) {
+  function visChip(anno, showLabel) {
     var v = visOptionOf(anno.visibility);
     var editable = canEdit(anno);
     var chip = document.createElement(editable ? "button" : "span");
     chip.className = "aipm-anno__vischip is-" + v.id;
     chip.title = "可见范围：" + v.label;
     chip.setAttribute("aria-label", chip.title);
-    chip.innerHTML = v.icon + (editable ? ICON.chevron : "");
+    chip.innerHTML = v.icon + (showLabel ? "<span>" + v.label + "</span>" : "") +
+      (editable ? ICON.chevron : "");
     if (!editable) {
       chip.setAttribute("role", "img");
       return chip;
@@ -4596,6 +4589,7 @@
     var label = isComments ? "评论" : "批注";
     var hint = modeSwitchHint();
     els.titleLabel.textContent = label;
+    els.list.classList.toggle("is-comments", isComments);
     els.filter.setAttribute("aria-label", "筛选" + label);
     els.title.title = hint;
     els.title.setAttribute("aria-label", hint);
