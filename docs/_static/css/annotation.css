@@ -375,19 +375,18 @@ html.aipm-anno-mode--sheet .aipm-anno__head {
    ---------------------------------------------------------------------------- */
 .aipm-anno__list {
   --aipm-anno-inset: .7rem;
+  --aipm-anno-gutter: 0px;
+  --card-inset: max(var(--aipm-anno-inset), var(--aipm-anno-gutter) + 3px);
   flex: 1 1 auto;
   min-height: 0;
-  padding: .65rem var(--aipm-anno-inset) calc(1rem + env(safe-area-inset-bottom));
+  padding-block: .65rem calc(1rem + env(safe-area-inset-bottom));
+  /* 滚动条占用右侧留白，筛选前后卡片保持居中。 */
+  padding-inline: var(--card-inset) calc(var(--card-inset) - var(--aipm-anno-gutter));
   background: color-mix(in srgb, var(--md-default-fg-color) 3%, var(--md-default-bg-color));
   scrollbar-width: thin;
   overflow-y: auto;
   overscroll-behavior: contain;
   scrollbar-gutter: stable;
-}
-/* 滚动条占用右侧留白，筛选前后卡片保持居中。 */
-.aipm-anno__list.is-comments {
-  --card-inset: max(var(--aipm-anno-inset), var(--aipm-anno-gutter) + 3px);
-  padding-inline: var(--card-inset) calc(var(--card-inset) - var(--aipm-anno-gutter));
 }
 .aipm-anno__empty {
   margin: 0;
@@ -514,9 +513,15 @@ html.aipm-anno-mode--sheet .aipm-anno__head {
   box-shadow: 0 1px 3px rgb(0 0 0 / 4%);
   overflow-wrap: anywhere;
 }
+.aipm-anno__item,
+.aipm-anno__comment {
+  box-shadow: 0 1px 2px rgb(0 0 0 / 3%);
+}
 .aipm-anno__comment {
   padding-block: .4rem .7rem;
-  box-shadow: 0 1px 2px rgb(0 0 0 / 3%);
+}
+.aipm-anno__item {
+  padding-block: .65rem .3rem;
 }
 .aipm-anno__comment.is-flash,
 .aipm-anno__item.is-flash {
@@ -528,20 +533,12 @@ html.aipm-anno-mode--sheet .aipm-anno__head {
   gap: .35rem;
   margin-inline-end: -.4rem;
 }
-.aipm-anno__chead .aipm-anno__item-actions {
+.aipm-anno__item-actions {
+  display: flex;
   flex: none;
-  flex-wrap: nowrap;
-  gap: 0;
-  margin: 0 0 0 auto;
+  align-items: center;
+  margin-inline-start: auto;
 }
-.aipm-anno__chead .aipm-anno__like {
-  min-width: 1.8rem;
-  height: 1.8rem;
-  border-radius: .35rem;
-  font-size: .625rem;
-  font-variant-numeric: tabular-nums;
-}
-.aipm-anno__chead .aipm-anno__like svg,
 .aipm-anno__chead .aipm-anno__headtools > button svg {
   width: .9rem;
   height: .9rem;
@@ -756,9 +753,6 @@ html.aipm-anno-mode--dock .aipm-anno__filters {
   height: .8rem;
   fill: currentColor;
 }
-.aipm-anno__item {
-  padding-bottom: .4rem;
-}
 .aipm-anno__dotwrap {
   position: relative;
   display: inline-flex;
@@ -767,8 +761,9 @@ html.aipm-anno-mode--dock .aipm-anno__filters {
 .aipm-anno__dot {
   display: grid;
   place-items: center;
-  width: 1.65rem;
-  height: 1.65rem;
+  width: 1.8rem;
+  height: 1.8rem;
+  padding: 0;
   border-radius: .35rem;
   color: var(--md-default-fg-color--light);
   cursor: pointer;
@@ -781,6 +776,10 @@ html.aipm-anno-mode--dock .aipm-anno__filters {
 .aipm-anno__dot[aria-expanded="true"] {
   color: var(--md-default-fg-color);
   background-color: var(--aipm-anno-soft);
+}
+.aipm-anno__dot:focus-visible {
+  outline: 2px solid var(--aipm-anno-accent);
+  outline-offset: 1px;
 }
 .aipm-anno__pop {
   gap: 3px;
@@ -858,18 +857,24 @@ html.aipm-anno-mode--dock .aipm-anno__filters {
   color: var(--aipm-anno-pink);
   background: var(--aipm-anno-pink-bg);
 }
-.aipm-anno__meta .aipm-anno__cavatar {
-  width: 1.2rem;
-  height: 1.2rem;
-  font-size: .625rem;
+.aipm-anno__byline {
+  display: flex;
+  align-items: center;
+  gap: .3rem;
+  margin-bottom: .35rem;
 }
-.aipm-anno__iname {
+.aipm-anno__byline .aipm-anno__cavatar {
+  width: 1rem;
+  height: 1rem;
+  font-size: .6rem;
+}
+.aipm-anno__byline .aipm-anno__iname {
   flex: 0 1 auto;
   min-width: 0;
   overflow: hidden;
-  color: var(--md-default-fg-color);
-  font-size: .75rem;
-  font-weight: 600;
+  color: color-mix(in srgb, var(--md-default-fg-color) 78%, var(--aipm-anno-surface));
+  font-size: .65rem;
+  font-weight: 500;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
@@ -1028,21 +1033,16 @@ button.aipm-anno__vischip:focus-visible {
 }
 @media (pointer: coarse), (max-width: 48em) {
   .aipm-anno__foldall .aipm-anno__ibtn,
-  .aipm-anno__chead .aipm-anno__like {
-    min-width: 44px;
-    min-height: 44px;
-  }
+  .aipm-anno__footer .aipm-anno__dot,
+  .aipm-anno__item-actions .aipm-anno__like,
+  .aipm-anno__headtools > .aipm-anno__ibtn,
+  .aipm-anno__reply-tools > .aipm-anno__ibtn,
   button.aipm-anno__vischip {
     min-width: 44px;
     min-height: 44px;
   }
   .aipm-anno__toolmenu .aipm-anno__ibtn {
     min-height: 44px;
-  }
-  .aipm-anno__headtools > .aipm-anno__ibtn,
-  .aipm-anno__reply-tools > .aipm-anno__ibtn {
-    width: 2.2rem;
-    height: 2.2rem;
   }
 }
 /* 删除确认只覆盖批注面板,背景模糊与面板几何保持一致。 */
@@ -1156,12 +1156,33 @@ button.aipm-anno__vischip:focus-visible {
 .aipm-anno__item-quote {
   margin: 0;
   padding: 0;
-  font-size: .76rem;
-  line-height: 1.8;
+  font-size: .75rem;
+  line-height: 1.7;
   font-style: normal;
   border-radius: .2rem;
   cursor: pointer;
   transition: color .15s ease;
+}
+/* 短引文完整显示划线，两侧的文字从远离划线的一端省略。 */
+.aipm-anno__item-quote:has(.aipm-anno__quote-context) {
+  display: flex;
+  align-items: center;
+  white-space: nowrap;
+}
+.aipm-anno__item-quote:has(.aipm-anno__quote-context) .aipm-anno__quote-ink {
+  flex: none;
+  padding-block: 2px 0;
+  line-height: 1.4;
+}
+.aipm-anno__quote-context {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--md-default-fg-color--light);
+  text-overflow: ellipsis;
+  white-space: pre;
+}
+.aipm-anno__quote-context:first-child {
+  direction: rtl;
 }
 .aipm-anno__item-quote:hover {
   color: var(--aipm-anno-accent);
@@ -1171,7 +1192,7 @@ button.aipm-anno__vischip:focus-visible {
   outline-offset: 1px;
 }
 .aipm-anno__item-body {
-  margin: .35rem 0 0;
+  margin: .4rem 0 0;
   font-size: .75rem;
   line-height: 1.65;
   white-space: pre-wrap;
@@ -1405,35 +1426,47 @@ button.aipm-anno__vischip:focus-visible {
   opacity: .6;
   cursor: progress;
 }
-.aipm-anno__meta {
+/* 引文与笔记下方的时间和操作各自保持一行。 */
+.aipm-anno__footer {
   display: flex;
-  flex: 1 1 4rem;
-  min-width: 0;
-  gap: .3rem;
   align-items: center;
   flex-wrap: wrap;
+  margin: .2rem -.4rem 0 -.3rem;
+}
+.aipm-anno__meta {
+  display: flex;
+  align-items: center;
+  gap: .2rem;
+  font-variant-numeric: tabular-nums;
+}
+.aipm-anno__meta .aipm-anno__vischip {
+  height: 1.8rem;
+  color: var(--md-default-fg-color--light);
+}
+.aipm-anno__meta .aipm-anno__vischip svg:first-child {
+  width: .8rem;
+  height: .8rem;
+}
+.aipm-anno__meta button.aipm-anno__vischip:is(:hover, :focus-visible, [aria-expanded="true"]) {
+  color: var(--aipm-anno-accent);
+}
+/* 触屏直接提供全部操作，鼠标和键盘进入卡片时显示画笔与未使用的点赞。 */
+@media (hover: hover) and (pointer: fine) and (min-width: 48.01em) {
+  .aipm-anno__item:not(:hover, :focus-within, :has(:popover-open)) .aipm-anno__footer
+    :is(.aipm-anno__dot, .aipm-anno__like:not(:has(span), .is-on)) {
+    opacity: 0;
+  }
+}
+.aipm-anno__orphan {
+  display: flex;
+  align-items: center;
+  gap: .5rem;
+  margin-top: .3rem;
   color: var(--md-default-fg-color--light);
   font-size: .625rem;
 }
-.aipm-anno__meta .aipm-anno__iname {
-  max-width: 100%;
-  font-size: .65rem;
-}
-.aipm-anno__meta time {
-  white-space: nowrap;
-}
-.aipm-anno__item .aipm-anno__item-actions {
-  margin: .25rem -.3rem 0 0;
-  gap: .18rem;
-}
-.aipm-anno__item-actions {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: .1rem .3rem;
-  margin-top: .4rem;
-}
 .aipm-anno__link {
+  min-height: 1.6rem;
   padding: 0;
   border: 0;
   color: var(--md-typeset-a-color, var(--md-accent-fg-color));
@@ -1446,23 +1479,25 @@ button.aipm-anno__vischip:focus-visible {
 .aipm-anno__like {
   display: inline-flex;
   justify-content: center;
-  min-width: 1.65rem;
+  min-width: 1.8rem;
   align-items: center;
   gap: .15rem;
-  height: 1.4rem;
+  height: 1.8rem;
   padding: 0 .3rem;
   border: 0;
-  border-radius: .25rem;
+  border-radius: .35rem;
   color: var(--md-default-fg-color--light);
   background: transparent;
   font-family: inherit;
-  font-size: .6875rem;
+  font-size: .625rem;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
   cursor: pointer;
   transition: color .15s ease, background-color .15s ease;
 }
 .aipm-anno__like svg {
-  width: .85rem;
-  height: .85rem;
+  width: .9rem;
+  height: .9rem;
   fill: currentColor;
 }
 .aipm-anno__like:hover {
@@ -1478,10 +1513,6 @@ button.aipm-anno__vischip:focus-visible {
 }
 .aipm-anno__link:hover {
   text-decoration: underline;
-}
-/* 文字链跟着图标按钮一起站在这一行里,高度对齐才不会一高一低。 */
-.aipm-anno__item-actions .aipm-anno__link {
-  height: 1.4rem;
 }
 
 /* ----------------------------------------------------------------------------
@@ -1886,7 +1917,7 @@ button.aipm-anno__vischip:focus-visible {
 .aipm-anno__composer[aria-busy="true"] .aipm-anno__input { opacity: .7; }
 @media (max-width: 24rem) {
   .aipm-anno__list { --aipm-anno-inset: .6rem; }
-  .aipm-anno__item { padding: .55rem; }
+  .aipm-anno__item { padding: .55rem .6rem .2rem; }
   .aipm-anno__comment { padding: .25rem .6rem .6rem; }
   .aipm-anno__draft { padding: .55rem .55rem .15rem; }
   .aipm-anno__filters { padding-inline: .6rem; }

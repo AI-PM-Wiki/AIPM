@@ -998,7 +998,7 @@ class TestUiRoundThree(unittest.TestCase):
         apply = _block(self.js, "function applyAll()")
         self.assertIn("offsetOf(nodes, range.startContainer, range.startOffset)", apply)
         self.assertIn("offsetOf(nodes, range.endContainer, range.endOffset)", apply)
-        self.assertLess(apply.index("positions.set(anno.id, { start: start, end: end })"),
+        self.assertLess(apply.index("positions.set(anno.id, { start: start, end: end,"),
                         apply.index("markRange(range, anno, nodes)"))
         block = _block(self.js, "function positionKey(")
         self.assertIn("positions.get(anno.id)", block)
@@ -1085,7 +1085,8 @@ class TestUiRoundThree(unittest.TestCase):
         self.assertIn("aipm-anno__dotwrap", marker)
         self.assertIn('dot.type = "button"', marker)
         self.assertIn("ICON.marker", marker)
-        self.assertIn("headTools(anno)", item)
+        self.assertIn("itemActions(anno)", item)
+        self.assertIn("headTools(anno)", _block(self.js, "function itemActions("))
         self.assertIn("cardTools(anno)", _block(self.js, "function headTools("))
         tools = _block(self.js, "function cardTools(")
         # 断言的是「两颗带 data-action 的图标按钮」,不锁具体的类名
@@ -1228,7 +1229,8 @@ class TestUiRoundFour(unittest.TestCase):
     def test_same_sentence_uses_overlapping_document_positions(self):
         """同句批注按正文位置相交判定，其他位置的相同文本独立显示。"""
         sentence = _block(self.js, "function sentenceAt(")
-        self.assertIn('granularity: "sentence"', sentence)
+        self.assertIn('granularity: "sentence"', self.js)
+        self.assertIn("sentences.segment(text).containing(at)", sentence)
         self.assertIn("base + sentence.index", sentence)
         self.assertIn("start + sentence.segment.length", sentence)
         scope = _block(self.js, "function inPassage(")
@@ -1526,7 +1528,7 @@ class TestUiRoundFour(unittest.TestCase):
     # ---- 点赞 ----
 
     def test_like_button_on_all_annotations(self):
-        acts = _block(self.js, "function itemActions(anno, isOrphan)")
+        acts = _block(self.js, "function itemActions(anno)")
         self.assertIn("acts.appendChild(likeButton(anno))", acts)
         self.assertNotIn("if (!isLocal(anno)) acts.appendChild(likeButton(anno))", acts)
         btn = _block(self.js, "function likeButton(")
@@ -1667,7 +1669,8 @@ class TestUiRoundFive(unittest.TestCase):
         self.assertNotIn("avatarOf(", local)
         self.assertNotIn("nameOf(", local)
         self.assertIn("acts.prepend(visChip(anno))", head)
-        self.assertIn("acts.appendChild(headTools(anno))", head)
+        self.assertIn("itemActions(anno)", head)
+        self.assertIn("acts.appendChild(headTools(anno))", _block(self.js, "function itemActions("))
 
     def test_comment_body_cannot_be_empty(self):
         fn = _block(self.js, "function submitEditor()")
@@ -1698,9 +1701,10 @@ class TestUiRoundFive(unittest.TestCase):
         comment = _block(self.js, "function renderCommentItem(anno)")
         self.assertIn("commentHead(anno)", comment)
         head = _block(self.js, "function commentHead(anno)")
-        for shared in ("headTools(anno)", "itemActions(anno,", "visChip(anno)"):
+        for shared in ("itemActions(anno)", "visChip(anno)"):
             self.assertIn(shared, item)
             self.assertIn(shared, head)
+        self.assertIn("headTools(anno)", _block(self.js, "function itemActions("))
         self.assertEqual(self.js.count("function repliesBox("), 1)
         self.assertEqual(self.js.count("function itemActions("), 1)
         self.assertEqual(self.js.count("function cardTools("), 1)
@@ -2216,13 +2220,14 @@ class TestReplyAndDeleteAreIcons(unittest.TestCase):
 
     def test_the_reply_button_stands_with_the_other_card_tools(self):
         """回复与编辑、删除共用操作菜单。"""
-        acts = _block(self.js, "function itemActions(anno, isOrphan)")
+        acts = _block(self.js, "function itemActions(anno)")
         self.assertNotIn("ICON.reply", acts)
+        self.assertIn("headTools(anno)", acts)
         head = _block(self.js, "function cardReplyButton(anno)")
         self.assertIn("iconButton(ICON.reply", head)
         self.assertNotIn('actionButton("回复"', head)
         for card in ("function renderItem(anno, isOrphan)", "function commentHead(anno)"):
-            self.assertIn("headTools(anno)", _block(self.js, card))
+            self.assertIn("itemActions(anno)", _block(self.js, card))
         tools = _block(self.js, "function headTools(")
         # 回勾箭头在编辑 / 删除之前:垃圾桶在最右,与每条回复那一行一致
         self.assertLess(tools.index("cardReplyButton(anno)"), tools.index("cardTools(anno)"))
@@ -2238,13 +2243,16 @@ class TestReplyAndDeleteAreIcons(unittest.TestCase):
         self.assertNotIn("canEdit(", head)
         self.assertIn("cardReplyButton(anno)", _block(self.js, "function headTools("))
 
-    def test_the_bottom_row_lines_up(self):
-        """图标按钮自带内边距,点赞与文字链跟着它对齐高度,否则一行里一高一低。"""
-        self.assertIn("height: 1.4rem", _block(self.css, "\n.aipm-anno__like {"))
-        self.assertIn(
-            "height: 1.4rem",
-            _block(self.css, ".aipm-anno__item-actions .aipm-anno__link {"),
-        )
+    def test_annotation_footer_keeps_metadata_and_operations_separate(self):
+        item = _block(self.js, "function renderItem(")
+        self.assertIn("footer.append(meta, acts)", item)
+        self.assertIn("meta.appendChild(visChip(anno))", item)
+        self.assertIn("meta.appendChild(time)", item)
+        self.assertIn("white-space: nowrap", _block(self.css, ".aipm-anno__ctime {"))
+        orphan = _block(item, "if (isOrphan)")
+        self.assertIn('"reanchor"', orphan)
+        self.assertIn("wrap.appendChild(notice)", orphan)
+        self.assertNotIn("reanchor", _block(self.js, "function itemActions("))
 
 
 class TestSnapAnimationStaysSmooth(unittest.TestCase):
@@ -2528,11 +2536,22 @@ class TestUiRoundSeven(unittest.TestCase):
         ink = _block(self.js, "function quoteInk(")
         self.assertIn("aipm-anno__quote-ink", ink)
         self.assertIn('ink.setAttribute("data-style", style)', ink)
-        base = _block(self.css, ".aipm-anno__quote-ink {")
+        base = _block(self.css, ".aipm-anno-mark,\n.aipm-anno__quote-ink {")
         self.assertIn("background: transparent", base)
         self.assertIn("border-bottom: 2px solid transparent", base)
         for style in ("underline", "highlight", "both"):
             self.assertIn(f'.aipm-anno__quote-ink[data-style="{style}"]', self.css)
+
+    def test_context_is_drawn_only_for_verified_short_quotes(self):
+        context = _block(self.js, "function quoteContext(")
+        self.assertIn("range.toString() !== quote", context)
+        self.assertIn("sentences.segment(text).containing(start)", context)
+        self.assertIn("end > sentence.index + sentence.segment.length", context)
+        self.assertIn("quote.length > 10", context)
+        item = _block(self.js, "function renderItem(")
+        self.assertLess(item.index("quoteSurrounding(context.before)"), item.index("quoteInk("))
+        self.assertLess(item.index("quoteInk("), item.index("quoteSurrounding(context.after)"))
+        self.assertNotIn("quoteSurrounding(", _block(self.js, "function buildEditor("))
 
     def test_the_colour_table_is_shared_not_copied(self):
         """色值表只写一份:这条批注是什么色本来就记在卡片的 data-color 上,引文那层

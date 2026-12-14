@@ -274,6 +274,38 @@ export async function checkActionMenu({ directory, taskSpace, spaceId }) {
   return { spaceId: task.spaceId, results };
 }
 
+async function checkAnnotationFooter(page) {
+  const state = await page.evaluate(() => {
+    const card = document.querySelector('.aipm-anno__item');
+    const list = card.parentElement.getBoundingClientRect();
+    const bounds = card.getBoundingClientRect();
+    const footer = card.querySelector('.aipm-anno__footer');
+    const buttons = [...footer.querySelectorAll('button')];
+    const time = footer.querySelector('time');
+    const date = time.getBoundingClientRect();
+    const controls = footer.querySelector('.aipm-anno__item-actions').getBoundingClientRect();
+    const context = document.createElement('canvas').getContext('2d');
+    context.font = getComputedStyle(time).font;
+    const dateWidth = context.measureText(time.title.slice(0, 10)).width;
+    return {
+      centered: Math.abs(bounds.left - list.left - (list.right - bounds.right)) <= 1,
+      compact: !card.querySelector('.aipm-anno__byline, .aipm-anno__cavatar, .aipm-anno__iname'),
+      dateFits: date.left + dateWidth <= controls.left,
+      fits: card.scrollWidth <= card.clientWidth && controls.right <= bounds.right,
+      actions: buttons.map(button => button.dataset.action),
+      aligned: buttons.every(button => {
+        const rect = button.getBoundingClientRect();
+        const size = innerWidth <= 768 ? 44 : 32;
+        return rect.width >= size && rect.height >= size &&
+          Math.abs(rect.top + rect.height / 2 - date.top - date.height / 2) <= 1;
+      }),
+    };
+  });
+  assert.deepEqual(state.actions, ['visibility', 'recolor', 'like', 'options']);
+  assert.ok(state.centered && state.compact && state.dateFits && state.fits && state.aligned, JSON.stringify(state));
+  return state;
+}
+
 export async function checkAnnotationActionMenu({ directory, taskSpace, spaceId }) {
   const config = JSON.parse(await readFile(`${directory}/runtime-config.json`, 'utf8'));
   const task = await taskSpace(spaceId);
@@ -305,7 +337,7 @@ export async function checkAnnotationActionMenu({ directory, taskSpace, spaceId 
     const card = document.querySelector('.aipm-anno__item');
     const quote = card.querySelector('.aipm-anno__item-quote');
     const body = card.querySelector('.aipm-anno__item-body');
-    const actions = card.querySelector('.aipm-anno__item-actions');
+    const actions = card.querySelector('.aipm-anno__footer');
     return {
       first: card.firstElementChild === quote,
       order: quote.getBoundingClientRect().bottom <= body.getBoundingClientRect().top &&
@@ -320,10 +352,27 @@ export async function checkAnnotationActionMenu({ directory, taskSpace, spaceId 
   assert.equal(await page.evaluate(() => document.querySelector('mark.aipm-anno-mark').tabIndex), -1);
   await page.selectOption(filter, 'all');
   assert.equal(await page.evaluate(() => document.querySelector('mark.aipm-anno-mark').tabIndex), 0);
+  const layouts = [];
   for (const width of [320, 390, 1280]) {
     await page.cdp('Emulation.setDeviceMetricsOverride', { width, height: 900, deviceScaleFactor: 1, mobile: false });
     await waitForPanel(page);
     await checkVisibilityIcon(page, '.aipm-anno__item', 'local', true);
+    const footer = '.aipm-anno__item .aipm-anno__footer';
+    const like = footer + ' [data-action="like"]';
+    const marker = footer + ' [data-action="recolor"]';
+    layouts.push({ width, local: await checkAnnotationFooter(page) });
+    await page.focus(footer + ' [data-action="visibility"]');
+    await page.keyboard.press('Tab');
+    assert.ok(await page.evaluate(selector => document.activeElement.matches(selector) &&
+      getComputedStyle(document.activeElement).opacity === '1', marker));
+    await page.click(like);
+    await page.waitForSelector(like + '[aria-pressed="true"] span', { state: 'visible' });
+    await page.hover('.aipm-anno__title');
+    assert.equal(await page.evaluate(selector => getComputedStyle(document.querySelector(selector)).opacity, like), '1');
+    await checkAnnotationFooter(page);
+    await page.hover('.aipm-anno__item');
+    await page.click(like);
+    await page.waitForSelector(like + '[aria-pressed="false"]', { state: 'visible' });
     for (const action of ['recolor', 'visibility', 'options']) {
       const selector = `.aipm-anno__item button[data-action="${action}"]`;
       await page.click(selector);
@@ -343,6 +392,14 @@ export async function checkAnnotationActionMenu({ directory, taskSpace, spaceId 
       await page.keyboard.press('Escape');
       assert.ok(await page.evaluate(selector => document.activeElement.matches(selector), selector));
     }
+  }
+  for (const [attribute, value] of [['style', 'both'], ['color', 'green']]) {
+    await page.hover('.aipm-anno__item');
+    await page.click('.aipm-anno__item [data-action="recolor"]');
+    await page.click(`.aipm-anno__pop:popover-open button[data-${attribute}="${value}"]`);
+    await page.waitForFunction(([key, expected]) =>
+      document.querySelector('.aipm-anno__item').dataset[key] === expected &&
+      document.querySelector('mark.aipm-anno-mark').dataset[key] === expected, [attribute, value]);
   }
   await page.click(trigger);
   assert.equal(await page.evaluate(() => document.querySelector('.aipm-anno__toolmenu').getAttribute('aria-label')), '批注选项');
@@ -375,6 +432,7 @@ export async function checkAnnotationActionMenu({ directory, taskSpace, spaceId 
   await page.click('.aipm-anno__vispop button[data-vis="private"]');
   await page.waitForSelector('.aipm-anno__item .aipm-anno__vischip.is-private', { state: 'visible' });
   await checkVisibilityIcon(page, '.aipm-anno__item', 'private', true);
+  await checkAnnotationFooter(page);
   await page.click(trigger);
   assert.deepEqual(await page.evaluate(() => [...document.querySelectorAll('.aipm-anno__toolmenu button')].map(button => button.dataset.action)), ['ask', 'reply', 'edit', 'delete']);
   assert.equal(await page.evaluate(() => document.querySelector('.aipm-anno__toolmenu button[data-action="ask"]').disabled), false);
@@ -383,16 +441,24 @@ export async function checkAnnotationActionMenu({ directory, taskSpace, spaceId 
   await page.click('.aipm-anno__vispop button[data-vis="public"]');
   await page.waitForSelector('.aipm-anno__item .aipm-anno__vischip.is-public', { state: 'visible' });
   await checkVisibilityIcon(page, '.aipm-anno__item', 'public', true);
+  await checkAnnotationFooter(page);
+  const login = await page.evaluate(() => window.__aipmAnnoAuth.user().login);
   const own = await page.evaluate(() => {
     const mark = document.querySelector('mark.aipm-anno-mark');
     return [mark.dataset.style, mark.dataset.color];
   });
-  assert.deepEqual(own, ['highlight', 'yellow']);
+  assert.deepEqual(own, ['both', 'green']);
   await page.click('.aipm-anno__account');
   await page.click('.aipm-anno__logout');
   await page.waitForFunction(() => !window.__aipmAnnoAuth.isLoggedIn());
   await page.waitForSelector('.aipm-anno__item span.aipm-anno__vischip.is-public', { state: 'visible' });
   await checkVisibilityIcon(page, '.aipm-anno__item', 'public', false);
+  const byline = await page.evaluate(() => {
+    const author = document.querySelector('.aipm-anno__byline');
+    return [author.querySelector('.aipm-anno__iname').textContent,
+      ...[...author.querySelectorAll('a')].map(link => link.href)];
+  });
+  assert.deepEqual(byline, [login, `https://github.com/${login}`, `https://github.com/${login}`]);
   await page.waitForSelector('mark.aipm-anno-mark[data-color="reader"]');
   const reader = await page.evaluate(() => {
     const mark = document.querySelector('mark.aipm-anno-mark');
@@ -435,7 +501,7 @@ export async function checkAnnotationActionMenu({ directory, taskSpace, spaceId 
   const service = await (await fetch(config.control)).json();
   assert.equal(service.writes, 1);
   assert.equal(service.requests.filter(row => row.method === 'DELETE' && row.status === 200).length, 1);
-  const result = { annotationEdit: true, triggerToggleFocus: true, visibilityMenuExclusion: true,
+  const result = { layouts, byline, annotationEdit: true, triggerToggleFocus: true, visibilityMenuExclusion: true,
     privateActions: true, publicAnonymousActions: true, remoteDeleteConfirmation: true, service };
   await writeFile(`${directory}/annotation-action-menu-results.json`, JSON.stringify(result, null, 2));
   console.log(result);
@@ -467,15 +533,42 @@ async function checkSentenceDiscussion(page, directory) {
   const layout = await page.evaluate(() => {
     const cards = [...document.querySelectorAll('.aipm-anno__item')];
     const boxes = cards.map(node => node.getBoundingClientRect());
+    const quote = cards[2].querySelector('.aipm-anno__item-quote');
+    const ink = quote.querySelector('.aipm-anno__quote-ink');
+    const source = document.querySelector('.md-content__inner > p:nth-of-type(2) strong');
     return {
       shared: cards[0].querySelector('.aipm-anno__item-quote').innerText ===
         cards[1].querySelector('.aipm-anno__item-quote').innerText,
+      longQuote: !cards[0].querySelector('.aipm-anno__quote-context'),
+      exact: ink.textContent === source.textContent && quote.ariaLabel === '跳到正文:' + ink.textContent,
+      context: quote.textContent.length > ink.textContent.length &&
+        source.parentElement.textContent.includes(quote.textContent.replace(/^…|…$/g, '')) &&
+        [...quote.querySelectorAll('.aipm-anno__quote-context')].every(node =>
+          getComputedStyle(node).color !== getComputedStyle(ink).color),
       separate: boxes.slice(1).every((rect, index) => rect.top - boxes[index].bottom >= 8),
       borders: cards.every(card => parseFloat(getComputedStyle(card).borderTopWidth) > 0),
       unlocated: cards.some(card => card.innerText.includes('未定位')),
     };
   });
-  assert.deepEqual(layout, { shared: true, separate: true, borders: true, unlocated: false });
+  assert.deepEqual(layout, { shared: true, longQuote: true, exact: true, context: true,
+    separate: true, borders: true, unlocated: false });
+  for (const width of [320, 390, 1280]) {
+    await page.cdp('Emulation.setDeviceMetricsOverride', { width, height: 900, deviceScaleFactor: 1, mobile: false });
+    await waitForPanel(page);
+    const line = await page.evaluate(() => {
+      const quote = document.querySelector('.aipm-anno__quote-context').parentElement;
+      const ink = quote.querySelector('.aipm-anno__quote-ink');
+      const box = quote.getBoundingClientRect();
+      const highlight = ink.getBoundingClientRect();
+      return {
+        singleLine: box.height <= parseFloat(getComputedStyle(quote).lineHeight) + 1,
+        fits: quote.scrollWidth <= quote.clientWidth + 1,
+        complete: highlight.left >= box.left - 1 && highlight.right <= box.right + 1 &&
+          ink.scrollWidth <= ink.clientWidth + 1,
+      };
+    });
+    assert.deepEqual(line, { singleLine: true, fits: true, complete: true }, String(width));
+  }
   await page.screenshot({ path: directory + '/annotation-list.png' });
   await page.click('mark.aipm-anno-mark[data-group="local"] >> nth=0');
   assert.equal(await count(), 2);
