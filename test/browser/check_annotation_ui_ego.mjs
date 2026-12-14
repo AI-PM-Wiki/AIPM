@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { readFile, writeFile } from 'node:fs/promises';
 import { checkSelectionToolbar } from './check_selection_toolbar_ego.mjs';
-import { checkVisibilityIcon } from './check_action_menu_ego.mjs';
+import { checkAnnotationByline, checkVisibilityIcon } from './check_action_menu_ego.mjs';
 
 export async function checkAnnotationUi(configPath, phase, spaceId) {
   const config = JSON.parse(await readFile(configPath, 'utf8'));
@@ -127,7 +127,7 @@ export async function checkAnnotationUi(configPath, phase, spaceId) {
     await page.waitForFunction(text => [...document.querySelectorAll('.aipm-anno__reply-body')]
       .some(node => node.textContent.includes(text)), text);
   }
-  async function checkQuickHighlight(visibility) {
+  async function checkQuickHighlight(visibility, login) {
     const draw = '.aipm-anno__tb-draw';
     const mark = 'mark.aipm-anno-mark[data-group="' + visibility + '"]:not([aria-busy])';
     const quote = await page.evaluate(() => {
@@ -151,6 +151,7 @@ export async function checkAnnotationUi(configPath, phase, spaceId) {
     }, { mark, color, style });
     assert.deepEqual(await page.evaluate(() => [...document.querySelectorAll('.aipm-anno__item')]
       .map(card => card.dataset.annoId)), [id]);
+    await checkAnnotationByline(page, login);
     await page.click(draw);
     await page.waitForSelector(mark, { state: 'detached' });
     assert.equal(await page.evaluate(() => document.querySelectorAll('.aipm-anno__item').length), 0);
@@ -253,8 +254,8 @@ export async function checkAnnotationUi(configPath, phase, spaceId) {
       await reply(body, `Reply ${visibility}`);
       assert.equal(await page.evaluate(() => document.querySelectorAll('.aipm-anno__foldall button').length), 2);
       await verifyUsernames(session.user.login);
+      await checkQuickHighlight(visibility, session.user.login);
       if (visibility !== 'local') {
-        await checkQuickHighlight(visibility);
         const records = await page.evaluate(async api => {
           const response = await fetch(api + '/api/annotations?page=/ai/rag/&scope=mine', {
             headers: { Authorization: 'Bearer ' + window.__aipmAnnoAuth.token() },
