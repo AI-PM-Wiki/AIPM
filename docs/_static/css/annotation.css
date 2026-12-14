@@ -527,10 +527,16 @@ html.aipm-anno-mode--sheet .aipm-anno__head {
 .aipm-anno__item.is-flash {
   background: color-mix(in srgb, var(--aipm-anno-accent) 13%, var(--aipm-anno-surface));
 }
+.aipm-anno__byline,
 .aipm-anno__chead {
   display: flex;
   align-items: center;
   gap: .35rem;
+}
+.aipm-anno__byline {
+  margin-bottom: .4rem;
+}
+.aipm-anno__chead {
   margin-inline-end: -.4rem;
 }
 .aipm-anno__item-actions {
@@ -574,7 +580,7 @@ html.aipm-anno-mode--sheet .aipm-anno__head {
   font-weight: 600;
   line-height: 1;
 }
-/* 没有 GitHub 账号的作者画一个图示:本机记录是一台电脑,智能高亮是助手那颗星。 */
+/* 本机作者与智能高亮共用图标底色。 */
 .aipm-anno__cavatar.is-icon {
   color: var(--aipm-anno-accent);
   background: var(--aipm-anno-tint);
@@ -638,11 +644,13 @@ a.aipm-anno__reply-who:hover {
 .aipm-anno__cwho .aipm-anno__vischip.is-local svg:first-child {
   color: color-mix(in srgb, var(--aipm-anno-purple) 70%, var(--md-default-fg-color));
 }
+.aipm-anno__iname,
 .aipm-anno__cname {
   min-width: 0;
   overflow: hidden;
   font-size: .7rem;
   font-weight: 600;
+  line-height: 1.4;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
@@ -856,27 +864,6 @@ html.aipm-anno-mode--dock .aipm-anno__filters {
 .aipm-anno__ibtn.is-danger:hover {
   color: var(--aipm-anno-pink);
   background: var(--aipm-anno-pink-bg);
-}
-.aipm-anno__byline {
-  display: flex;
-  align-items: center;
-  gap: .3rem;
-  margin-bottom: .35rem;
-}
-.aipm-anno__byline .aipm-anno__cavatar {
-  width: 1rem;
-  height: 1rem;
-  font-size: .6rem;
-}
-.aipm-anno__byline .aipm-anno__iname {
-  flex: 0 1 auto;
-  min-width: 0;
-  overflow: hidden;
-  color: color-mix(in srgb, var(--md-default-fg-color) 78%, var(--aipm-anno-surface));
-  font-size: .65rem;
-  font-weight: 500;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 /* 卡片的可见范围 */
 .aipm-anno__viswrap {

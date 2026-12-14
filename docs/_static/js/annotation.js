@@ -152,6 +152,8 @@
       '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M17.9 17.39c-.26-.8-1.01-1.39-1.9-1.39h-1v-3a1 1 0 0 0-1-1H8v-2h2a1 1 0 0 0 1-1V7h2a2 2 0 0 0 2-2v-.41a7.984 7.984 0 0 1 2.9 12.8M11 19.93c-3.95-.49-7-3.85-7-7.93 0-.62.08-1.22.21-1.79L9 15v1a2 2 0 0 0 2 2m1-16A10 10 0 0 0 2 12a10 10 0 0 0 10 10 10 10 0 0 0 10-10A10 10 0 0 0 12 2"/></svg>',
     lock:
       '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 17a2 2 0 0 0 2-2 2 2 0 0 0-2-2 2 2 0 0 0-2 2 2 2 0 0 0 2 2m6-9a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V10a2 2 0 0 1 2-2h1V6a5 5 0 0 1 5-5 5 5 0 0 1 5 5v2zm-6-5a3 3 0 0 0-3 3v2h6V6a3 3 0 0 0-3-3"/></svg>',
+    person:
+      '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4a4 4 0 0 1 4 4 4 4 0 0 1-4 4 4 4 0 0 1-4-4 4 4 0 0 1 4-4m0 10c4.42 0 8 1.79 8 4v2H4v-2c0-2.21 3.58-4 8-4"/></svg>',
     device:
       '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16v10H4m16 2a2 2 0 0 0 2-2V6a2 2 0 0 0-2-2H4c-1.11 0-2 .89-2 2v10a2 2 0 0 0 2 2H0v2h24v-2z"/></svg>',
     login:
@@ -2098,14 +2100,9 @@
     return wrap;
   }
 
-  /** 本机记录可能来自同一设备上登录过的其他账号。 */
   function annotationByline(anno) {
-    var author = anno.author;
+    var author = displayAuthor(anno.author);
     var smart = anno.origin === "smart";
-    if (!smart) {
-      if (!author || (!author.githubId && author.login === "本机")) return null;
-      if (author.githubId > 0 && author.githubId === auth.user()?.githubId) return null;
-    }
     var byline = document.createElement("div");
     byline.className = "aipm-anno__byline";
     var who = nameOf(author, "aipm-anno__iname");
@@ -2128,8 +2125,7 @@
     wrap.setAttribute("data-color", color);
     wrap.setAttribute("data-style", styleOf(anno));
 
-    var byline = annotationByline(anno);
-    if (byline) wrap.appendChild(byline);
+    wrap.appendChild(annotationByline(anno));
 
     var quoteText = quoteOf(anno);
     if (quoteText) {
@@ -2934,8 +2930,7 @@
     return absTime(iso).slice(0, 10);
   }
 
-  /** 作者头像。服务端不保证给 avatarUrl,退回首字母圆片;头像挂了也退回去。
-      没有账号的「本机」作者画一台电脑;有 GitHub 账号的作者,点头像进入主页。 */
+  /** GitHub 头像或登录名首字母链接到主页。本机作者使用人像图标。 */
   function avatarOf(author) {
     var login = loginOf(author);
     var wrap = authorNode(author, "span", "aipm-anno__cavatar");
@@ -2958,7 +2953,7 @@
       wrap.appendChild(img);
     } else if (login === "本机" && !profileUrl(author)) {
       wrap.classList.add("is-icon");
-      wrap.innerHTML = ICON.device;
+      wrap.innerHTML = ICON.person;
     } else {
       fallback();
     }
