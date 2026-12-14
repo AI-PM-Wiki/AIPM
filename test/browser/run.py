@@ -62,6 +62,15 @@ def requirements(test):
     return "independent", ()
 
 
+def select_cases(tests, group, methods=()):
+    selected = [test for test in tests if group in ("all", requirements(test)[0])
+                and (not methods or test._testMethodName in methods)]
+    missing = set(methods) - {test._testMethodName for test in selected}
+    if missing:
+        raise ValueError("Missing browser methods: " + ", ".join(sorted(missing)))
+    return selected
+
+
 class RecordingResult(unittest.TextTestResult):
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
@@ -105,17 +114,19 @@ def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("pattern", nargs="?", default="")
     parser.add_argument("--module", choices=sorted(path.stem for path in HERE.glob("check_*.py")))
+    parser.add_argument("--method", action="append", default=[], help="Exact method in the selected module")
     parser.add_argument("--group", choices=("all", "independent", "model", "oauth"), default="all")
     parser.add_argument("--report", type=Path)
     args = parser.parse_args()
     if args.module and args.pattern:
         parser.error("--module and pattern cannot be combined")
+    if args.method and not args.module:
+        parser.error("--method requires --module")
     selected = []
     pending = []
-    for test in discover(args.pattern, module=args.module):
+    tests = discover(args.pattern, module=args.module)
+    for test in select_cases(tests, args.group, args.method):
         group, names = requirements(test)
-        if args.group not in ("all", group):
-            continue
         missing = [name for name in names if not os.environ.get(name)]
         if missing:
             pending.append({"test": test.id(), "group": group, "status": "not_run", "missing": missing})
