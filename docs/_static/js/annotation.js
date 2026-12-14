@@ -1617,7 +1617,7 @@
     current.focus({ preventScroll: true });
   }
 
-  /* 批注和评论共用回复列表。每条回复独立开合，一级回复和每组讨论分别分页。 */
+  /* 批注和评论共用回复列表。每条一级回复管理整组讨论。 */
   var REPLY_PREVIEW = 3;
   var REPLY_ROWS_MAX = 20;
   var REPLY_PAGE = 20;
@@ -1626,43 +1626,27 @@
   function replyViewOf(annoId) {
     var v = replyView[annoId];
     if (!v) {
-      v = { page: 1, open: {}, closed: {}, rows: {} };
+      v = { page: 1, closed: {}, rows: {} };
       replyView[annoId] = v;
     }
     return v;
   }
 
-  /** 按对话顺序排列可见回复，父回复始终在自己的子回复前面。 */
-  function plannedRows(childrenOf, openSet, closedSet, node) {
-    var rows = [];
-    var stack = [node];
-    while (stack.length) {
-      var reply = stack.pop();
-      rows.push(reply);
-      var kids = childrenOf[reply.id] || [];
-      var limit = limitOf(reply, kids, openSet, closedSet);
-      for (var i = limit - 1; i >= 0; i--) stack.push(kids[i]);
-    }
-    return rows;
-  }
-
-  function limitOf(node, kids, openSet, closedSet) {
-    if (closedSet[node.id] === true) return 0;
-    if (openSet[node.id] === true) return kids.length;
-    return Math.min(REPLY_PREVIEW, kids.length);
-  }
-
-  /** 从当前回复向上查找到一级回复，返回沿途每条回复的 ID。 */
-  function ancestorChain(byId, reply) {
-    var chain = [];
-    var cur = reply;
-    var guard = 0;
-    while (cur && guard < 1000) {
-      chain.push(cur.id);
-      cur = cur.parentId ? byId[cur.parentId] : null;
-      guard++;
-    }
-    return chain;
+  /** 按发表顺序归入一级回复所在的讨论。直接回复对象已删除时，另起一组。 */
+  function replyThreads(replies) {
+    var threads = [];
+    var byId = new Map();
+    var ordered = replies.slice().sort(function (a, b) {
+      return tsMs(a.createdAt) - tsMs(b.createdAt);
+    });
+    ordered.forEach(function (reply) {
+      var parent = byId.get(reply.parentId);
+      var thread = parent ? parent.thread : { root: reply, index: threads.length, replies: [] };
+      if (parent) thread.replies.push(reply);
+      else threads.push(thread);
+      byId.set(reply.id, { reply: reply, thread: thread, position: thread.replies.length });
+    });
+    return { threads: threads, byId: byId };
   }
 
   /** 成功写入后，按新回复的实际位置展开对话并翻页。 */
@@ -1770,7 +1754,7 @@
     return b;
   }
 
-  /** 批注卡默认收起回复，评论卡默认展开。整张卡片和每条回复独立保存开合状态。 */
+  /** 批注卡默认收起回复，评论卡默认展开。卡片和每组讨论独立保存开合状态。 */
   function repliesBox(anno, opts) {
     var replies = anno.replies || [];
     var replyingHere =
@@ -1797,47 +1781,23 @@
     if (replies.length > 0) {
       var box = document.createElement("div");
       box.className = "aipm-anno__replies";
-      var byId = {};
-      replies.forEach(function (r) {
-        byId[r.id] = r;
-      });
-      /* 父回复被删除后，其直接回复作为一级回复显示。 */
-      var childrenOf = {};
-      replies.forEach(function (r) {
-        var parent = r.parentId && byId[r.parentId] ? r.parentId : "";
-        if (!childrenOf[parent]) childrenOf[parent] = [];
-        childrenOf[parent].push(r);
-      });
+      var groups = replyThreads(replies);
+      var byId = groups.byId;
       var view = replyViewOf(anno.id);
-      var floors = childrenOf[""] || [];
-      var saved = byId[view.revealId];
+      var saved = byId.get(view.revealId);
       if (saved) {
-        var path = ancestorChain(byId, saved);
-        path.slice(1).forEach(function (id) {
-          view.open[id] = true;
-          delete view.closed[id];
-        });
-        var index = floors.indexOf(byId[path[path.length - 1]]);
-        view.page = Math.max(view.page, Math.floor(index / REPLY_PAGE) + 1);
+        var rootId = saved.thread.root.id;
+        view.page = Math.max(view.page, Math.floor(saved.thread.index / REPLY_PAGE) + 1);
+        delete view.closed[rootId];
+        view.rows[rootId] = Math.max(view.rows[rootId] || REPLY_PREVIEW, saved.position);
         delete view.revealId;
       }
 
       /* 写回复时保持目标可见。取消编辑后恢复原来的开合状态。 */
-      var openSet = Object.assign({}, view.open);
-      var closedSet = Object.assign({}, view.closed);
-      var editorChain = replyingHere && replyParent ? ancestorChain(byId, byId[replyParent]) : [];
-      editorChain.slice(1).forEach(function (id) {
-        openSet[id] = true;
-        delete closedSet[id];
-      });
-      var editorFloor = editorChain.length > 0 ? editorChain[editorChain.length - 1] : null;
+      var editor = byId.get(replyParent);
       var page = view.page;
-      if (editorFloor) {
-        floors.forEach(function (f, i) {
-          if (f.id === editorFloor) page = Math.max(page, Math.floor(i / REPLY_PAGE) + 1);
-        });
-      }
-      var shownFloors = floors.slice(0, page * REPLY_PAGE);
+      if (editor) page = Math.max(page, Math.floor(editor.thread.index / REPLY_PAGE) + 1);
+      var shownThreads = groups.threads.slice(0, page * REPLY_PAGE);
 
       /* 要翻页才看得全的时候,先报一句总数 —— 「还有多少条没看见」是这一页唯一
          说不清的事。总共没几条时它就是废话,不挂。 */
@@ -1848,72 +1808,66 @@
         box.appendChild(count);
       }
 
-      shownFloors.forEach(function (floor) {
-        var rows = plannedRows(childrenOf, openSet, closedSet, floor);
-        var cap = view.rows[floor.id] || REPLY_ROWS_MAX;
-        if (saved && rows.indexOf(saved) >= cap) {
-          cap = (Math.floor(rows.indexOf(saved) / REPLY_ROWS_MAX) + 1) * REPLY_ROWS_MAX;
-          view.rows[floor.id] = cap;
-        }
-        if (floor.id === editorFloor) cap = Math.max(cap, rows.indexOf(byId[replyParent]) + 1);
-        var visible = new Set(rows.slice(0, cap));
-        visible.forEach(function (r) {
-          var line = document.createElement("div");
-          line.className = "aipm-anno__reply";
-          line.setAttribute("data-reply-id", r.id);
-          line.tabIndex = -1;
-          line.appendChild(replyHead(anno, r));
-          line.appendChild(replyBody(r, byId[r.parentId]));
-          box.appendChild(line);
+      function appendReply(reply, parent) {
+        var line = document.createElement("div");
+        line.className = "aipm-anno__reply";
+        line.setAttribute("data-reply-id", reply.id);
+        line.tabIndex = -1;
+        line.appendChild(replyHead(anno, reply));
+        line.appendChild(replyBody(reply, parent));
+        box.appendChild(line);
+        return line;
+      }
 
-          var kids = childrenOf[r.id];
-          if (!kids) return;
-          var shown = kids.filter(function (kid) { return visible.has(kid); }).length;
-          var expanded = shown > 0;
-          function setExpanded(expand) {
-            view.open[r.id] = expand;
-            view.closed[r.id] = !expand;
-            if (expand && rows.length >= cap) view.rows[floor.id] = cap + REPLY_ROWS_MAX;
-            render();
-            var selector = '[data-anno-id="' + CSS.escape(anno.id) + '"] [data-reply-id="' +
-              CSS.escape(r.id) + '"] > .aipm-anno__reply-more';
-            els.list.querySelector(selector).focus({ preventScroll: true });
-          }
+      shownThreads.forEach(function (thread) {
+        var id = thread.root.id;
+        var line = appendReply(thread.root, null);
+        var total = thread.replies.length;
+        if (!total) return;
 
-          var label = expanded ? "收起 " + shown + " 条回复" : "展开 " + kids.length + " 条回复";
-          var toggle = moreButton("aipm-anno__reply-more", label, function () {
-            setExpanded(!expanded);
-          });
-          toggle.setAttribute("aria-expanded", String(expanded));
-          toggle.insertAdjacentHTML("beforeend", ICON.chevron);
-          if (editorChain.indexOf(r.id) > 0) {
-            toggle.disabled = true;
-            toggle.title = "正在回复这组讨论";
-          }
-          line.appendChild(toggle);
-          if (expanded && shown === REPLY_PREVIEW && !openSet[r.id] && kids.length > shown) {
-            line.appendChild(moreButton("aipm-anno__replies-more",
-              "展开剩余 " + (kids.length - shown) + " 条", function () {
-                setExpanded(true);
-              }));
-          }
+        var editing = editor && editor.thread === thread && editor.position > 0;
+        var expanded = !view.closed[id] || !!editing;
+        var limit = view.rows[id] || REPLY_PREVIEW;
+        if (editing) limit = Math.max(limit, editor.position);
+        var label = (expanded ? "收起 " : "展开 ") + total + " 条回复";
+        var toggle = moreButton("aipm-anno__reply-more", label, function () {
+          view.closed[id] = expanded;
+          if (!expanded) view.rows[id] = Math.max(limit, REPLY_ROWS_MAX);
+          render();
+          var selector = '[data-anno-id="' + CSS.escape(anno.id) + '"] [data-reply-id="' +
+            CSS.escape(id) + '"] > .aipm-anno__reply-more';
+          els.list.querySelector(selector).focus({ preventScroll: true });
         });
-        var cut = rows.length - visible.size;
-        if (cut > 0) {
+        toggle.setAttribute("aria-expanded", String(expanded));
+        toggle.insertAdjacentHTML("beforeend", ICON.chevron);
+        if (editing) {
+          toggle.disabled = true;
+          toggle.title = "正在回复这组讨论";
+        }
+        line.appendChild(toggle);
+        if (!expanded) return;
+
+        thread.replies.slice(0, limit).forEach(function (reply) {
+          appendReply(reply, byId.get(reply.parentId).reply);
+        });
+        if (total > limit) {
           box.appendChild(
-            moreButton("aipm-anno__replies-more", "本层还有 " + cut + " 条回复", function () {
-              view.rows[floor.id] = cap + REPLY_ROWS_MAX;
+            moreButton("aipm-anno__replies-more", "查看更多回复（剩余 " + (total - limit) + " 条）", function () {
+              view.rows[id] = limit + REPLY_ROWS_MAX;
               render();
+              var next = thread.replies[limit];
+              els.list.querySelector('[data-anno-id="' + CSS.escape(anno.id) +
+                '"] [data-reply-id="' + CSS.escape(next.id) + '"]').focus();
             })
           );
         }
       });
 
       /* 顶层回复翻页。放在最后 —— 它是整段回复的下一页,不是某一个楼层的。 */
-      var restFloors = floors.length - shownFloors.length;
-      if (restFloors > 0) {
+      var restThreads = groups.threads.length - shownThreads.length;
+      if (restThreads > 0) {
         box.appendChild(
-          moreButton("aipm-anno__replies-more", "展开更多回复(" + restFloors + " 条)", function () {
+          moreButton("aipm-anno__replies-more", "展开更多回复(" + restThreads + " 条)", function () {
             view.page = page + 1;
             render();
           })

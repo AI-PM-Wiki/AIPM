@@ -87,11 +87,11 @@ export async function checkReplyPlacement({ directory, taskSpace, spaceId }) {
     assert.ok(state.buttons.every(button => button.height >= 44 && button.contained));
     return state;
   }
-  async function checkThread(card, { first, later, nested, deepest, sibling, child }, saveReply) {
+  async function checkThread(card, { first, later, nested, deepest, sibling, child, other }, saveReply) {
     const row = reply => `${card} [data-reply-id="${reply.id}"]`;
     const toggle = reply => `${row(reply)} > button.aipm-anno__reply-more[aria-expanded]`;
-    const all = [first, nested, deepest, sibling, child, later];
-    const parents = [first, nested, sibling];
+    const all = [first, nested, sibling, deepest, child, later, other];
+    const parents = [first, later];
     async function checkRows(visible, collapsed = []) {
       const rows = await page.evaluate(card => {
         const box = document.querySelector(card + ' .aipm-anno__replies');
@@ -110,7 +110,8 @@ export async function checkReplyPlacement({ directory, taskSpace, spaceId }) {
               fits: rect.left >= bounds.left && rect.right <= bounds.right + 1 &&
                 [list, node, body].every(el => el.scrollWidth <= el.clientWidth + 1),
               mention: body.querySelector('.aipm-anno__reply-at')?.textContent ?? null,
-              controls: node.querySelectorAll('.aipm-anno__reply-more').length,
+              controls: node.querySelectorAll('.aipm-anno__reply-more, .aipm-anno__replies-more').length,
+              label: button?.textContent ?? null,
               expanded: button?.getAttribute('aria-expanded') ?? null,
             };
           });
@@ -133,40 +134,38 @@ export async function checkReplyPlacement({ directory, taskSpace, spaceId }) {
     const rows = await checkRows(all);
     const long = rows.find(r => r.id === child.id);
     assert.ok(long.bodyHeight >= 2 * long.lineHeight);
-    await page.press(toggle(nested), 'Enter');
-    await checkRows([first, nested, sibling, child, later], [nested]);
-    await page.click(toggle(first));
-    await checkRows([first, later], [first]);
-    await page.click(toggle(first));
-    await checkRows([first, nested, sibling, child, later], [nested]);
-    await page.click(toggle(sibling));
-    await checkRows([first, nested, sibling, later], [nested, sibling]);
-    await page.press(toggle(nested), 'Space');
-    await checkRows([first, nested, deepest, sibling, later], [sibling]);
-    await page.click(toggle(sibling));
+    assert.equal(rows[0].label, '收起 4 条回复');
+    await page.press(toggle(first), 'Enter');
+    const closed = await checkRows([first, later, other], [first]);
+    assert.equal(closed[0].label, '展开 4 条回复');
+    await page.click(toggle(later));
+    await checkRows([first, later], [first, later]);
+    await page.press(toggle(first), 'Space');
+    await checkRows([first, nested, sibling, deepest, child, later], [later]);
+    await page.click(toggle(later));
     await checkRows(all);
-    for (const [reply, parent] of [[nested, first], [deepest, nested]]) {
+    const added = await saveReply('补充一条检索结果。', deepest);
+    const continued = await checkRows([first, nested, sibling, deepest, child, added, later, other]);
+    assert.equal(continued[0].label, '收起 5 条回复');
+    for (const [reply, parent] of [[nested, first], [deepest, nested], [added, deepest]]) {
       const at = row(reply) + ' .aipm-anno__reply-at';
       if (reply === nested) await page.click(at);
       else await page.press(at, 'Enter');
       await page.waitForSelector(row(parent) + '.is-flash', { state: 'visible' });
       await page.waitForSelector(row(parent) + '.is-flash', { state: 'hidden' });
     }
-    await page.click(toggle(nested));
-    await checkRows([first, nested, sibling, child, later], [nested]);
-    const added = await saveReply('补充一条检索结果。', nested);
-    await checkRows([first, nested, deepest, added, sibling, child, later]);
-    const content = await page.evaluate(selector =>
-      document.querySelector(selector + ' .aipm-anno__reply-body').innerText, row(added));
-    assert.ok(content.includes(added.body));
+    await page.click(toggle(later));
+    const fresh = await saveReply('另一种查询场景。', later);
+    await checkRows([first, nested, sibling, deepest, child, added, later, other, fresh]);
     await page.click(row(sibling) + ' .aipm-anno__reply-tools > button[data-action="options"]');
     await clickMenuItem('delete-reply');
     await page.click('.aipm-anno__delete-confirm');
     await page.waitForSelector(row(sibling), { state: 'hidden' });
-    const afterDelete = await checkRows([first, nested, deepest, added, later, child]);
+    const afterDelete = await checkRows([first, nested, deepest, added, later, other, fresh, child]);
+    assert.equal(afterDelete[0].label, '收起 3 条回复');
     await page.click(toggle(first));
-    await checkRows([first, later, child], [first]);
-    return { rows, afterDelete };
+    await checkRows([first, later, other, fresh, child], [first]);
+    return { rows, continued, afterDelete };
   }
   for (const kind of ['annotation', 'comment']) {
     for (const visibility of ['local', 'public', 'private']) {
@@ -278,11 +277,24 @@ export async function checkReplyPlacement({ directory, taskSpace, spaceId }) {
           }
         }
       }
-      const deepest = await saveReply(`${body} 最后回复`, nested);
       const sibling = await saveReply(`${body} 同级回复`, first);
+      const deepest = await saveReply(`${body} 交叉回复`, nested);
       const child = await saveReply('检索结果的来源标识 ' + 'SearchResultReference'.repeat(4), sibling);
-      const thread = await checkThread(card, { first, later, nested, deepest, sibling, child }, saveReply);
+      const other = await saveReply(`${body} 另一组讨论`, later);
+      const thread = await checkThread(card, { first, later, nested, deepest, sibling, child, other }, saveReply);
       threads.push({ kind, visibility, width: 320, ...thread });
+      if (visibility === 'private') {
+        const current = await readRecord();
+        const reversed = current.replies.slice().reverse().map(({ id, body }) => ({ id, body }));
+        const stored = await page.evaluate(async ({ id, replies }) => {
+          const result = await window.__aipmAnnoStore.request('/api/annotations/' + encodeURIComponent(id), {
+            method: 'PATCH', token: window.__aipmAnnoAuth.token(), body: { replies },
+          });
+          if (!result.ok) throw new Error('Reply ordering check failed: ' + result.status);
+          return result.body.annotation.replies.map(reply => reply.id);
+        }, { id: current.id, replies: reversed });
+        assert.deepEqual(stored, reversed.map(reply => reply.id));
+      }
       await page.reload();
       await ready();
       await openPanel(kind);
@@ -291,6 +303,8 @@ export async function checkReplyPlacement({ directory, taskSpace, spaceId }) {
       assert.ok(!record.replies.some(reply => reply.id === sibling.id));
       assert.equal(record.replies.find(reply => reply.id === child.id).body, child.body);
       await reply(first);
+      assert.deepEqual(await page.evaluate(card => [...document.querySelectorAll(card + ' [data-reply-id]')]
+        .map(row => row.dataset.replyId), card), thread.afterDelete.map(row => row.id));
       await page.click(`${form} .aipm-anno__cancel`);
       await page.click(rootTrigger);
       await clickMenuItem('delete');

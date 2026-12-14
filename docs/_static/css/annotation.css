@@ -1205,10 +1205,7 @@ button.aipm-anno__vischip:focus-visible {
   color: var(--md-default-fg-color--light);
   font-size: .625rem;
 }
-/* 三处开合共用一套形:层里那颗「展开剩余 N 条回复 / 收起回复」、整段末尾那颗
-   「展开更多回复」、以及批注卡上那颗「展开 N 条回复 / 收起全部回复」。它们是
-   同一件事(把没铺出来的铺出来),做成文字链的样子、按钮的行为:能聚焦、能回车,
-   但不带按钮的框 —— 它是一句话,不是一个控件。 */
+/* 一级回复、分页和整张卡片共用文字按钮样式。 */
 .aipm-anno__reply-more,
 .aipm-anno__replies-more,
 .aipm-anno__replies-fold {
@@ -1226,8 +1223,7 @@ button.aipm-anno__vischip:focus-visible {
 .aipm-anno__replies-more {
   margin-top: .45rem;
 }
-.aipm-anno__reply-more,
-.aipm-anno__reply > .aipm-anno__replies-more {
+.aipm-anno__reply-more {
   display: inline-flex;
   align-items: center;
   gap: .16rem;

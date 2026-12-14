@@ -1698,11 +1698,8 @@ class TestUiRoundFive(unittest.TestCase):
         self.assertEqual(self.js.count("function headTools("), 1)
         self.assertEqual(self.js.count("function visChip("), 1)
 
-    def test_both_cards_share_one_reply_hierarchy(self):
-        """回复那套层级只有**一份**实现,批注卡与评论卡都从它出来 —— 「收起回复」、
-        逐层折叠、@ 拍平、翻页、计数全在 repliesBox 里。谁要是给其中一边另写一套,
-        两边的层级迟早会漂,而漂的那一边没人会立刻发现。
-        """
+    def test_both_cards_share_one_reply_list(self):
+        """批注卡和评论卡共用分组、折叠和分页。"""
         item = _block(self.js, "function renderItem(anno, isOrphan)")
         comment = _block(self.js, "function renderCommentItem(anno)")
         # 批注卡多传一个「默认折起来」—— 层级本身仍是同一份实现
@@ -1713,8 +1710,7 @@ class TestUiRoundFive(unittest.TestCase):
             "function replyHead(",
             "function replyBody(",
             "function replyViewOf(",
-            "function plannedRows(",
-            "function ancestorChain(",
+            "function replyThreads(",
         ):
             self.assertEqual(self.js.count(fn), 1, f"{fn} 应当只有一份实现")
         # 回复区不认面板模式:层级与折叠对「批注 / 评论」两边是同一件事,
@@ -1738,15 +1734,15 @@ class TestReplyThreadFollowsItsParent(unittest.TestCase):
         cls.css = ANNO_CSS.read_text(encoding="utf-8")
         cls.box = _block(cls.js, "function repliesBox(anno, opts)")
 
-    def test_replies_are_walked_as_a_tree(self):
-        box = self.box
-        rows = _block(self.js, "function plannedRows(")
-        self.assertIn("stack.pop()", rows)
-        self.assertIn("rows.push(reply)", rows)
-        self.assertIn("for (var i = limit - 1; i >= 0; i--) stack.push(kids[i]);", rows)
-        self.assertIn("plannedRows(childrenOf, openSet, closedSet, floor)", box)
-        self.assertIn('byId[r.parentId] ? r.parentId : ""', box)
-        self.assertIn('childrenOf[""]', box)
+    def test_replies_follow_the_order_of_publication_in_their_thread(self):
+        groups = _block(self.js, "function replyThreads(replies)")
+        self.assertIn("return tsMs(a.createdAt) - tsMs(b.createdAt);", groups)
+        self.assertIn("ordered.forEach(function (reply)", groups)
+        self.assertIn("var parent = byId.get(reply.parentId);", groups)
+        self.assertIn("parent ? parent.thread :", groups)
+        self.assertIn("if (parent) thread.replies.push(reply);", groups)
+        self.assertIn("else threads.push(thread);", groups)
+        self.assertIn("appendReply(reply, byId.get(reply.parentId).reply)", self.box)
 
     def test_editor_is_last_in_both_card_layouts(self):
         for signature in ("function renderItem(anno, isOrphan)", "function renderCommentItem(anno)"):
@@ -1812,65 +1808,44 @@ class TestRepliesAreFoldedAndPaged(unittest.TestCase):
         self.assertIn("replyView[annoId]", fn)
         self.assertIn("var view = replyViewOf(anno.id);", self.box)
 
-    def test_every_level_folds_on_its_own(self):
-        box = self.box
+    def test_each_thread_shares_one_fold_state(self):
         self.assertIn("var REPLY_PREVIEW = 3;", self.js)
-        self.assertIn("limitOf(reply, kids, openSet, closedSet)", _block(self.js, "function plannedRows("))
-        fn = _block(self.js, "function limitOf(node, kids, openSet, closedSet)")
-        self.assertIn("if (closedSet[node.id] === true) return 0;", fn)
-        self.assertIn("if (openSet[node.id] === true) return kids.length;", fn)
-        self.assertIn("return Math.min(REPLY_PREVIEW, kids.length);", fn)
-        self.assertIn("view.open[r.id] = expand;", box)
-        self.assertIn("view.closed[r.id] = !expand;", box)
-        self.assertIn("setExpanded(!expanded)", box)
+        self.assertIn("var id = thread.root.id;", self.box)
+        self.assertIn("view.closed[id] = expanded;", self.box)
+        self.assertLess(self.box.index("if (!expanded) return;"), self.box.index("thread.replies.slice("))
 
-    def test_preview_and_pagination_count_different_rows(self):
-        box = self.box
-        self.assertIn("visible.has(kid)", box)
-        self.assertIn("shown === REPLY_PREVIEW && !openSet[r.id] && kids.length > shown", box)
-        self.assertIn('"展开剩余 " + (kids.length - shown)', box)
-        self.assertIn("if (expand && rows.length >= cap)", box)
+    def test_thread_preview_includes_all_descendants(self):
+        self.assertIn("var total = thread.replies.length;", self.box)
+        self.assertIn("var limit = view.rows[id] || REPLY_PREVIEW;", self.box)
+        self.assertIn("thread.replies.slice(0, limit)", self.box)
+        self.assertIn("if (total > limit)", self.box)
+        self.assertIn('"查看更多回复（剩余 " + (total - limit)', self.box)
 
-    def test_a_floor_stops_at_a_row_cap(self):
-        box = self.box
+    def test_thread_pagination_keeps_the_first_new_reply_in_focus(self):
         self.assertIn("var REPLY_ROWS_MAX = 20;", self.js)
-        self.assertIn("var cap = view.rows[floor.id] || REPLY_ROWS_MAX;", box)
-        self.assertIn("new Set(rows.slice(0, cap))", box)
-        self.assertIn("var cut = rows.length - visible.size;", box)
-        self.assertIn('"本层还有 " + cut + " 条回复"', box)
-        self.assertIn("view.rows[floor.id] = cap + REPLY_ROWS_MAX;", box)
+        self.assertIn("view.rows[id] = limit + REPLY_ROWS_MAX;", self.box)
+        self.assertIn("var next = thread.replies[limit];", self.box)
+        self.assertIn("CSS.escape(next.id)", self.box)
 
     def test_top_level_replies_are_paged(self):
         self.assertIn("var REPLY_PAGE = 20;", self.js)
-        self.assertIn("floors.slice(0, page * REPLY_PAGE)", self.box)
-        self.assertIn('"展开更多回复(" + restFloors + " 条)"', self.box)
+        self.assertIn("groups.threads.slice(0, page * REPLY_PAGE)", self.box)
+        self.assertIn('"展开更多回复(" + restThreads + " 条)"', self.box)
         self.assertIn("view.page = page + 1;", self.box)
-        self.assertIn("var restFloors = floors.length - shownFloors.length;", self.box)
+        self.assertIn("var restThreads = groups.threads.length - shownThreads.length;", self.box)
 
     def test_the_reply_being_answered_is_forced_into_view(self):
-        """正在回复的那一条必须看得见。逐层折叠之后,**沿途每一层**都得放开 ——
-        只放开楼层不够,中间任何一层收着,它还是画不出来。"""
-        box = self.box
-        self.assertIn(
-            "var editorChain = replyingHere && replyParent "
-            "? ancestorChain(byId, byId[replyParent]) : [];",
-            box,
-        )
-        self.assertIn("editorChain.slice(1).forEach(function (id) {", box)
-        self.assertIn("openSet[id] = true;", box)
-        self.assertIn("page = Math.max(page, Math.floor(i / REPLY_PAGE) + 1);", box)
-        self.assertIn("rows.indexOf(byId[replyParent]) + 1", box)
-        self.assertIn("Object.assign({}, view.open)", box)
-        self.assertIn("Object.assign({}, view.closed)", box)
+        self.assertIn("var editor = byId.get(replyParent);", self.box)
+        self.assertIn("page = Math.max(page, Math.floor(editor.thread.index / REPLY_PAGE) + 1);", self.box)
+        self.assertIn("if (editing) limit = Math.max(limit, editor.position);", self.box)
 
     def test_a_fresh_reply_opens_its_way_back_into_view(self):
         fn = _block(self.js, "function openReplyTarget(anno, replyId)")
         self.assertIn("view.revealId = replyId;", fn)
-        self.assertIn("ancestorChain(byId, saved)", self.box)
-        self.assertIn("view.open[id] = true;", self.box)
-        self.assertIn("delete view.closed[id];", self.box)
-        self.assertIn("view.page = Math.max(view.page, Math.floor(index / REPLY_PAGE) + 1);", self.box)
-        self.assertIn("rows.indexOf(saved) >= cap", self.box)
+        self.assertIn("var rootId = saved.thread.root.id;", self.box)
+        self.assertIn("delete view.closed[rootId];", self.box)
+        self.assertIn("view.page = Math.max(view.page, Math.floor(saved.thread.index / REPLY_PAGE) + 1);", self.box)
+        self.assertIn("Math.max(view.rows[rootId] || REPLY_PREVIEW, saved.position)", self.box)
         post = _block(self.js, "function postReply(anno, body, parentId)")
         self.assertIn("openReplyTarget(anno, reply.id);", post)
         self.assertIn("openReplyTarget(anno, saved[saved.length - 1].id);", post)
@@ -1897,34 +1872,34 @@ class TestRepliesAreFoldedAndPaged(unittest.TestCase):
         self.assertIn(".aipm-anno__reply-more:focus-visible,", self.css)
 
 
-class TestReplyToReplyHasItsOwnFold(unittest.TestCase):
-    """有后续讨论的回复在自己正文下方显示开合按钮。"""
+class TestOnlyTopLevelRepliesFold(unittest.TestCase):
+    """只有一级回复提供整组讨论的开合按钮。"""
 
     @classmethod
     def setUpClass(cls):
         cls.js = ANNO_JS.read_text(encoding="utf-8")
         cls.box = _block(cls.js, "function repliesBox(anno, opts)")
 
-    def test_each_parent_owns_its_toggle(self):
-        self.assertIn("var kids = childrenOf[r.id];", self.box)
-        self.assertLess(self.box.index("if (!kids) return;"), self.box.index("line.appendChild(toggle)"))
-        self.assertLess(self.box.index("line.appendChild(replyBody("), self.box.index("line.appendChild(toggle)"))
+    def test_only_the_thread_root_has_a_toggle(self):
+        self.assertIn("var line = appendReply(thread.root, null);", self.box)
+        self.assertLess(self.box.index("if (!total) return;"), self.box.index("line.appendChild(toggle)"))
+        self.assertLess(self.box.index("line.appendChild(toggle)"), self.box.index("thread.replies.slice("))
+        self.assertNotIn("toggle", _block(self.box, "function appendReply("))
         self.assertEqual(self.box.count("line.appendChild(toggle)"), 1)
 
-    def test_toggle_describes_the_direct_replies(self):
+    def test_toggle_counts_the_whole_thread(self):
         self.assertIn('toggle.setAttribute("aria-expanded", String(expanded))', self.box)
-        self.assertIn('"收起 " + shown + " 条回复"', self.box)
-        self.assertIn('"展开 " + kids.length + " 条回复"', self.box)
+        self.assertIn('(expanded ? "收起 " : "展开 ") + total + " 条回复"', self.box)
         self.assertIn("ICON.chevron", self.box)
 
     def test_toggle_restores_keyboard_focus(self):
-        change = _block(self.box, "function setExpanded(expand)")
+        change = _block(self.box, 'var toggle = moreButton("aipm-anno__reply-more"')
         self.assertIn("CSS.escape(anno.id)", change)
-        self.assertIn("CSS.escape(r.id)", change)
+        self.assertIn("CSS.escape(id)", change)
         self.assertLess(change.index("render();"), change.index(".focus({ preventScroll: true })"))
 
-    def test_the_editor_keeps_its_ancestors_open(self):
-        self.assertIn("editorChain.indexOf(r.id) > 0", self.box)
+    def test_the_editor_keeps_its_thread_open(self):
+        self.assertIn("editor.thread === thread && editor.position > 0", self.box)
         self.assertIn("toggle.disabled = true;", self.box)
 
 
@@ -1998,7 +1973,7 @@ class TestAnnotationCardFoldsItsRepliesByDefault(unittest.TestCase):
         self.assertIn("aipm-anno__replies-fold", box)
         # 折起来的那一版就是全部:下面那整套(树、折叠、翻页)一行都不铺
         fold_at = box.index("return wrap;")
-        self.assertLess(fold_at, box.index("var childrenOf = {};"))
+        self.assertLess(fold_at, box.index("var groups = replyThreads(replies);"))
         # 一条回复都没有时连这颗都不挂 —— 「展开 0 条回复」是废话
         self.assertIn("replies.length > 0;", box)
 
@@ -2009,9 +1984,8 @@ class TestAnnotationCardFoldsItsRepliesByDefault(unittest.TestCase):
         self.assertIn("card.folded = true;", box)
 
     def test_the_folded_state_outlives_a_single_render(self):
-        """与逐层折叠同一个道理:面板每敲一个字就整个重建一遍,状态记在节点上会
-        当场弹回去。"""
-        self.assertIn("v = { page: 1, open: {}, closed: {}, rows: {} };", self.js)
+        """面板重绘时保持卡片和讨论的展开状态。"""
+        self.assertIn("v = { page: 1, closed: {}, rows: {} };", self.js)
         # 三态:没点过就是 undefined,按各张卡自己的默认来
         self.assertIn("card.folded === undefined", self.box)
         self.assertIn("card.folded = false;", self.box)
@@ -2054,7 +2028,7 @@ class TestDeepRepliesGoFlat(unittest.TestCase):
         cls.body = _block(cls.js, "function replyBody(reply, parent)")
 
     def test_only_replies_with_an_existing_parent_show_a_mention(self):
-        self.assertIn("replyBody(r, byId[r.parentId])", self.box)
+        self.assertIn("appendReply(reply, byId.get(reply.parentId).reply)", self.box)
         self.assertIn("if (parent) {", self.body)
         self.assertIn('"@" + loginOf(displayAuthor(parent.author))', self.body)
         self.assertLess(self.body.index('p.append(at, " ")'), self.body.index("createTextNode(reply.body)"))
@@ -2188,8 +2162,8 @@ class TestReplyAndDeleteAreIcons(unittest.TestCase):
         box = _block(self.js, "function repliesBox(anno, opts)")
         head = _block(self.js, "function replyHead(anno, reply)")
         body = _block(self.js, "function replyBody(reply, parent)")
-        self.assertIn("replyHead(anno, r)", box)
-        self.assertIn("replyBody(r, byId[r.parentId])", box)
+        self.assertIn("replyHead(anno, reply)", box)
+        self.assertIn("replyBody(reply, parent)", box)
         self.assertIn("aipm-anno__reply-head", head)
         self.assertIn("relTime(reply.createdAt)", head)
         self.assertIn("aipm-anno__reply-body", body)

@@ -139,7 +139,7 @@ await checkLocalConfirmation({ directory: '/absolute/repo/meta/local-confirmatio
 
 `check_reply_placement_ego.mjs` 的 `checkReplyPlacement` 在 1280、390、320 CSS 像素宽度及明暗主题下检查仅本机、公开和私有批注与评论。回复框位于卡片末尾，检查回复对象提示、取消、重绘时保留输入内容、唯一编辑器、本机内容保护和刷新后的 `parentId`。公开和私有内容使用隔离批注服务的开发会话及真实许可、写入接口。
 
-320 CSS 像素下还会创建两组三级回复，检查正文对齐、长文本换行、`@用户名` 定位、鼠标和键盘开合、各组独立状态、收起后新增回复和删除父回复后的显示。结果保存为 `reply-placement-results.json`。
+320 CSS 像素下还会创建两组讨论并交叉回复到第四级，检查一级回复的整组开合与计数、后续回复的发表顺序和 `@用户名` 定位。检查覆盖正文对齐、长文本换行、鼠标和键盘操作、收起后新增回复和删除父回复后的显示。私有记录还会通过接口逆序保存已有回复，刷新后核对页面仍按发表顺序分组。结果保存为 `reply-placement-results.json`。
 
 `check_action_menu_ego.mjs` 的 `checkActionMenu` 使用相同的隔离服务目录和浏览器任务空间，在 1280、390、320 CSS 像素宽度与明暗主题下检查评论和回复的操作菜单。检查包括方向键、Home／End、Escape、Tab、外部点击、菜单互斥、回复保存与删除、评论编辑和刷新恢复，并核对选项高度、窗口边界和本机内容保护属性。删除确认检查面板内居中、背景模糊、模态焦点、取消及确认删除，截图为 `delete-confirmation-*.png`。菜单截图与结果保存在 `action-menu-*.png` 和 `action-menu-results.json`。同文件的 `checkAnnotationActionMenu` 检查批注创建与编辑、按钮焦点返回、可见范围菜单互斥，以及真实隔离服务登录、私有上传、公开展示、退出登录后的菜单权限和服务端删除确认，结果保存在 `annotation-action-menu-results.json`。该检查使用服务开发会话，GitHub OAuth 单独验收。
 
