@@ -115,7 +115,7 @@ class RealDraftCase(unittest.TestCase):
         cls.proxy_thread.join()
         cls.site.close()
 
-    def new_context(self, *, with_agent=False):
+    def new_context(self, *, with_agent=False, session=None):
         origin = AGENT_ORIGIN
         if with_agent:
             model = RealModel()
@@ -123,7 +123,12 @@ class RealDraftCase(unittest.TestCase):
             agent = AgentServer(self.site, model, port=configured_port("AIPM_TEST_AGENT_PORT"))
             self.addCleanup(agent.close)
             origin = agent.base
-        context = self.engine.new_context()
+        storage = None
+        if session:
+            storage = {"cookies": [], "origins": [{"origin": self.site.base, "localStorage": [
+                {"name": "aipm-anno-auth", "value": json.dumps(session)}
+            ]}]}
+        context = self.engine.new_context(storage_state=storage)
         context.add_init_script("window.__aipmLocalApi = " + json.dumps({"agent": origin, "annotation": ANNO_ORIGIN}))
         return context
 
@@ -134,17 +139,24 @@ class RealDraftCase(unittest.TestCase):
         self.env["DATA_DIR"] = self.data
         self.start_service()
 
-    def open_editor(self, page, session, body, visibility="public"):
-        page.goto(self.site.base + "/ai/rag/", wait_until="load")
-        if session:
-            page.evaluate("auth => localStorage.setItem('aipm-anno-auth', JSON.stringify(auth))", session)
-            page.reload(wait_until="load")
+    def open_editor(self, page, session, body):
+        with page.expect_response(ANNO_ORIGIN + "/api/auth/me") as me, \
+                page.expect_response("**/api/annotations?*scope=mine") as mine:
+            page.goto(self.site.base + "/ai/rag/", wait_until="domcontentloaded")
+        self.assertEqual(me.value.status, 200)
+        self.assertEqual(me.value.json()["user"]["githubId"], session["user"]["githubId"])
+        self.assertEqual(mine.value.status, 200)
+        self.assertIsInstance(mine.value.json()["annotations"], list)
+        page.wait_for_function("window.__aipmIntegrityReady && window.__aipmAnnoAuth.isLoggedIn()")
         page.locator(".aipm-anno-entry").click()
+        page.wait_for_function("document.querySelector('#aipm-annotations').getAnimations().length === 0")
         page.locator(".aipm-anno__title").click()
         page.locator(".aipm-anno__newbtn").click()
         page.locator(".aipm-anno__input--comment").fill(body)
         page.locator(".aipm-anno__visbtn").click()
-        page.locator(f"button[data-vis={visibility}]").click()
+        page.locator("button[data-vis=public]").click()
+        self.assertEqual(page.locator(".aipm-anno__visbtn").get_attribute("aria-label"), "可见范围：公开")
+        self.assertEqual(page.locator(".aipm-anno__input--comment").input_value(), body)
 
     def request_proposal(self, page, proposal):
         page.locator(".aipm-chat__fab").click()
@@ -162,15 +174,11 @@ class RealDraftCase(unittest.TestCase):
         with urllib.request.urlopen(request) as response:
             session = json.load(response)
         before_count = len(json.loads((Path(self.data) / "store.json").read_text())["annotations"])
-        context = self.new_context()
+        context = self.new_context(session=session)
         page = context.new_page()
         try:
-            page.goto(self.site.base + "/ai/rag/", wait_until="load")
-            draft = {"requestId": "real-draft-unknown-2026-09-23", "page": "/ai/rag/",
-                     "color": "yellow", "style": "highlight", "body": "真实服务响应中断",
-                     "visibility": "public", "resumeKind": "create", "resumeId": None,
-                     "scope": "page", "selectors": None, "quote": ""}
-            self.open_editor(page, session, draft["body"])
+            body = "真实服务响应中断"
+            self.open_editor(page, session, body)
             with page.expect_event("requestfailed", predicate=lambda r: r.method == "POST" and r.url.endswith("/api/annotations")):
                 page.locator(".aipm-anno__save").click()
             page.wait_for_function("() => JSON.parse(localStorage.getItem('aipm-anno-manual-draft-v1') || '{}').resultUnknown === true")
@@ -193,13 +201,13 @@ class RealDraftCase(unittest.TestCase):
             self.assertEqual(ResponseDropProxy.lookups[-1]["body"]["operation"]["status"], "succeeded")
             state = json.loads((Path(self.data) / "store.json").read_text())
             self.assertEqual(len(state["annotations"]), before_count + 1)
-            self.assertEqual(sum(a["body"] == draft["body"] for a in state["annotations"]), 1)
+            self.assertEqual(sum(a["body"] == body for a in state["annotations"]), 1)
             self.stop_service()
             self.start_service()
             with urllib.request.urlopen(SERVICE_ORIGIN + "/api/annotations?page=/ai/rag/&scope=public") as response:
                 annotations = json.load(response)["annotations"]
                 self.assertEqual(len(annotations), before_count + 1)
-                self.assertEqual(sum(a["body"] == draft["body"] for a in annotations), 1)
+                self.assertEqual(sum(a["body"] == body for a in annotations), 1)
         finally:
             context.close()
 
@@ -210,16 +218,11 @@ class RealDraftCase(unittest.TestCase):
                                          data=b"{}", headers={"Content-Type": "application/json"})
         with urllib.request.urlopen(request) as response:
             session = json.load(response)
-        context = self.new_context()
+        context = self.new_context(session=session)
         page = context.new_page()
         obstruction = Path(self.data) / "store.json.tmp"
         try:
-            page.goto(self.site.base + "/ai/rag/", wait_until="load")
-            draft = {"requestId": "manual-retry-storage-failure", "page": "/ai/rag/",
-                     "color": "yellow", "style": "highlight", "body": "Manual retry durability review",
-                     "visibility": "public", "resumeKind": "create", "resumeId": None,
-                     "scope": "page", "selectors": None, "quote": ""}
-            self.open_editor(page, session, draft["body"])
+            self.open_editor(page, session, "Manual retry durability review")
             obstruction.mkdir()
             with page.expect_response(lambda response: response.url.endswith("/api/annotations") and response.request.method == "POST") as initial:
                 page.locator(".aipm-anno__save").click()
@@ -258,18 +261,10 @@ class RealDraftCase(unittest.TestCase):
                                          data=b"{}", headers={"Content-Type": "application/json"})
         with urllib.request.urlopen(request) as response:
             session = json.load(response)
-        context = self.new_context()
+        context = self.new_context(session=session)
         page = context.new_page()
         try:
-            page.goto(self.site.base + "/ai/rag/", wait_until="load")
-            page.evaluate("auth => localStorage.setItem(\"aipm-anno-auth\", JSON.stringify(auth))", session)
-            page.reload(wait_until="load")
-            page.locator(".aipm-anno-entry").click()
-            page.locator(".aipm-anno__title").click()
-            page.locator(".aipm-anno__newbtn").click()
-            page.locator(".aipm-anno__input--comment").fill("New editor interrupted response")
-            page.locator(".aipm-anno__visbtn").click()
-            page.locator("button[data-vis=public]").click()
+            self.open_editor(page, session, "New editor interrupted response")
             ResponseDropProxy.drop_next = True
             with page.expect_event("requestfailed", predicate=lambda req: req.url.endswith("/api/annotations") and req.method == "POST"):
                 page.locator(".aipm-anno__save").click()
@@ -304,19 +299,11 @@ class RealDraftCase(unittest.TestCase):
                                          headers={"Content-Type": "application/json"})
         with urllib.request.urlopen(request) as response:
             session = json.load(response)
-        context = self.new_context()
+        context = self.new_context(session=session)
         page = context.new_page()
         body = "Unknown login lifecycle"
         try:
-            page.goto(self.site.base + "/ai/rag/", wait_until="load")
-            page.evaluate("auth => localStorage.setItem('aipm-anno-auth', JSON.stringify(auth))", session)
-            page.reload(wait_until="load")
-            page.locator(".aipm-anno-entry").click()
-            page.locator(".aipm-anno__title").click()
-            page.locator(".aipm-anno__newbtn").click()
-            page.locator(".aipm-anno__input--comment").fill(body)
-            page.locator(".aipm-anno__visbtn").click()
-            page.locator("button[data-vis=public]").click()
+            self.open_editor(page, session, body)
             with page.expect_event("requestfailed", predicate=lambda r: r.method == "POST" and r.url.endswith("/api/annotations")):
                 page.locator(".aipm-anno__save").click()
             page.wait_for_function("() => !document.querySelector('.aipm-anno__save').disabled")
@@ -362,16 +349,11 @@ class RealDraftCase(unittest.TestCase):
                                          headers={"Content-Type": "application/json"})
         with urllib.request.urlopen(request) as response:
             session = json.load(response)
-        context = self.new_context()
+        context = self.new_context(session=session)
         page = context.new_page()
         obstruction = Path(self.data) / "store.json.tmp"
         body = "Definite failure local choice"
-        draft = {"requestId": "draft-local-choice-20260923", "page": "/ai/rag/",
-                 "color": "yellow", "style": "highlight", "body": body,
-                 "visibility": "public", "resumeKind": "create", "resumeId": None,
-                 "scope": "page", "selectors": None, "quote": ""}
         try:
-            page.goto(self.site.base + "/ai/rag/", wait_until="load")
             self.open_editor(page, session, body)
             obstruction.mkdir()
             with page.expect_response(lambda r: r.request.method == "POST" and r.url.endswith("/api/annotations")) as failed:
@@ -403,19 +385,11 @@ class RealDraftCase(unittest.TestCase):
                                          headers={"Content-Type": "application/json"})
         with urllib.request.urlopen(request) as response:
             session = json.load(response)
-        context = self.new_context()
+        context = self.new_context(session=session)
         page = context.new_page()
         body = "Manual success exactly once"
         try:
-            page.goto(self.site.base + "/ai/rag/", wait_until="load")
-            page.evaluate("auth => localStorage.setItem('aipm-anno-auth', JSON.stringify(auth))", session)
-            page.reload(wait_until="load")
-            page.locator(".aipm-anno-entry").click()
-            page.locator(".aipm-anno__title").click()
-            page.locator(".aipm-anno__newbtn").click()
-            page.locator(".aipm-anno__input--comment").fill(body)
-            page.locator(".aipm-anno__visbtn").click()
-            page.locator("button[data-vis=public]").click()
+            self.open_editor(page, session, body)
             with page.expect_event("requestfailed", predicate=lambda r: r.method == "POST" and r.url.endswith("/api/annotations")):
                 page.locator(".aipm-anno__save").click()
             page.wait_for_function("() => !document.querySelector('.aipm-anno__save').disabled")
