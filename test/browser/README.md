@@ -2,6 +2,34 @@
 
 用例使用真实构建产物、Chromium、Agent 服务和批注服务。模型请求经记录代理发送到明确授权的 HTTPS 端点，响应按原始字节转发。工具参数要求通过用户消息提交给模型，断言检查模型的实际行为。
 
+## 发布检查
+
+首次使用时，在独立工作树初始化主题、两个服务及其依赖。两个服务需要 Node.js 22 或更高版本。批注界面与点赞用例还需要 `ego-browser`。
+
+```bash
+git submodule update --init --recursive --jobs 3
+npm --prefix agent-server ci
+npm --prefix annotation-server ci
+uv sync --frozen --group browser
+uv run --frozen --group browser playwright install chromium
+```
+
+向 `dev` 和 `main` 发起 PR 前，分别在对应的独立工作树更新远端引用并运行目标命令。环境文件仅保存下文列出的授权配置。已经设置环境变量时省略 `--env-file`。
+
+```bash
+git fetch origin
+uv run --frozen --group browser --env-file ~/.config/ai-pm-wiki/test.env python scripts/release_check.py dev
+uv run --frozen --group browser --env-file ~/.config/ai-pm-wiki/test.env python scripts/release_check.py main
+```
+
+脚本检查已提交的当前版本。先核对凭据、工作树和子模块，然后并行构建站点、编译 OAuth 测试服务及检查空白、字符、上游引用、导航和站内链接。浏览器模块共用本次构建，需要写入资源的模块使用独立副本。历史版本和依赖特定回环网址的页面单独构建。默认最多并行四个模块，其中使用真实模型的模块最多两个，使用 ego-browser 的模块依次执行。指定固定服务端口时使用 `--jobs 1`。
+
+在主仓库 `meta/development/release-checks/` 中查看各项日志、浏览器报告与 `summary.json`。同一仓库的多个工作树可以共享通过记录。`main` 只复用最近 24 小时内来自 `dev` 检查、属于当前提交或其祖先、文件树相同、运行环境及测试组一致的完整模块。每次核对用例名称和结果，缺失或失败的模块重新执行。源码检查和站点构建每次执行。需要全部重新执行时使用 `--fresh`。
+
+`--group independent`、`--group model` 和 `--group oauth` 用于诊断，结果与全量检查分开保存。任一必需配置缺失、命令失败、模块缺少结果或有跳过项时，发布检查返回非零退出码。
+
+## 单独执行浏览器用例
+
 ```bash
 uv sync --group browser
 uv run playwright install chromium

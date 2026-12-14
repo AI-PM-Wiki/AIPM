@@ -137,9 +137,11 @@ class _Stack:
         self.probe = StaticSite(self.site_dir / "probe", cors=True)
         self.server = AgentServer(self.site, self.model)
         self.pw = sync_playwright().start()
+        self.engine = self.pw.chromium.launch()
         write_fixtures(self.site, self.probe)
 
     def close(self) -> None:
+        self.engine.close()
         self.server.close()
         self.model.close()
         self.probe.close()
@@ -178,19 +180,16 @@ class ChartFlowCase(unittest.TestCase):
         self.probe = self.stack.probe
         self.model = self.stack.model
         self.server = self.stack.server
-        self.pw = self.stack.pw
         # 记录代理共用请求记录，每个用例检查当前范围。
         self.model_seen = len(self.model.messages())
-        self.browser = Browser(self.pw, self.site.base, service_workers=self.service_workers)
+        self.browser = Browser(self.stack.engine, self.site.base, service_workers=self.service_workers)
+        self.addCleanup(self.browser.close)
         self.configure_browser()
         self.page = self.browser.goto(RAG_PAGE)
         self.page.wait_for_function("() => window.__aipmChat && window.__aipmContext")
 
     def configure_browser(self):
         pass
-
-    def tearDown(self):
-        self.browser.close()
 
     def model_requests(self) -> list[dict]:
         """本用例这一段时间里发到模型那一侧的请求。"""

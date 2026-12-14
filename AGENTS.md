@@ -116,7 +116,7 @@ Python 依赖由 uv 管理(`pyproject.toml` + `uv.lock`,仓库根已有 `.venv/`
 # 安装 Python 依赖(国内网络可加 --index-url https://pypi.tuna.tsinghua.edu.cn/simple/)
 uv sync
 
-# 安装主题与资源(确保 mkdocs-material 子模块检出并安装 vendor 资源)
+# 安装主题与资源
 ./scripts/pre-build/install-theme.sh
 
 # 本地预览
@@ -125,9 +125,9 @@ uv run mkdocs serve -v
 # 构建静态站点(产物在 site/)
 uv run mkdocs build -v
 
-# 浏览器用例(真实 Chromium + 真实构建产物;不在零 Node 依赖的 gates 里,见 test/browser/README.md)
-uv sync --group browser && uv run playwright install chromium   # 首次
-uv run python3 test/browser/run.py
+# 浏览器用例的首次准备，服务依赖与凭据见 test/browser/README.md
+git submodule update --init --recursive --jobs 3
+uv sync --group browser && uv run --group browser playwright install chromium
 ```
 
 > `gates` 刻意只选零 Node 依赖的命令(见下);浏览器用例组带 Node 依赖,归入 PR 前的全量测试。
@@ -139,18 +139,22 @@ uv run python3 test/browser/run.py
 - 向 `dev` 发起 PR 之前
 - 向 `main` 发起 PR 之前
 
-全量测试的命令集(`gates` 以 `.claude/workflow.json` 为准,浏览器用例组另列):
+在已提交改动的独立工作树中执行对应目标的发布检查。两个目标均要求完整覆盖浏览器用例。
+本机已获授权的测试环境文件见 `test/browser/README.md`。凭据已通过环境变量提供时可省略 `--env-file`。
 
 ```bash
-git diff --check                       # 无空白错误
-uv run mkdocs build -q                 # 站点能构建(-q 只留告警)
-python3 scripts/check-characters.py    # 无问题字符
-bash scripts/check-upstream-remnants.sh  # 无上游 fork 残留(2026-08 新增,防 oi-wiki 残留回流)
-uv run python3 test/browser/run.py     # 浏览器用例组(真实 Chromium,见 test/browser/README.md)
+git fetch origin
+# 功能分支向 dev 提交 PR 前
+uv run --frozen --group browser --env-file ~/.config/ai-pm-wiki/test.env python scripts/release_check.py dev
+# 集成完成后，在 origin/dev 对应的独立工作树中向 main 提交 PR 前
+uv run --frozen --group browser --env-file ~/.config/ai-pm-wiki/test.env python scripts/release_check.py main
 ```
 
-浏览器用例组锁的是「页面上实际执行了哪份脚本、实际发出了什么请求」,静态断言看不出来,
-所以并入全量测试。首次运行需要先执行 `uv sync --group browser && uv run playwright install chromium`。
+两个目标都重新检查 PR 差异中的空白错误、站点构建、字符、上游引用、导航和站内链接。
+浏览器检查按模块并行。提交有继承关系、Git 文件树和测试环境一致时，`main` 可以复用
+24 小时内 `dev` 检查中逐项通过的完整模块。失败、缺失、跳过或覆盖范围不符的模块必须重新执行。
+使用 `--fresh` 强制重新执行全部模块。`--group` 仅供独立诊断，不能用于 PR 验收。
+检查结果保存在主仓库的 `meta/development/release-checks/`。不得将失败或未运行项目记为通过。
 
 改动让原本通过的测试不再通过时,先判断这条测试描述的行为是否仍然成立。测试已经过时的,
 直接删除该用例;测试仍然成立的,修改代码让测试通过。

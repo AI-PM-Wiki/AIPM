@@ -20,7 +20,7 @@ class AgentConfirmationAcceptance(unittest.TestCase):
 
     def setUp(self):
         self.stack.api.reset()
-        self.browser = Browser(self.stack.pw, self.stack.site.base, also_ours=(ANNO_ORIGIN,))
+        self.browser = Browser(self.stack.engine, self.stack.site.base, also_ours=(ANNO_ORIGIN,))
         self.addCleanup(self.browser.close)
         self.page = self.browser.page
         self.page.goto(self.stack.site.base + PAGE, wait_until="domcontentloaded")

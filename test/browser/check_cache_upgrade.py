@@ -80,9 +80,11 @@ class CacheUpgradeTest(unittest.TestCase):
         cls.site = StaticSite(cls.old_dir)
         cls.api = AnnotationApi(cls.site)
         cls.pw = sync_playwright().start()
+        cls.engine = cls.pw.chromium.launch()
 
     @classmethod
     def tearDownClass(cls):
+        cls.engine.close()
         cls.api.close()
         cls.site.close()
         cls.pw.stop()
@@ -116,7 +118,7 @@ class CacheUpgradeTest(unittest.TestCase):
         self.assertNotEqual(old_asset, new_asset)
         self.assertTrue(parse_qs(urlsplit(new_asset).query).get("v"))
 
-        browser = Browser(self.pw, self.site.base)
+        browser = Browser(self.engine, self.site.base)
         try:
             browser.context.route(LEGACY_ANNO_ORIGIN + "/**", lambda route:
                                   route.continue_(url=ANNO_ORIGIN + urlsplit(route.request.url).path +
@@ -196,14 +198,16 @@ class ServiceWorkerUpdateFailureTest(unittest.TestCase):
             (cls.nosw_dir / entry.name).symlink_to(entry)
         cls.site = StaticSite(cls.site_dir)
         cls.pw = sync_playwright().start()
+        cls.engine = cls.pw.chromium.launch()
 
     @classmethod
     def tearDownClass(cls):
+        cls.engine.close()
         cls.site.close()
         cls.pw.stop()
 
     def test_a_failed_update_leaves_a_record_that_says_what_failed(self):
-        browser = Browser(self.pw, self.site.base)
+        browser = Browser(self.engine, self.site.base)
         try:
             # 本用例只验证站点的更新通道；隔离统计脚本及 recorder 的外部连接。
             browser.context.route("https://umami.nvc.ac/**", lambda route: route.abort())

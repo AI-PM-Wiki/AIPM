@@ -81,6 +81,7 @@ class RealDraftCase(unittest.TestCase):
                        TMPDIR=str(cls.runtime))
         cls.start_service()
         cls.playwright = sync_playwright().start()
+        cls.engine = cls.playwright.chromium.launch()
 
     @classmethod
     def start_service(cls):
@@ -106,6 +107,7 @@ class RealDraftCase(unittest.TestCase):
 
     @classmethod
     def tearDownClass(cls):
+        cls.engine.close()
         cls.playwright.stop()
         cls.stop_service()
         cls.proxy.shutdown()
@@ -113,8 +115,8 @@ class RealDraftCase(unittest.TestCase):
         cls.proxy_thread.join()
         cls.site.close()
 
-    def new_context(self, browser):
-        context = browser.new_context()
+    def new_context(self):
+        context = self.engine.new_context()
         context.add_init_script("window.__aipmLocalApi = " + json.dumps({"agent": AGENT_ORIGIN, "annotation": ANNO_ORIGIN}))
         return context
 
@@ -157,8 +159,7 @@ class RealDraftCase(unittest.TestCase):
         with urllib.request.urlopen(request) as response:
             session = json.load(response)
         before_count = len(json.loads((Path(self.data) / "store.json").read_text())["annotations"])
-        browser = self.playwright.chromium.launch()
-        context = self.new_context(browser)
+        context = self.new_context()
         page = context.new_page()
         try:
             page.goto(self.site.base + "/ai/rag/", wait_until="load")
@@ -198,7 +199,6 @@ class RealDraftCase(unittest.TestCase):
                 self.assertEqual(sum(a["body"] == draft["body"] for a in annotations), 1)
         finally:
             context.close()
-            browser.close()
 
     def test_manual_retry_after_storage_failure_keeps_unknown_scope(self):
         ResponseDropProxy.drop_next = False
@@ -207,8 +207,7 @@ class RealDraftCase(unittest.TestCase):
                                          data=b"{}", headers={"Content-Type": "application/json"})
         with urllib.request.urlopen(request) as response:
             session = json.load(response)
-        browser = self.playwright.chromium.launch()
-        context = self.new_context(browser)
+        context = self.new_context()
         page = context.new_page()
         obstruction = Path(self.data) / "store.json.tmp"
         try:
@@ -248,7 +247,6 @@ class RealDraftCase(unittest.TestCase):
             if obstruction.is_dir():
                 obstruction.rmdir()
             context.close()
-            browser.close()
 
     def test_new_editor_submission_preserves_unknown_result(self):
         ResponseDropProxy.drop_next = False
@@ -257,8 +255,7 @@ class RealDraftCase(unittest.TestCase):
                                          data=b"{}", headers={"Content-Type": "application/json"})
         with urllib.request.urlopen(request) as response:
             session = json.load(response)
-        browser = self.playwright.chromium.launch()
-        context = self.new_context(browser)
+        context = self.new_context()
         page = context.new_page()
         try:
             page.goto(self.site.base + "/ai/rag/", wait_until="load")
@@ -296,7 +293,6 @@ class RealDraftCase(unittest.TestCase):
                 self.assertEqual(sum(a["body"] == "New editor interrupted response" for a in json.load(response)["annotations"]), 1)
         finally:
             context.close()
-            browser.close()
 
     def test_unknown_login_logout_and_refresh_reuse_original_request(self):
         ResponseDropProxy.writes.clear()
@@ -305,8 +301,7 @@ class RealDraftCase(unittest.TestCase):
                                          headers={"Content-Type": "application/json"})
         with urllib.request.urlopen(request) as response:
             session = json.load(response)
-        browser = self.playwright.chromium.launch()
-        context = self.new_context(browser)
+        context = self.new_context()
         page = context.new_page()
         body = "Unknown login lifecycle"
         try:
@@ -356,7 +351,6 @@ class RealDraftCase(unittest.TestCase):
                 self.assertEqual(sum(a["body"] == body for a in json.load(response)["annotations"]), 1)
         finally:
             context.close()
-            browser.close()
 
     def test_definite_failure_local_save_consumes_matching_draft(self):
         ResponseDropProxy.writes.clear()
@@ -365,8 +359,7 @@ class RealDraftCase(unittest.TestCase):
                                          headers={"Content-Type": "application/json"})
         with urllib.request.urlopen(request) as response:
             session = json.load(response)
-        browser = self.playwright.chromium.launch()
-        context = self.new_context(browser)
+        context = self.new_context()
         page = context.new_page()
         obstruction = Path(self.data) / "store.json.tmp"
         body = "Definite failure local choice"
@@ -399,7 +392,6 @@ class RealDraftCase(unittest.TestCase):
             if obstruction.is_dir():
                 obstruction.rmdir()
             context.close()
-            browser.close()
 
     def test_manual_success_does_not_schedule_another_write(self):
         ResponseDropProxy.writes.clear()
@@ -408,8 +400,7 @@ class RealDraftCase(unittest.TestCase):
                                          headers={"Content-Type": "application/json"})
         with urllib.request.urlopen(request) as response:
             session = json.load(response)
-        browser = self.playwright.chromium.launch()
-        context = self.new_context(browser)
+        context = self.new_context()
         page = context.new_page()
         body = "Manual success exactly once"
         try:
@@ -439,13 +430,11 @@ class RealDraftCase(unittest.TestCase):
                 self.assertEqual(sum(a["body"] == body for a in json.load(response)["annotations"]), 1)
         finally:
             context.close()
-            browser.close()
 
     def test_local_save_preserves_unrelated_draft(self):
         ResponseDropProxy.writes.clear()
         ResponseDropProxy.drop_next = False
-        browser = self.playwright.chromium.launch()
-        context = self.new_context(browser)
+        context = self.new_context()
         page = context.new_page()
         other = {"requestId": "other-draft-20260923", "page": "/ai/rag/",
                  "body": "Keep the other draft", "visibility": "public", "resultUnknown": True,
@@ -463,13 +452,11 @@ class RealDraftCase(unittest.TestCase):
             self.assertEqual(len(ResponseDropProxy.writes), 0)
         finally:
             context.close()
-            browser.close()
 
     def test_unsent_proposal_with_request_id_remains_editable_after_login_failure(self):
         ResponseDropProxy.writes.clear()
         ResponseDropProxy.drop_next = False
-        browser = self.playwright.chromium.launch()
-        context = self.new_context(browser)
+        context = self.new_context()
         page = context.new_page()
         proposal = {"id": "unsent-proposal", "requestId": "unsent-proposal-id",
                     "page": "/ai/rag/", "scope": "page", "quote": "", "body": "Unsent proposal",
@@ -500,7 +487,6 @@ class RealDraftCase(unittest.TestCase):
             self.assertEqual(ResponseDropProxy.writes, [])
         finally:
             context.close()
-            browser.close()
 
     def test_unknown_proposal_login_failure_retains_original_request(self):
         ResponseDropProxy.writes.clear()
@@ -509,8 +495,7 @@ class RealDraftCase(unittest.TestCase):
                                          headers={"Content-Type": "application/json"})
         with urllib.request.urlopen(request) as response:
             session = json.load(response)
-        browser = self.playwright.chromium.launch()
-        context = self.new_context(browser)
+        context = self.new_context()
         page = context.new_page()
         body = "Proposal unknown login lifecycle"
         proposal = {"id": "unknown-proposal", "page": "/ai/rag/", "scope": "page",
@@ -568,7 +553,6 @@ class RealDraftCase(unittest.TestCase):
                 self.assertEqual(sum(a["body"] == body for a in json.load(response)["annotations"]), 1)
         finally:
             context.close()
-            browser.close()
 
     def test_unknown_proposal_retry_login_failure_keeps_text_selection(self):
         ResponseDropProxy.writes.clear()
@@ -577,8 +561,7 @@ class RealDraftCase(unittest.TestCase):
                                          headers={"Content-Type": "application/json"})
         with urllib.request.urlopen(request) as response:
             session = json.load(response)
-        browser = self.playwright.chromium.launch()
-        context = self.new_context(browser)
+        context = self.new_context()
         page = context.new_page()
         quote = "检索增强生成"
         body = "Proposal anchored text after login"
@@ -628,4 +611,3 @@ class RealDraftCase(unittest.TestCase):
                 self.assertEqual(sum(a["body"] == body for a in json.load(response)["annotations"]), 1)
         finally:
             context.close()
-            browser.close()

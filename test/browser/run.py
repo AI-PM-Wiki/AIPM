@@ -40,6 +40,15 @@ def cases(suite):
             yield test
 
 
+def discover(pattern="", *, module=None):
+    loader = unittest.TestLoader()
+    files = f"{module}.py" if module else f"check_*{pattern}*.py"
+    suite = loader.discover(str(HERE), pattern=files, top_level_dir=str(HERE))
+    if loader.errors:
+        raise RuntimeError("\n".join(loader.errors))
+    return list(cases(suite))
+
+
 def requirements(test):
     module = type(test).__module__
     if module == "check_annotation_cache_consent":
@@ -74,18 +83,30 @@ class RecordingResult(unittest.TextTestResult):
         super().addSkip(test, reason)
         self.records.append({"test": test.id(), "status": "skipped", "reason": reason})
 
+    def report(self, group, pending):
+        records = self.records + pending
+        return {
+            "group": group,
+            "testsRun": self.testsRun,
+            "successful": self.wasSuccessful() and not self.skipped and not pending,
+            "counts": {status: sum(row["status"] == status for row in records)
+                       for status in ("passed", "failed", "not_run", "skipped")},
+            "records": records,
+        }
+
 
 def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("pattern", nargs="?", default="")
+    parser.add_argument("--module", choices=sorted(path.stem for path in HERE.glob("check_*.py")))
     parser.add_argument("--group", choices=("all", "independent", "model", "oauth"), default="all")
     parser.add_argument("--report", type=Path)
     args = parser.parse_args()
-    discovered = unittest.TestLoader().discover(
-        str(HERE), pattern=f"check_*{args.pattern}*.py", top_level_dir=str(HERE))
+    if args.module and args.pattern:
+        parser.error("--module and pattern cannot be combined")
     selected = []
     pending = []
-    for test in cases(discovered):
+    for test in discover(args.pattern, module=args.module):
         group, names = requirements(test)
         if args.group not in ("all", group):
             continue
@@ -94,19 +115,17 @@ def main() -> int:
             pending.append({"test": test.id(), "group": group, "status": "not_run", "missing": missing})
         else:
             selected.append(test)
+    if not selected and not pending:
+        parser.error("No matching browser tests")
     result = unittest.TextTestRunner(verbosity=2, resultclass=RecordingResult).run(unittest.TestSuite(selected))
-    records = result.records + pending
     for record in pending:
         print(f"NOT RUN {record['test']}: missing {', '.join(record['missing'])}")
-    successful = result.wasSuccessful() and not result.skipped and not pending
-    report = {"group": args.group, "testsRun": result.testsRun, "successful": successful,
-              "counts": {status: sum(record["status"] == status for record in records)
-                         for status in ("passed", "failed", "not_run", "skipped")}, "records": records}
+    report = result.report(args.group, pending)
     if args.report:
         args.report.parent.mkdir(parents=True, exist_ok=True)
         args.report.write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8")
     print(json.dumps({key: report[key] for key in ("group", "testsRun", "successful", "counts")}))
-    return 0 if successful else 1
+    return 0 if report["successful"] else 1
 
 
 if __name__ == "__main__":

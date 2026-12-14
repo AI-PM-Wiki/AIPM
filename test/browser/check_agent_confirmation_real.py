@@ -179,6 +179,7 @@ class RealAnnotationStack:
         self.start_service()
         self.agent = AgentServer(self.site, self.model, max_turns=3)
         self.playwright = sync_playwright().start()
+        self.engine = self.playwright.chromium.launch()
 
     def start_service(self):
         self.service_log = self.service_log_path.open("a", encoding="utf-8")
@@ -322,6 +323,7 @@ class RealAnnotationStack:
         output.write_text(json.dumps(evidence, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
 
     def close(self):
+        self.engine.close()
         self.playwright.stop()
         self.agent.close()
         self.model.close()
@@ -350,7 +352,7 @@ class RealServiceConfirmationAcceptance(check_agent_confirmation.AgentConfirmati
     def setUp(self):
         self.stack.api.reset()
         self.stack.reset_storage()
-        self.browser = Browser(self.stack.playwright, self.stack.site.base, also_ours=(ANNO_ORIGIN,))
+        self.browser = Browser(self.stack.engine, self.stack.site.base, also_ours=(ANNO_ORIGIN,))
         self.addCleanup(self.browser.close)
         self.page = self.browser.page
         self.session = self.stack.api.login()

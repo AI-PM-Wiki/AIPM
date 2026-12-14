@@ -25,6 +25,7 @@ import re
 import shutil
 import socket
 import subprocess
+import sys
 import threading
 import time
 import unittest
@@ -79,6 +80,17 @@ def build_site(out: Path, ref: str | None = None) -> Path:
     ref 为空时建当前工作区;给了 ref(提交号或分支)就先把那个提交的源码树取出来
     另建一份 —— 缓存升级那条用例要先造出「用户升级前已经缓存过的那一版」。
     """
+    # 发布检查提供本轮的新构建。每组保留独立副本，测试写入的资源只在组内可见。
+    if ref is None and os.environ.get("AIPM_TEST_BUILT_SITE"):
+        site = Path(os.environ["AIPM_TEST_BUILT_SITE"]).resolve()
+        if not (site / "index.html").is_file() or not (site / "search/search_index.json").is_file():
+            raise RuntimeError(f"Incomplete site build: {site}")
+        if out.resolve() == site or out.resolve() in site.parents or site in out.resolve().parents:
+            raise ValueError(f"Overlapping build directories: {site}, {out}")
+        if out.exists():
+            shutil.rmtree(out)
+        return shutil.copytree(site, out)
+
     config = ROOT / "mkdocs.yml"
     if ref is not None:
         src = WORK / f"src-{ref[:8]}"
@@ -93,7 +105,7 @@ def build_site(out: Path, ref: str | None = None) -> Path:
         config = src / "mkdocs.yml"
 
     shutil.rmtree(out, ignore_errors=True)
-    run(["uv", "run", "mkdocs", "build", "-q", "-f", str(config), "-d", str(out)])
+    run([sys.executable, "-m", "mkdocs", "build", "-q", "-f", str(config), "-d", str(out)])
     if not (out / "index.html").is_file():
         raise RuntimeError(f"建站没有产出 index.html:{out}")
     return out
@@ -170,9 +182,16 @@ class _Handler(http.server.SimpleHTTPRequestHandler):
 
     #: 客户端中途取消时,写阻塞在这个上限上就该放手 —— 不让一条用例把整个跑挂住。
     timeout = 20
+    protocol_version = "HTTP/1.1"
 
     def __init__(self, request, client_address, server):
         super().__init__(request, client_address, server, directory=str(server.root))
+
+    def parse_request(self):
+        # 同一连接可能跨越站点升级，每个请求单独选择根目录和响应内容。
+        self.directory = str(self.server.root)
+        self.local_document_bytes = None
+        return super().parse_request()
 
     def guess_type(self, path):
         override = getattr(self.server, "content_types", {})
@@ -212,7 +231,7 @@ class _Handler(http.server.SimpleHTTPRequestHandler):
     def end_headers(self):
         if getattr(self.server, "cors", False):
             self.send_header("Access-Control-Allow-Origin", "*")
-        self.send_header("Cache-Control", "no-store" if hasattr(self, "local_document_bytes") else CACHE_CONTROL)
+        self.send_header("Cache-Control", "no-store" if self.local_document_bytes is not None else CACHE_CONTROL)
         etag = self._etag()
         if etag is not None:
             self.send_header("ETag", etag)
@@ -220,7 +239,7 @@ class _Handler(http.server.SimpleHTTPRequestHandler):
 
     def _etag(self) -> str | None:
         """这个地址此刻那一份字节的校验符(路径上没有文件就不发)。"""
-        if hasattr(self, "local_document_bytes"):
+        if self.local_document_bytes is not None:
             return '"' + hashlib.sha1(self.local_document_bytes).hexdigest() + '"'
         target = Path(self.translate_path(self.path))
         if target.is_dir():
@@ -336,10 +355,11 @@ class _StaticServer(http.server.ThreadingHTTPServer):
         trace_http("accept", port=self.server_address[1], client=address)
         return request, address
 
-    def shutdown_request(self, request):
-        trace_http("connection_close", port=self.server_address[1],
-                   client=request.getpeername())
-        super().shutdown_request(request)
+    def process_request_thread(self, request, client_address):
+        try:
+            super().process_request_thread(request, client_address)
+        finally:
+            trace_http("connection_close", port=self.server_address[1], client=client_address)
 
     def handle_error(self, request, client_address):
         trace_http("handler_error", port=self.server_address[1], client=client_address)
@@ -702,9 +722,8 @@ class Browser:
     同时成立才挡下:抛出位置在主题自己的脚本里、消息里那个地址确实在别人那里、
     浏览器自己报过它没加载成。少一样就是我们的错误,照旧计入失败。"""
 
-    def __init__(self, playwright, base: str, service_workers: str = "allow", also_ours=()):
-        self.browser = playwright.chromium.launch()
-        self.context = self.browser.new_context(service_workers=service_workers)
+    def __init__(self, engine, base: str, service_workers: str = "allow", also_ours=()):
+        self.context = engine.new_context(service_workers=service_workers)
         self.context.add_init_script(path=str(ROOT / "test/browser/block_external_uploads.js"))
         self.context.add_init_script(
             "window.__aipmLocalApi = " + json.dumps({"agent": AGENT_ORIGIN, "annotation": ANNO_ORIGIN})
@@ -853,7 +872,6 @@ class Browser:
 
     def close(self) -> None:
         self.context.close()
-        self.browser.close()
 
 
 def _path_env() -> str:

@@ -26,10 +26,12 @@ class SmartAnnotationCase(unittest.TestCase):
         cls.addClassCleanup(cls.api.close)
         cls.playwright = sync_playwright().start()
         cls.addClassCleanup(cls.playwright.stop)
+        cls.engine = cls.playwright.chromium.launch()
+        cls.addClassCleanup(cls.engine.close)
 
     def setUp(self):
         self.api.reset()
-        self.browser = Browser(self.playwright, self.site.base, also_ours=(ANNO_ORIGIN,))
+        self.browser = Browser(self.engine, self.site.base, also_ours=(ANNO_ORIGIN,))
         self.addCleanup(self.browser.close)
         self.page = self.browser.page
         self.load("/product-manager/02/01/")

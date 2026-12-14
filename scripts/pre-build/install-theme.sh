@@ -11,7 +11,7 @@ if [[ "$PREBUILD_NETLIFY" == "1" ]]; then
   rm -rf -- "$THEME_NAME"
 fi
 
-git submodule update --init --recursive
+git submodule update --init --recursive --depth 1 -- "$THEME_NAME"
 git -C "$THEME_NAME" log -1
 
 "$DIRNAME"/install-theme-vendor.sh

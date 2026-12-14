@@ -57,8 +57,10 @@ class _Stack:
         self.server = AgentServer(self.site, self.model, max_turns=3)
         self.api = AnnotationApi(self.site)
         self.pw = sync_playwright().start()
+        self.engine = self.pw.chromium.launch()
 
     def close(self) -> None:
+        self.engine.close()
         self.server.close()
         self.model.close()
         self.api.close()
@@ -93,21 +95,19 @@ class AgentAnnotationCase(unittest.TestCase):
         self.model = self.stack.model
         self.api.reset()
         self.browser = Browser(
-            self.stack.pw,
+            self.stack.engine,
             self.site.base,
             # 这个文件里批注服务是这条通路自己的一段:它上面的报错计入失败,
             # 不被当成第三方的记录挡下(见 harness.Browser)。
             also_ours=(ANNO_ORIGIN,),
         )
+        self.addCleanup(self.browser.close)
         self.page = self.browser.page
         self.page.goto(self.site.base + PAGE, wait_until="load")
         self.login()
         self.wait_annos_loaded()
         # 开助手面板 —— 与真实用户点 FAB 是同一条路(输入条在面板里,不开就填不进去)
         self.open_chat()
-
-    def tearDown(self):
-        self.browser.close()
 
     # ---- 页面上这几件工具 ----
 
@@ -636,9 +636,10 @@ class IndexUnavailableBrowserTest(unittest.TestCase):
         api = AnnotationApi(site)
         browser = None
         pw = sync_playwright().start()
+        engine = pw.chromium.launch()
         try:
             server = AgentServer(site, model, search_index_url=site.base + "/search/index-empty.json")
-            browser = Browser(pw, site.base, also_ours=(ANNO_ORIGIN,))
+            browser = Browser(engine, site.base, also_ours=(ANNO_ORIGIN,))
             page = browser.page
             page.goto(site.base + PAGE, wait_until="load")
             page.click(".aipm-chat__fab")
@@ -659,6 +660,7 @@ class IndexUnavailableBrowserTest(unittest.TestCase):
         finally:
             if browser is not None:
                 browser.close()
+            engine.close()
             if server is not None:
                 server.close()
             api.close()
