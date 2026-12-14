@@ -130,8 +130,6 @@
       '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6,19c0,1.1 0.9,2 2,2h8c1.1,0 2,-0.9 2,-2V7H6v12zM19,4h-3.5l-1,-1h-5l-1,1H5v2h14V4z"/></svg>',
     reply:
       '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10,9V5l-7,7 7,7v-4.1c5,0 8.5,1.6 11,5.1 -1,-5 -4,-10 -11,-11z"/></svg>',
-    caret:
-      '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7,10l5,5 5,-5z"/></svg>',
     more:
       '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="5" cy="12" r="2"/><circle cx="12" cy="12" r="2"/><circle cx="19" cy="12" r="2"/></svg>',
     /* 标题按钮尾巴上那对反向箭头:点一下换到另一份列表(批注 ↔ 评论)。
@@ -857,7 +855,6 @@
     els.scrim.style.opacity = "";
     syncChrome();
     hideToolbar();
-    closeVisMenu();
     closePop();
     els.acct.hidden = true;
     entry.focus();
@@ -1185,11 +1182,6 @@
     return null;
   }
 
-  function visLabel(anno) {
-    var v = visOptionOf(anno.visibility);
-    return { text: v.label, cls: "is-" + v.id };
-  }
-
   function escapeText(s) {
     return String(s === undefined || s === null ? "" : s);
   }
@@ -1471,14 +1463,15 @@
 
   function closePop() {
     if (openPop !== null) {
-      if (openPop.cleanup) openPop.cleanup();
-      if (openPop.node.parentNode) openPop.node.parentNode.removeChild(openPop.node);
-      if (openPop.trigger) openPop.trigger.setAttribute("aria-expanded", "false");
+      openPop.cleanup();
+      openPop.trigger.setAttribute("aria-expanded", "false");
       openPop = null;
     }
   }
 
   function showCardPopover(wrap, trigger, pop, alignEnd) {
+    var mounted = pop.parentNode === wrap;
+    var gap = trigger.closest(".aipm-anno__actions") ? 10 : 4;
     function dismiss() {
       closePop();
       if (trigger.isConnected) trigger.focus({ preventScroll: true });
@@ -1494,26 +1487,38 @@
       var right = Math.min(window.innerWidth, bounds.right) - 8;
       var rect = pop.getBoundingClientRect();
       var x = alignEnd ? anchor.right - rect.width : anchor.left;
-      var below = anchor.bottom + 4;
-      var y = below + rect.height <= window.innerHeight - 8 ? below : anchor.top - rect.height - 4;
+      var below = anchor.bottom + gap;
+      var y = below + rect.height <= window.innerHeight - 8 ? below : anchor.top - rect.height - gap;
       pop.style.left = Math.max(left, Math.min(x, right - rect.width)) + "px";
       pop.style.top = Math.max(8, y) + "px";
     }
     function onFocusOut(e) {
       if (!wrap.contains(e.relatedTarget)) closePop();
     }
+    function onKeyDown(e) {
+      menuKeys(e, pop, dismiss);
+    }
+    function onTransitionEnd(e) {
+      if (e.target === panel) position();
+    }
     pop.setAttribute("popover", "manual");
-    wrap.appendChild(pop);
+    if (mounted) pop.hidden = false;
+    else wrap.appendChild(pop);
     trigger.setAttribute("aria-expanded", "true");
     openPop = { wrap: wrap, node: pop, trigger: trigger, cleanup: function () {
       wrap.removeEventListener("focusout", onFocusOut);
+      pop.removeEventListener("keydown", onKeyDown);
+      panel.removeEventListener("transitionend", onTransitionEnd);
       els.list.removeEventListener("scroll", position);
       window.removeEventListener("resize", dismiss);
+      if (mounted) {
+        pop.hidePopover();
+        pop.hidden = true;
+      } else pop.remove();
     } };
     pop.showPopover();
-    pop.addEventListener("keydown", function (e) {
-      menuKeys(e, pop, dismiss);
-    });
+    pop.addEventListener("keydown", onKeyDown);
+    panel.addEventListener("transitionend", onTransitionEnd);
     wrap.addEventListener("focusout", onFocusOut);
     els.list.addEventListener("scroll", position, { passive: true });
     window.addEventListener("resize", dismiss);
@@ -1531,47 +1536,75 @@
     );
   }
 
-  /**
-   * 开/关「外观」浮层。`current` 是这条(或这张草稿卡)现在的 {style, color},
-   * `apply` 收到 {style?} 或 {color?} 后负责落地 —— 已存的批注走 patchAnnotation,
-   * 草稿卡只改内存态。这样同一个浮层两边都能用。
-   */
-  function togglePop(wrapEl, current, apply) {
+  function markerControl(anno) {
+    var wrap = document.createElement("span");
+    wrap.className = "aipm-anno__dotwrap";
+    var dot = document.createElement("button");
+    dot.type = "button";
+    dot.className = "aipm-anno__dot";
+    dot.dataset.action = "recolor";
+    dot.innerHTML = ICON.marker;
+    dot.title = "画法与颜色";
+    dot.setAttribute("aria-label", dot.title);
+    dot.setAttribute("aria-expanded", "false");
+    dot.addEventListener("click", function (e) {
+      e.stopPropagation();
+      togglePop(wrap, anno);
+    });
+    wrap.appendChild(dot);
+    return wrap;
+  }
+
+  function syncPalette(root, style, color) {
+    root.querySelectorAll("button").forEach(function (button) {
+      var isStyle = !!button.dataset.style;
+      var active = isStyle ? button.dataset.style === style : button.dataset.color === color;
+      button.classList.toggle("is-active", active);
+      button.setAttribute(isStyle ? "aria-pressed" : "aria-current", String(active));
+    });
+  }
+
+  /** 草稿可以在同一个浮层连续调整画法和颜色，保存后才写入批注。 */
+  function togglePop(wrapEl, anno) {
     var same = openPop !== null && openPop.wrap === wrapEl;
     closePop();
-    if (same) return;
+    var trigger = wrapEl.querySelector("button");
+    if (same) {
+      trigger.focus({ preventScroll: true });
+      return;
+    }
     var pop = document.createElement("div");
     pop.className = "aipm-anno__pop";
     pop.setAttribute("role", "group");
     pop.setAttribute("aria-label", "批注外观");
     pop.innerHTML = popRow("样式", styleHtml()) + popRow("颜色", swatchHtml());
-    // styleHtml/swatchHtml 产出的是 .aipm-anno__tb-style 与 .aipm-anno__swatch,
-    // 选中态与悬浮窗共用一套 is-active。
-    var st = pop.querySelector('[data-style="' + styleOf(current) + '"]');
-    if (st) st.classList.add("is-active");
-    var sw = pop.querySelector('[data-color="' + (current.color || store.DEFAULT_COLOR) + '"]');
-    if (sw) sw.classList.add("is-active");
+    syncPalette(pop, anno ? styleOf(anno) : activeStyle, anno ? markColor(anno) : activeColor);
+    var dismiss = showCardPopover(wrapEl, trigger, pop, !!anno);
     pop.addEventListener("click", function (e) {
-      var styleBtn = e.target.closest(".aipm-anno__tb-style");
-      if (styleBtn) {
-        e.stopPropagation();
-        var nextStyle = styleBtn.getAttribute("data-style");
-        closePop();
-        if (nextStyle !== styleOf(current)) apply({ style: nextStyle });
-        return;
-      }
-      var swatch = e.target.closest(".aipm-anno__swatch");
-      if (!swatch) return;
+      var button = e.target.closest("button");
+      if (!button) return;
       e.stopPropagation();
-      var color = swatch.getAttribute("data-color");
-      closePop();
-      if (color !== (current.color || store.DEFAULT_COLOR)) apply({ color: color });
+      var style = button.dataset.style;
+      var color = button.dataset.color;
+      if (anno) {
+        dismiss();
+        if (style && style !== styleOf(anno)) patchAnnotation(anno, { style: style });
+        if (color && color !== markColor(anno)) patchAnnotation(anno, { color: color });
+      } else if (!uncertainDraft()) {
+        if (style) {
+          activeStyle = style;
+          store.setPrefs({ lastStyle: style });
+        } else {
+          activeColor = color;
+          store.setLastColor(color);
+        }
+        syncComposer();
+      }
     });
-    showCardPopover(wrapEl, wrapEl.querySelector("button"), pop, !!wrapEl.closest(".aipm-anno__item"));
     pop.querySelector(".is-active").focus({ preventScroll: true });
   }
 
-  /** 可见范围菜单的键盘操作:方向键与 Home / End 移动焦点,Escape 收起。 */
+  /** 画法和颜色按行切换，其余菜单按选项顺序导航。 */
   function menuKeys(e, list, close) {
     if (e.key === "Escape") {
       e.preventDefault();
@@ -1579,13 +1612,22 @@
       close();
       return;
     }
-    var options = Array.from(list.querySelectorAll("button:not(:disabled)"));
-    if (!options.length || !["ArrowDown", "ArrowUp", "Home", "End"].includes(e.key)) return;
+    var row = e.target.closest(".aipm-anno__pop-row");
+    if (row && (e.key === "ArrowDown" || e.key === "ArrowUp")) {
+      e.preventDefault();
+      list.querySelector(".aipm-anno__pop-row:not(:focus-within) .is-active").focus();
+      return;
+    }
+    var next = row ? "ArrowRight" : "ArrowDown";
+    var prev = row ? "ArrowLeft" : "ArrowUp";
+    if (![next, prev, "Home", "End"].includes(e.key)) return;
+    var options = Array.from((row || list).querySelectorAll("button:not(:disabled)"));
+    if (!options.length) return;
     e.preventDefault();
     var index = options.indexOf(document.activeElement);
     if (e.key === "Home") index = 0;
     else if (e.key === "End") index = options.length - 1;
-    else index = (index + (e.key === "ArrowDown" ? 1 : -1) + options.length) % options.length;
+    else index = (index + (e.key === next ? 1 : -1) + options.length) % options.length;
     options[index].focus();
   }
 
@@ -2084,26 +2126,7 @@
     wrap.setAttribute("data-style", styleOf(anno));
 
     var acts = itemActions(anno, isOrphan);
-    if (canEdit(anno)) {
-      var dotWrap = document.createElement("span");
-      dotWrap.className = "aipm-anno__dotwrap";
-      var dot = document.createElement("button");
-      dot.type = "button";
-      dot.className = "aipm-anno__dot";
-      dot.setAttribute("data-action", "recolor");
-      dot.setAttribute("data-color", color);
-      dot.innerHTML = ICON.marker;
-      dot.title = "画法与颜色";
-      dot.setAttribute("aria-label", dot.title);
-      dot.addEventListener("click", function (e) {
-        e.stopPropagation();
-        togglePop(dotWrap, anno, function (patch) {
-          patchAnnotation(anno, patch);
-        });
-      });
-      dotWrap.appendChild(dot);
-      acts.prepend(dotWrap);
-    }
+    if (canEdit(anno)) acts.prepend(markerControl(anno));
 
     var quoteText = quoteOf(anno);
     if (quoteText) {
@@ -2456,12 +2479,7 @@
     var marked = !!pendingSelection.highlight;
     drawButton.setAttribute("aria-pressed", String(marked));
     drawButton.lastChild.nodeValue = marked ? "删除划线" : "划线";
-    palette.querySelectorAll("button").forEach(function (button) {
-      var style = button.getAttribute("data-style");
-      var active = style ? style === activeStyle : button.getAttribute("data-color") === activeColor;
-      button.classList.toggle("is-active", active);
-      button.setAttribute(style ? "aria-pressed" : "aria-current", String(active));
-    });
+    syncPalette(palette, activeStyle, activeColor);
   }
 
   function setPalette(expanded, focus) {
@@ -2617,7 +2635,7 @@
      selectionInContent() 已经是空的,用户只会看到「先在正文里选中一段话」。
      只对按钮 preventDefault:输入框与列表里的正文仍要能正常落下光标、拖选文字。 */
   panel.addEventListener("mousedown", function (e) {
-    if (e.target && e.target.closest && e.target.closest("button")) e.preventDefault();
+    if (e.target.closest("button") && !e.target.closest(".aipm-anno__composer")) e.preventDefault();
   });
   toolbar.addEventListener("click", function (e) {
     if (!pendingSelection) return;
@@ -2675,14 +2693,10 @@
   var DRAFT_ID = "__draft__";
 
   function mountEditor(nodes) {
-    // 回复框没有卡片那套控件,缺的一律落成 null —— syncComposer 见 els.draft 为
-    // 空就整体跳过,其余读 els.input/hint/save 的地方照常工作。
     els.composer = nodes.form;
     els.draft = nodes.card || null;
-    els.draftDot = nodes.dot || null;
-    els.draftMeta = nodes.meta || null;
-    els.quote = nodes.quote || null;
-    els.swatches = nodes.swatches || null;
+    els.marker = nodes.marker || null;
+    els.ink = nodes.ink || null;
     els.visbtn = nodes.visbtn || null;
     els.vislist = nodes.vislist || null;
     els.input = nodes.input;
@@ -2694,8 +2708,8 @@
 
   /* 只清节点指针,不清 editorDraft —— 列表每重建一次就调一遍,状态得留着。 */
   function unmountEditor() {
-    els.composer = els.draft = els.draftDot = els.draftMeta = null;
-    els.quote = els.swatches = els.visbtn = els.vislist = null;
+    els.composer = els.draft = els.marker = els.ink = null;
+    els.visbtn = els.vislist = null;
     els.input = els.hint = els.cancel = els.save = null;
   }
 
@@ -2704,8 +2718,7 @@
     if (editorDraft === null) return null;
     var nodes;
     if (editorDraft.kind === "reply") nodes = buildReplyEditor(editorDraft);
-    else if (isCommentDraft()) nodes = buildCommentEditor(editorDraft);
-    else nodes = buildEditor(editorDraft);
+    else nodes = buildEditor(editorDraft, isCommentDraft());
     var on = annoById(editorDraft.annoId);
     if (defaultVisibility() === "local" || (on && isLocal(on))) nodes.form.classList.add("rr-block");
     mountEditor(nodes);
@@ -2813,7 +2826,7 @@
     return owner.githubId === who.githubId;
   }
 
-  /** 当前用户的作者形状。未登录就是「本机」那份 —— 与 syncComposer 里的落款一致。 */
+  /** 当前用户的作者信息。 */
   function meAuthor() {
     var me = auth && auth.isLoggedIn() ? auth.user() : null;
     return me || { githubId: 0, login: "本机" };
@@ -2906,7 +2919,7 @@
   }
 
   /**
-   * 评论顶栏：头像、GitHub 登录 ID 和发布时间。草稿省略发布时间。
+   * 评论顶栏：头像、GitHub 登录 ID 和发布时间。
    * 名字那一行留给调用方追加可见范围(见 visChip)。
    */
   function commentHead(author, iso) {
@@ -2958,76 +2971,6 @@
     return wrap;
   }
 
-  /**
-   * 评论编辑卡。它落在「写一条评论」那颗按钮的位置上,骨架与评论卡同形
-   * (.aipm-anno__comment)—— 写的时候看到的排版,就是发出去之后的排版。
-   *
-   * 与批注编辑卡的差别同样是「评论不锚正文」:没有引文、没有色板、没有画法,
-   * 只留一颗可见范围按钮(评论一样能只存本机)。
-   */
-  function buildCommentEditor(opts) {
-    var form = document.createElement("form");
-    form.className = "aipm-anno__composer";
-    form.setAttribute("data-editor", "comment");
-    form.noValidate = true;
-
-    var card = document.createElement("article");
-    card.className = "aipm-anno__comment is-draft";
-    form.appendChild(card);
-
-    var head = commentHead(meAuthor(), null);
-    /* 名字那一行只写名字,可见范围由底部那颗菜单按钮说明。 */
-    var meta = head.querySelector(".aipm-anno__cname");
-    head.appendChild(spacerNode());
-    var badge = document.createElement("span");
-    badge.className = "aipm-anno__badge";
-    badge.textContent = opts.kind === "edit" ? "编辑中" : "新评论";
-    head.appendChild(badge);
-    card.appendChild(head);
-
-    var input = document.createElement("textarea");
-    input.className = "aipm-anno__input aipm-anno__input--comment";
-    input.rows = 3;
-    input.setAttribute("aria-label", "评论正文");
-    input.placeholder = "写下你的评论…";
-    input.value = opts.body || "";
-    card.appendChild(input);
-
-    var hint = document.createElement("div");
-    hint.className = "aipm-anno__hint";
-    hint.setAttribute("role", "status");
-    hint.setAttribute("aria-live", "polite");
-    hint.hidden = true;
-    card.appendChild(hint);
-
-    var actions = document.createElement("div");
-    actions.className = "aipm-anno__actions";
-    actions.appendChild(spacerNode());
-
-    var cancel = document.createElement("button");
-    cancel.type = "button";
-    cancel.className = "aipm-anno__cancel";
-    cancel.textContent = "取消";
-    actions.appendChild(cancel);
-
-    var save = document.createElement("button");
-    save.type = "submit";
-    save.className = "aipm-anno__save";
-    save.textContent = opts.kind === "edit" ? "保存" : "发表";
-    actions.appendChild(save);
-
-    var vis = buildVisPicker();
-    actions.insertBefore(vis.root, cancel);
-    card.appendChild(actions);
-
-    return {
-      form: form, card: card, dot: null, meta: meta, quote: null,
-      input: input, hint: hint, actions: actions,
-      swatches: null, cancel: cancel, save: save,
-      visbtn: vis.btn, vislist: vis.list
-    };
-  }
-
   /** 可见范围选择器。 */
   function buildVisPicker() {
     var root = document.createElement("div");
@@ -3039,90 +2982,53 @@
     btn.setAttribute("aria-expanded", "false");
     btn.setAttribute("aria-label", "可见范围");
     btn.title = "可见范围";
-    btn.innerHTML = '<span class="aipm-anno__visicon"></span><span class="aipm-anno__vislabel"></span>' + ICON.caret;
+    btn.innerHTML = '<span class="aipm-anno__visicon"></span><span class="aipm-anno__vislabel"></span>' + ICON.chevron;
     root.appendChild(btn);
     var list = document.createElement("div");
     list.className = "aipm-anno__vislist";
     list.setAttribute("role", "listbox");
+    list.setAttribute("aria-label", "可见范围");
     list.hidden = true;
     list.innerHTML = visOptionsHtml();
     root.appendChild(list);
     return { root: root, btn: btn, list: list };
   }
 
-  /**
-   * 造一张编辑卡。与列表项共用 .aipm-anno__item 的骨架(见 CSS),所以「新批注」
-   * 与「已有批注」的高度与排版一致。
-   */
-  function buildEditor(opts) {
-    var kind = opts.kind;
+  /** 批注与评论共用编辑卡，只有批注显示引文和画法。 */
+  function buildEditor(opts, comment) {
     var form = document.createElement("form");
     form.className = "aipm-anno__composer";
-    form.setAttribute("data-editor", kind);
+    form.setAttribute("data-editor", comment ? "comment" : opts.kind);
+    form.setAttribute("aria-label", (opts.kind === "edit" ? "编辑" : "新建") + (comment ? "评论" : "批注"));
     form.noValidate = true;
 
-    var card = document.createElement("article");
+    var card = document.createElement("div");
     card.className = "aipm-anno__draft";
-    card.setAttribute("data-color", activeColor);
-    card.setAttribute("data-style", activeStyle);
     form.appendChild(card);
 
-    var top = document.createElement("div");
-    top.className = "aipm-anno__item-top";
-    /* 外面这层 wrap 只负责给浮层当定位锚(与已存卡片同构) */
-    var dotWrap = document.createElement("span");
-    dotWrap.className = "aipm-anno__dotwrap";
-    var dot = document.createElement("button");
-    dot.type = "button";
-    dot.className = "aipm-anno__dot";
-    dot.setAttribute("data-color", activeColor);
-    dot.setAttribute("aria-haspopup", "group");
-    dot.setAttribute("aria-label", "画法与颜色");
-    dot.title = "画法与颜色";
-    dot.addEventListener("click", function (e) {
-      e.stopPropagation();
-      togglePop(dotWrap, { style: activeStyle, color: activeColor }, function (patch) {
-        if (patch.style) {
-          activeStyle = patch.style;
-          store.setPrefs({ lastStyle: activeStyle });
-        }
-        if (patch.color) {
-          activeColor = patch.color;
-          store.setLastColor(activeColor);
-        }
-        syncComposer();
-      });
-    });
-    dotWrap.appendChild(dot);
-    top.appendChild(dotWrap);
-    top.appendChild(avatarOf(meAuthor()));
-    var meta = nameOf(meAuthor(), "aipm-anno__iname");
-    top.appendChild(meta);
-    var spacer = document.createElement("span");
-    spacer.className = "aipm-anno__spacer";
-    top.appendChild(spacer);
-    var badge = document.createElement("span");
-    badge.className = "aipm-anno__badge";
-    badge.textContent = kind === "edit" ? "编辑中" : "新批注";
-    top.appendChild(badge);
-    card.appendChild(top);
-
-    var quote = null;
-    if (opts.quote) {
-      quote = document.createElement("blockquote");
+    var ink = null;
+    if (!comment && opts.quote) {
+      var quote = document.createElement("blockquote");
       quote.className = "aipm-anno__quote";
-      quote.appendChild(quoteInk(activeStyle, String(opts.quote).slice(0, 200)));
+      ink = quoteInk(activeStyle, shownQuote(opts.quote));
+      quote.appendChild(ink);
       card.appendChild(quote);
     }
 
     var input = document.createElement("textarea");
     input.className = "aipm-anno__input";
+    if (comment) input.classList.add("aipm-anno__input--comment");
     input.rows = 2;
-    input.setAttribute("aria-label", "批注正文");
-    /* 「可留空」是批注独有的:空正文 = 只划线不写字。评论编辑卡不再走这里,
-       它有自己的占位语(见 buildCommentEditor)。 */
-    input.placeholder = "写点什么(可留空,只做高亮)…";
+    input.setAttribute("aria-label", comment ? "评论正文" : "批注正文");
+    input.placeholder = comment ? "写下你的评论…" : "写下批注（可留空）…";
     input.value = opts.body || "";
+    input.addEventListener("input", function () {
+      opts.body = input.value;
+      if (input.value.trim() && input.hasAttribute("aria-invalid")) {
+        input.removeAttribute("aria-invalid");
+        setHint("");
+      }
+    });
     card.appendChild(input);
 
     var hint = document.createElement("div");
@@ -3134,17 +3040,14 @@
 
     var actions = document.createElement("div");
     actions.className = "aipm-anno__actions";
-
-    var swatches = document.createElement("div");
-    swatches.className = "aipm-anno__swatches";
-    swatches.setAttribute("role", "radiogroup");
-    swatches.setAttribute("aria-label", "高亮颜色");
-    swatches.innerHTML = swatchHtml();
-    actions.appendChild(swatches);
-
-    var gap = document.createElement("span");
-    gap.className = "aipm-anno__spacer";
-    actions.appendChild(gap);
+    var vis = buildVisPicker();
+    actions.appendChild(vis.root);
+    var marker = null;
+    if (!comment) {
+      var control = markerControl(null);
+      marker = control.querySelector("button");
+      actions.appendChild(control);
+    }
 
     var cancel = document.createElement("button");
     cancel.type = "button";
@@ -3155,17 +3058,13 @@
     var save = document.createElement("button");
     save.type = "submit";
     save.className = "aipm-anno__save";
-    save.textContent = "保存";
+    save.textContent = comment && opts.kind === "create" ? "发表" : "保存";
     actions.appendChild(save);
-
-    var vis = buildVisPicker();
-    actions.insertBefore(vis.root, cancel);
     card.appendChild(actions);
 
     return {
-      form: form, card: card, dot: dot, meta: meta, quote: quote,
-      input: input, hint: hint, actions: actions,
-      swatches: swatches, cancel: cancel, save: save,
+      form: form, card: card, marker: marker, ink: ink,
+      input: input, hint: hint, cancel: cancel, save: save,
       visbtn: vis.btn, vislist: vis.list
     };
   }
@@ -3180,25 +3079,19 @@
     nodes.cancel.addEventListener("click", function () {
       closeEditor();
     });
-    if (nodes.swatches) {
-      nodes.swatches.addEventListener("click", function (e) {
-        var swatch = e.target.closest(".aipm-anno__swatch");
-        if (!swatch) return;
-        activeColor = swatch.getAttribute("data-color");
-        store.setLastColor(activeColor);
-        setHint("");
-        syncComposer();
-      });
-    }
-    if (nodes.visbtn) {
-      nodes.visbtn.addEventListener("click", function () {
-        if (uncertainDraft()) return;
-        if (nodes.vislist.hidden) openVisMenu(nodes);
-        else closeVisMenu(nodes);
-      });
-    }
-    if (!els.vislist) return;
-    els.vislist.addEventListener("click", function (e) {
+    if (!nodes.visbtn) return;
+    nodes.visbtn.addEventListener("click", function () {
+      if (uncertainDraft()) return;
+      var expanded = !nodes.vislist.hidden;
+      closePop();
+      if (expanded) {
+        nodes.visbtn.focus({ preventScroll: true });
+        return;
+      }
+      showCardPopover(nodes.visbtn.parentNode, nodes.visbtn, nodes.vislist, false);
+      nodes.vislist.querySelector('[aria-selected="true"]').focus({ preventScroll: true });
+    });
+    nodes.vislist.addEventListener("click", function (e) {
       if (uncertainDraft()) return;
       var b = e.target.closest("button[data-vis]");
       if (!b) return;
@@ -3206,37 +3099,14 @@
       /* 先记下这次选择,登录往返的草稿才带得上它。 */
       if (editorDraft.kind === "edit") editorDraft.visibility = vis;
       else activeVis = vis;
-      closeVisMenu(nodes);
+      closePop();
       if ((vis === "public" || vis === "private") && !(auth && auth.isLoggedIn())) {
         if (auth) auth.loginForDraft(draftForLogin());
         return;
       }
       syncComposer();
-      nodes.visbtn.focus();
+      nodes.visbtn.focus({ preventScroll: true });
     });
-    nodes.vislist.addEventListener("keydown", function (e) {
-      menuKeys(e, nodes.vislist, function () {
-        closeVisMenu(nodes);
-        nodes.visbtn.focus();
-      });
-    });
-  }
-
-  function openVisMenu(nodes) {
-    var list = nodes ? nodes.vislist : els.vislist;
-    var btn = nodes ? nodes.visbtn : els.visbtn;
-    if (!list || !btn) return;
-    list.hidden = false;
-    btn.setAttribute("aria-expanded", "true");
-    var selected = list.querySelector('button[aria-selected="true"]');
-    if (selected) selected.focus();
-  }
-  function closeVisMenu(nodes) {
-    var list = nodes ? nodes.vislist : els.vislist;
-    var btn = nodes ? nodes.visbtn : els.visbtn;
-    if (!list || !btn) return;
-    list.hidden = true;
-    btn.setAttribute("aria-expanded", "false");
   }
 
   /* ---- 三种进入方式 ---- */
@@ -3431,7 +3301,8 @@
   }
 
   /** 全页评论:不需要选区,整条针对这一页。 */
-  function startPageComment() {    composerSelection = null;
+  function startPageComment() {
+    composerSelection = null;
     beginEditor({ kind: "create", page: true });
   }
 
@@ -3515,56 +3386,36 @@
     render();
   }
 
-  /**
-   * 同步当前编辑卡的外观。色板与可见范围改了就调它 —— 只动这张卡,不重建列表,
-   * 否则每点一次颜色输入框都会失焦。
-   */
+  /** 同步引文预览和操作栏，保留输入内容与光标位置。 */
   function syncComposer() {
     syncAccountButton();
     if (!els.draft) return;
-    /* 色板与色点是「批注怎么画」那一套,评论编辑卡没有 —— 两边各自缺什么就跳什么。 */
-    if (els.swatches) {
-      var swatches = els.swatches.querySelectorAll(".aipm-anno__swatch");
-      for (var i = 0; i < swatches.length; i++) {
-        swatches[i].classList.toggle(
-          "is-active",
-          swatches[i].getAttribute("data-color") === activeColor
-        );
+    var pending = !!uncertainDraft();
+    if (els.marker) {
+      els.draft.setAttribute("data-color", activeColor);
+      if (els.ink) els.ink.dataset.style = activeStyle;
+      els.marker.disabled = pending;
+      if (openPop && openPop.trigger === els.marker) {
+        syncPalette(openPop.node, activeStyle, activeColor);
       }
     }
-    if (els.draftDot) {
-      els.draft.setAttribute("data-color", activeColor);
-      els.draft.setAttribute("data-style", activeStyle);
-      els.draftDot.setAttribute("data-color", activeColor);
-    }
     var vis = defaultVisibility();
-    var label = visLabel({ visibility: vis });
-    if (els.visbtn) {
-      els.visbtn.querySelector(".aipm-anno__visicon").innerHTML = visOptionOf(vis).icon;
-      els.visbtn.querySelector(".aipm-anno__vislabel").textContent = label.text;
-      els.visbtn.setAttribute("aria-label", "可见范围：" + label.text);
-      VIS_OPTIONS.forEach(function (v) {
-        els.visbtn.classList.toggle("is-" + v.id, v.id === vis);
-      });
-    }
+    var option = visOptionOf(vis);
+    els.visbtn.querySelector(".aipm-anno__visicon").innerHTML = option.icon;
+    els.visbtn.querySelector(".aipm-anno__vislabel").textContent = option.label;
+    els.visbtn.setAttribute("aria-label", "可见范围：" + option.label);
+    VIS_OPTIONS.forEach(function (v) {
+      els.visbtn.classList.toggle("is-" + v.id, v.id === vis);
+    });
     if (vis === "local") els.composer.classList.add("rr-block");
-    var loggedIn = auth ? auth.isLoggedIn() : false;
-    var me = loggedIn && auth.user() ? auth.user().login : "";
-    els.draftMeta.textContent = me || "本机";
-    var opts = els.vislist.querySelectorAll("button[data-vis]");
-    var pending = uncertainDraft();
-    if (els.visbtn) els.visbtn.disabled = !!pending;
-    if (els.input) els.input.readOnly = !!pending;
-    if (els.cancel) els.cancel.disabled = !!pending;
-    if (els.swatches) {
-      var colors = els.swatches.querySelectorAll("button");
-      for (var k = 0; k < colors.length; k++) colors[k].disabled = !!pending;
-    }
-    for (var j = 0; j < opts.length; j++) {
-      opts[j].disabled = !!pending;
-      opts[j].classList.toggle("is-active", opts[j].getAttribute("data-vis") === vis);
-      opts[j].setAttribute("aria-selected", String(opts[j].getAttribute("data-vis") === vis));
-    }
+    els.visbtn.disabled = pending;
+    els.input.readOnly = pending;
+    els.cancel.disabled = pending;
+    els.vislist.querySelectorAll("button[data-vis]").forEach(function (button) {
+      button.disabled = pending;
+      button.classList.toggle("is-active", button.dataset.vis === vis);
+      button.setAttribute("aria-selected", String(button.dataset.vis === vis));
+    });
   }
 
   /** 账号按钮:未登录是登录图标,登录后是圆形头像。 */
@@ -3703,6 +3554,13 @@
       return;
     }
 
+    if (isCommentDraft() && !body) {
+      els.input.setAttribute("aria-invalid", "true");
+      setHint("评论不能是空的。");
+      els.input.focus();
+      return;
+    }
+
     if (kind === "edit") {
       var target = annoById(editorDraft.annoId);
       if (target === null) {
@@ -3740,12 +3598,6 @@
     var selectors = composerSelection ? composerSelection.selectors : [];
     if (!isPage && selectors.length === 0) {
       setHint("先在正文里选中一段话,或者把标题切到「评论」对整页说话。");
-      return;
-    }
-    /* 批注可以「只有高亮、没有文字」,评论不行 —— 一条没有正文的评论在列表里
-       是一块空白。回复同理(见上)。 */
-    if (isPage && !body) {
-      setHint("评论不能是空的。");
       return;
     }
     if (visibility === "local") {
@@ -4788,9 +4640,6 @@
      没有自己的遮罩,靠这一处统一收。 */
   document.addEventListener("mousedown", function (e) {
     if (!e.target || !e.target.closest) return;
-    if (els.vislist && !els.vislist.hidden && !e.target.closest(".aipm-anno__vismenu")) {
-      closeVisMenu();
-    }
     if (openPop !== null && !openPop.wrap.contains(e.target)) closePop();
   });
 
@@ -5307,7 +5156,7 @@
     }
     /* 色板快捷键 1–5:只在面板开着、且没在输入框里打字时生效 */
     if (document.activeElement === els.input) return;
-    if (/^[1-5]$/.test(e.key)) {
+    if (/^[1-5]$/.test(e.key) && !uncertainDraft()) {
       var idx = Number(e.key) - 1;
       if (idx < store.PALETTE.length) {
         activeColor = store.PALETTE[idx].id;

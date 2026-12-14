@@ -929,26 +929,31 @@ class TestUiReviewRound(unittest.TestCase):
         self.assertNotIn("aipm-anno__smart", head)
 
     def test_composer_is_a_draft_card(self):
-        """编辑区渲染成一张「新批注」卡,复用列表项的骨架与文案规则。"""
+        """草稿在操作栏提供画法入口，引文同步显示当前样式。"""
         card = _block(self.js, "function buildEditor(")
         self.assertIn('"aipm-anno__draft"', card)
-        self.assertIn('"新批注"', card)
+        self.assertIn("markerControl(null)", card)
+        self.assertNotIn("swatchHtml()", card)
+        self.assertNotIn("aipm-anno__badge", card)
+        self.assertNotIn("avatarOf(", card)
+        self.assertIn("opts.body = input.value", card)
         block = _block(self.js, "function syncComposer()")
-        self.assertIn("visLabel(", block)
         self.assertIn("els.draft.setAttribute(\"data-color\"", block)
+        self.assertIn("els.ink.dataset.style = activeStyle", block)
+        self.assertIn("els.marker.disabled = pending", block)
 
-    def test_visibility_picker_is_a_menu_right_of_save(self):
-        """三选一的可见范围菜单在保存键右侧;未登录选公开/私有走登录引导。"""
+    def test_visibility_picker_starts_the_actions_row(self):
+        """可见范围位于操作栏起点，未登录时选择公开或私有需要登录。"""
         card = _block(self.js, "function buildEditor(")
-        self.assertLess(card.index("aipm-anno__save"), card.index("buildVisPicker()"))
+        self.assertLess(card.index("actions.appendChild(vis.root)"), card.index("aipm-anno__save"))
         picker = _block(self.js, "function buildVisPicker(")
         self.assertIn("aipm-anno__vismenu", picker)
         self.assertIn("list.innerHTML = visOptionsHtml();", picker)
         # 按钮上是当前范围的图标与名称,再加一颗箭头
         self.assertIn("aipm-anno__visicon", picker)
         self.assertIn("aipm-anno__vislabel", picker)
-        self.assertIn("ICON.caret", picker)
-        handler = _block(self.js, 'els.vislist.addEventListener("click"')
+        self.assertIn("ICON.chevron", picker)
+        handler = _block(self.js, 'nodes.vislist.addEventListener("click"')
         self.assertIn("loginForDraft(", handler)
         self.assertIn('vis === "public" || vis === "private"', handler)
         # 选择先记下来,登录往返带回的草稿才是用户选的那一档
@@ -1075,8 +1080,11 @@ class TestUiRoundThree(unittest.TestCase):
     def test_card_actions_are_positioned_not_listed(self):
         """批注操作区包含改色按钮和编辑、删除菜单。"""
         item = _block(self.js, "function renderItem(anno, isOrphan)")
-        self.assertIn("aipm-anno__dotwrap", item)
-        self.assertIn('dot.type = "button"', item)
+        self.assertIn("if (canEdit(anno)) acts.prepend(markerControl(anno))", item)
+        marker = _block(self.js, "function markerControl(")
+        self.assertIn("aipm-anno__dotwrap", marker)
+        self.assertIn('dot.type = "button"', marker)
+        self.assertIn("ICON.marker", marker)
         self.assertIn("headTools(anno)", item)
         self.assertIn("cardTools(anno)", _block(self.js, "function headTools("))
         tools = _block(self.js, "function cardTools(")
@@ -1104,7 +1112,9 @@ class TestUiRoundThree(unittest.TestCase):
         pop = _block(self.js, "function togglePop(")
         self.assertIn("styleHtml()", pop)
         self.assertIn("swatchHtml()", pop)
-        self.assertIn("apply({ color: color })", pop)
+        self.assertIn("patchAnnotation(anno, { color: color })", pop)
+        self.assertIn("patchAnnotation(anno, { style: style })", pop)
+        self.assertIn("syncComposer()", pop)
         self.assertIn("closePop()", _block(self.js, "function render()"))
 
     def test_body_less_cards_show_only_the_quote(self):
@@ -1543,11 +1553,9 @@ class TestUiRoundFour(unittest.TestCase):
 
     def test_style_and_colour_are_patched_together(self):
         fn = _block(self.js, "function submitEditor()")
-        self.assertIn("style: activeStyle", fn)
-        self.assertIn("apply({ style: nextStyle })", self.js)
-        self.assertIn("apply({ color: color })", self.js)
-        # 已存卡片把这两个回调接到 patchAnnotation 上,服务端 PATCH 支持 style
-        self.assertIn("patchAnnotation(anno, patch);", self.js)
+        self.assertIn("var patch = { body: body, color: activeColor, style: activeStyle };", fn)
+        self.assertIn("patchAnnotation(target, patch)", fn)
+        self.assertIn("store.localUpdate(target.page, target.id, patch)", fn)
 
 class TestUiRoundFive(unittest.TestCase):
     """第五轮验收:页头收拢到右侧 / 评论卡另起一套 / 评论编辑卡落在入口按钮上。"""
@@ -1627,31 +1635,28 @@ class TestUiRoundFive(unittest.TestCase):
 
     # ---- 评论编辑卡 ----
 
-    def test_comment_editor_shares_the_comment_skeleton(self):
-        """写的时候看到的排版,就是发出去之后的排版。"""
-        fn = _block(self.js, "function buildCommentEditor(")
-        self.assertIn("aipm-anno__comment is-draft", fn)
-        self.assertIn('form.setAttribute("data-editor", "comment")', fn)
-        # 评论没有画法与颜色,那些控件一个都不该在
+    def test_comment_editor_shares_the_composer(self):
+        """评论共用编辑区和可见范围，画法与引文专供批注。"""
+        fn = _block(self.js, "function buildEditor(")
+        self.assertIn('form.setAttribute("data-editor", comment ? "comment" : opts.kind)', fn)
+        self.assertIn("if (!comment && opts.quote)", fn)
+        self.assertIn("markerControl(null)", _block(fn, "if (!comment)"))
         for gone in ("swatchHtml()", "styleHtml()"):
             self.assertNotIn(gone, fn)
         self.assertIn("buildVisPicker()", fn)
 
-    def test_comment_placeholder_is_not_the_annotation_one(self):
-        """「写点什么(可留空,只做高亮)」是批注的话 —— 评论既不能留空,也没有
-        高亮可做。"""
-        fn = _block(self.js, "function buildCommentEditor(")
-        self.assertIn("写下你的评论…", fn)
-        self.assertNotIn("写点什么", fn)
-        # 批注那条路原样保留
-        self.assertIn("写点什么(可留空,只做高亮)…", _block(self.js, "function buildEditor("))
+    def test_comment_and_annotation_placeholders(self):
+        """仅批注支持留空。"""
+        fn = _block(self.js, "function buildEditor(")
+        self.assertIn('comment ? "写下你的评论…" : "写下批注（可留空）…"', fn)
+        self.assertIn('comment && opts.kind === "create" ? "发表" : "保存"', fn)
 
     def test_editor_shows_the_range_on_the_menu_button(self):
-        """编辑卡的名字一行只写名字;可见范围写在保存键旁那颗菜单按钮上,只出现一次。"""
+        """可见范围按钮显示名称和图标。"""
         sync = _block(self.js, "function syncComposer()")
-        self.assertIn('els.draftMeta.textContent = me || "本机";', sync)
-        self.assertIn('.querySelector(".aipm-anno__vislabel").textContent = label.text;', sync)
-        self.assertIn('.querySelector(".aipm-anno__visicon").innerHTML = visOptionOf(vis).icon;', sync)
+        self.assertIn('var option = visOptionOf(vis)', sync)
+        self.assertIn('.querySelector(".aipm-anno__vislabel").textContent = option.label;', sync)
+        self.assertIn('.querySelector(".aipm-anno__visicon").innerHTML = option.icon;', sync)
 
     def test_comment_card_shows_its_range_next_to_the_name(self):
         """评论卡的可见范围图标跟在作者名字后面。"""
@@ -1669,9 +1674,7 @@ class TestUiRoundFive(unittest.TestCase):
     def test_editor_dispatch_covers_three_shapes(self):
         fn = _block(self.js, "function materializeEditor()")
         self.assertIn("buildReplyEditor(editorDraft)", fn)
-        self.assertIn("isCommentDraft()", fn)
-        self.assertIn("buildCommentEditor(editorDraft)", fn)
-        self.assertIn("buildEditor(editorDraft)", fn)
+        self.assertIn("buildEditor(editorDraft, isCommentDraft())", fn)
         # 只有新评论在全页评论的编辑卡落在那颗按钮的位置上
         self.assertIn("editorDraft.page === true", _block(self.js, "function render()"))
 
