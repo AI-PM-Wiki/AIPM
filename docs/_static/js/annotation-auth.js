@@ -18,13 +18,14 @@
   "use strict";
 
   var store = window.__aipmAnnoStore;
-  if (store?.assetVersion !== 46) throw new Error('annotation store version mismatch');
+  if (store?.assetVersion !== 47) throw new Error('annotation store version mismatch');
   var K_AUTH = "aipm-anno-auth";
   var K_DRAFT_LOGIN = "aipm-anno-draft-login-v1";
   var CODE_PARAM = "aipm_auth_code";
   var DRAFT_PARAM = "aipm_draft_login";
 
   var session = null; // {token, user}
+  var verified = false;
   var listeners = [];
   var mePromise = null;
   var completedDraftLogin = null;
@@ -67,6 +68,7 @@
 
   function writeSession(next) {
     session = next;
+    verified = next !== null;
     try {
       if (next === null) localStorage.removeItem(K_AUTH);
       else localStorage.setItem(K_AUTH, JSON.stringify(next));
@@ -106,7 +108,7 @@
   }
 
   function isAdmin() {
-    return session?.admin === true;
+    return verified && session?.admin === true;
   }
 
   function onChange(cb) {
@@ -157,6 +159,7 @@
    * (换设备后本地可能残留一个已失效的 token)。
    */
   function initialize() {
+    verified = false;
     session = readSession();
     if (session) session.admin = false;
     return consumeAuthCode()
@@ -197,13 +200,20 @@
     return startup.then(user);
   }
 
-  window.addEventListener("storage", function (event) {
-    if (event.key !== null && event.key !== K_AUTH) return;
+  function refreshStoredSession() {
     if ((readSession()?.token || null) === token()) return;
+    verified = false;
     session = null;
     startup = mePromise = null;
     notify();
     ready();
+  }
+
+  window.addEventListener("storage", function (event) {
+    if (event.key === null || event.key === K_AUTH) refreshStoredSession();
+  });
+  window.addEventListener("pageshow", function (event) {
+    if (event.persisted) refreshStoredSession();
   });
 
   /**
@@ -268,7 +278,8 @@
   }
 
   window.__aipmAnnoAuth = {
-    assetVersion: 46,
+    assetVersion: 47,
+    isVerified: function () { return verified; },
     ready: ready,
     takeDraftLogin: function (draft) {
       var completed = completedDraftLogin;

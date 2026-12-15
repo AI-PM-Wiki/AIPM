@@ -429,6 +429,12 @@
     return s;
   }
 
+  async function smartContentDigest(title, palette, blocks) {
+    var bytes = new TextEncoder().encode(JSON.stringify([title, palette, blocks]));
+    var hash = await crypto.subtle.digest("SHA-256", bytes);
+    return btoa(String.fromCharCode(...new Uint8Array(hash)));
+  }
+
   function smartDone(page, fingerprint) {
     var entry = smartState().pages[page];
     if (typeof entry === "string") return !localList(page).some(generatedSmart);
@@ -446,6 +452,12 @@
       revoked: !!revoked,
       excluded: state.pages[page]?.excluded || []
     };
+    writeJson(K_SMART, state);
+  }
+
+  function markSmartIncomplete(page) {
+    var state = smartState();
+    state.pages[page] = { excluded: state.pages[page]?.excluded || [] };
     writeJson(K_SMART, state);
   }
 
@@ -484,7 +496,7 @@
   }
 
   window.__aipmAnnoStore = {
-    assetVersion: 46,
+    assetVersion: 47,
     ANNO_API_BASE: ANNO_API_BASE,
     PALETTE: PALETTE,
     DEFAULT_COLOR: DEFAULT_COLOR,
@@ -523,7 +535,9 @@
     setPrefs: setPrefs,
 
     smartDone: smartDone,
+    smartContentDigest: smartContentDigest,
     markSmartDone: markSmartDone,
+    markSmartIncomplete: markSmartIncomplete,
     smartExclusions: smartExclusions,
     generatedSmart: generatedSmart,
     replaceSmart: replaceSmart,

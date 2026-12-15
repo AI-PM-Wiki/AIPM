@@ -46,7 +46,7 @@
   var store = window.__aipmAnnoStore;
   var auth = window.__aipmAnnoAuth;
   var panels = window.__aipmPanels;
-  if (store?.assetVersion !== 46 || auth?.assetVersion !== 46) {
+  if (store?.assetVersion !== 47 || auth?.assetVersion !== 47) {
     throw new Error('annotation asset version mismatch');
   }
 
@@ -307,7 +307,7 @@
   }
 
   /** 在给定范围内按 quote 找最贴合的一段(prefix/suffix 命中优先)。 */
-  function findByQuote(nodes, quote) {
+  function findByQuote(nodes, quote, unique) {
     var full = nodes
       .map(function (n) {
         return n.nodeValue;
@@ -318,6 +318,7 @@
     var from = 0;
     var best = -1;
     var bestScore = -1;
+    var ambiguous = false;
     while (true) {
       var at = full.indexOf(exact, from);
       if (at === -1) break;
@@ -327,11 +328,14 @@
       if (score > bestScore) {
         bestScore = score;
         best = at;
+        ambiguous = false;
+      } else if (score === bestScore) {
+        ambiguous = true;
       }
-      if (bestScore === 4) break;
+      if (!unique && bestScore === 4) break;
       from = at + 1;
     }
-    if (best === -1) return null;
+    if (best === -1 || (unique && ambiguous)) return null;
     return rangeFromOffsets(nodes, best, best + exact.length);
   }
 
@@ -1009,7 +1013,8 @@
   }
 
   function annotationVisible(anno) {
-    return !store.generatedSmart(anno) || (!!anno.smartAnchor && smartVisible());
+    return !store.generatedSmart(anno) ||
+      (!!anno.smartAnchor && anno.smartOwner === currentSmartOwner() && smartVisible());
   }
 
   /** 面板列表里出现的条目:改为公开或私有之后的本机记录由服务端那份代表。 */
@@ -4165,13 +4170,12 @@
      智能高亮
      ================================================================ */
   var suggestCache = {};
-  var smartConfigRevision = 0;
+  var smartAccount = currentSmartOwner();
+  var smartSelection;
+  var attemptedAuto = null;
   var cooldownUntil = 0;
-  /* 当前判分来源：自动生成、管理员重新生成，或者手动判分。 */
   var smartInFlight = null;
-  /* 自动判分在飞的时候用户点的那一下重新生成:排在这里,等手上那一笔收尾再发
-     (见 drainPendingRefresh)。存的是他点的时候看的是哪一页。 */
-  var pendingRefresh = null;
+  var pendingSmart = null;
   /* 条子当前说的是哪一页。instant 导航只换内容容器,面板与条子都留在原地 ——
      不记这一笔,换页后条子会继续挂上一页的回执(用户验收意见:「通知不会随着
      页面切换而切换」)。 */
@@ -4179,6 +4183,10 @@
   /* 用户亲手关掉条子的那一页。换页时条子要跟着换(见 syncSmartbar),但**用户
      自己关掉的**不能再自作主张弹回来 —— 这两件事都表现为「条子不见了」,得分开记。 */
   var smartbarDismissed = null;
+
+  function currentSmartOwner() {
+    return auth.user()?.githubId ?? null;
+  }
 
   /** 块编号只依赖正文顺序，同一块中可以选择多个独立片段。 */
   function extractBlocks(live) {
@@ -4231,11 +4239,12 @@
              size + blocks[index].text.length <= MAX_BLOCK_TOTAL_CHARS) {
         size += blocks[index++].text.length;
       }
-      if (smartConfigRevision !== revision) return null;
+      if (smartRevision !== revision) return null;
       options.body.blocks = blocks.slice(start, index);
       var result = await store.request("/api/highlight/suggest", options);
       if (!result.ok) return result;
-      if (!Array.isArray(result.body?.suggestions) || !result.body.suggestions.every(validFragment)) {
+      if (!Array.isArray(result.body?.suggestions) || !result.body.suggestions.every(validFragment) ||
+          !Array.isArray(result.body.degraded) || !result.body.degraded.every(d => typeof d?.reason === "string")) {
         return { ok: false, status: 502, body: { message: "服务未返回有效的原文片段。" } };
       }
       if (!combined) combined = result;
@@ -4249,23 +4258,24 @@
     return combined;
   }
 
+  function completeSuggestions(payload) {
+    return payload.degraded.every(item => Object.hasOwn(DELIBERATE_SKIP, item.reason.split(":")[0]));
+  }
+
   /** 个人模型的完整引文只在当前标签页复用，切换密度无需重复付费。 */
   async function requestSmartQuotes(blocks, options, revision, config) {
     if (!config.personal) return requestSmartBatches(blocks, options, revision);
-    var data = new TextEncoder().encode(JSON.stringify([
-      "quote-v5", config.modelFingerprint, options.body.page, options.body.title, options.body.palette, blocks
-    ]));
-    var hash = new Uint8Array(await crypto.subtle.digest("SHA-256", data));
-    var key = btoa(String.fromCharCode(...hash));
+    var key = JSON.stringify(["quote-v6", config.modelFingerprint, options.body.page, config.contentDigest]);
     var previous = JSON.parse(sessionStorage.getItem("aipm-ai-quotes"));
     var response;
     if (!options.body.refresh && previous?.key === key) {
       response = { ok: true, status: 200, body: { ...previous.body, cached: true } };
     } else {
+      if (previous?.key === key) sessionStorage.removeItem("aipm-ai-quotes");
       options.body.density = "detailed";
       response = await requestSmartBatches(blocks, options, revision);
-      if (smartConfigRevision !== revision || !response?.ok) return response;
-      if (response.body.degraded.every(item => DELIBERATE_SKIP[item.reason])) {
+      if (!response?.ok || smartConfig(true)?.modelFingerprint !== config.modelFingerprint) return response;
+      if (completeSuggestions(response.body)) {
         sessionStorage.setItem("aipm-ai-quotes", JSON.stringify({ key, body: response.body }));
       }
     }
@@ -4280,8 +4290,7 @@
       headers: options.headers,
       personal: options.personal,
       modelFingerprint: options.fingerprint,
-      density: options.density,
-      fingerprint: JSON.stringify(["quote-v5", options.fingerprint, options.density])
+      density: options.density
     };
   }
 
@@ -4298,46 +4307,33 @@
     if (suggestCache[page]?.fingerprint !== config.fingerprint) delete suggestCache[page];
   }
 
-  /** 记录当前判分请求；null 表示请求结束。 */
-  function setSmartBusy(kind) {
-    smartInFlight = kind;
-  }
-
-  /**
-   * 判这一页的正文。
-   *
-   * 默认先读缓存:页内已有的那份结果(本次会话点过一次)直接摆回来,服务端那层
-   * 同页缓存也照样命中 —— 一次判分的结果不该因为第二次点而被重算一遍。
-   *
-   * `opts.refresh` 由管理员的智能批注操作传入，重新判分并更新服务端缓存。
-   *
-   * `opts.auto` 是进页面时自己跑的那一条(见 autoSmart):不动界面、失败不出声、
-   * 拿到的建议直接写成「仅本机」高亮。
-   */
-  function smartHighlight(opts) {
+  /** 同一次访问只自动尝试一次。读者手动请求时可以重试，管理员可以重新生成。 */
+  async function smartHighlight(opts) {
     if (!smartVisible()) return;
     var refresh = !!(opts && opts.refresh);
     var auto = !!(opts && opts.auto);
+    var page = pagePath();
+    var revision = smartRevision;
     if (!auto) {
-      /* 智能批注的请求状态与建议显示在面板通知区。 */
-      /* 回执落在面板里的智能高亮条上,面板关着的话点了等于没反应 —— 先把它叫出来。
-         移动端还得多一步:抽屉停在 peek 那一条上时,智能高亮条是被 .is-compact
-         压成 opacity:0 的,得展开到第三段才看得见(与写批注那条路一致)。 */
       revealPanel();
-      /* 选区也一并撤掉:这一条判的是整页正文,跟用户手上选中的那一段无关,而它接下来
-         要往正文里插一整批 <mark> —— DOM 一动,浏览器再报一次 selectionchange,选区
-         还在正文里的话,刚收起的悬浮窗又会被摆回面板前面(见 clearSelection)。 */
       clearSelection();
       if (mode === "sheet") setSnap("expanded", false);
     }
     if (smartInFlight !== null) {
-      /* 自动判分期间的管理员重新生成请求合并为一次，等待当前请求结束。 */
-      if (!refresh || smartInFlight !== "auto") return;
-      pendingRefresh = { page: pagePath(), revision: smartRevision };
-      setSmartbar("正在重新生成…(等这一页当前的判分跑完)", "busy");
+      if (smartInFlight.revision === revision) {
+        if (auto) return;
+        if (!refresh || !smartInFlight.auto) {
+          smartInFlight.manual = true;
+          setSmartbar("正在分析这篇文章…", "busy");
+          return;
+        }
+      }
+      if (auto && pendingSmart) return;
+      pendingSmart = { page: page, revision: revision, opts: opts };
+      if (!auto) setSmartbar("正在等待上一项高亮请求完成…", "busy");
       return;
     }
-    if (!window.AipmAI.ready()) {
+    if (!window.AipmAI.ready() || window.__aipmIntegrityReady !== true) {
       if (!auto) setSmartbar("正在读取模型设置…", "busy");
       return;
     }
@@ -4350,134 +4346,93 @@
       );
       return;
     }
-    var page = pagePath();
-    var revision = smartRevision;
-    var configRevision = smartConfigRevision;
     var config = smartConfig(auto);
     if (!config) return;
-    checkSmartCache(page, config);
-    if (!refresh && suggestCache[page]) {
-      if (!auto) applySmart(withLiveBlocks(suggestCache[page]));
-      return;
-    }
     var blocks = extractBlocks();
     if (blocks.length === 0) {
       if (auto) return;
       setSmartbar("这一页没有可判定的正文。", "warn");
       return;
     }
-    if (!auto) {
-      setSmartbar(
-        refresh
-          ? "正在重新生成…(共 " + blocks.length + " 段)"
-          : "正在分析这一页…(共 " + blocks.length + " 段)",
-        "busy"
-      );
+    var title = pageTitle();
+    var palette = store.PALETTE.map(function (p) {
+      return { id: p.id, label: p.label, when: p.when };
+    });
+    var job = { revision: revision, auto: auto, manual: !auto };
+    smartInFlight = job;
+    function current() {
+      return pagePath() === page && smartRevision === revision && smartVisible();
     }
-    setSmartBusy(auto ? "auto" : refresh ? "refresh" : "judge");
-    requestSmartQuotes(blocks, {
+    function say(text, kind) {
+      if (job.manual && current()) setSmartbar(text, kind);
+    }
+    try {
+      config.contentDigest = await store.smartContentDigest(title, palette, blocks);
+      if (!current()) return;
+      config.fingerprint = JSON.stringify(["quote-v6", config.modelFingerprint, config.density, config.contentDigest]);
+      checkSmartCache(page, config);
+      if ((auto && !job.manual || opts?.ifNeeded) && store.smartDone(page, config.fingerprint)) {
+        if (job.manual) setSmartbar("", "");
+        return;
+      }
+      if (!refresh && suggestCache[page]) {
+        applySmart(withLiveBlocks(suggestCache[page]));
+        return;
+      }
+      if (auto && attemptedAuto === config.fingerprint && !job.manual) return;
+      attemptedAuto = config.fingerprint;
+      if (refresh) delete suggestCache[page];
+      say(refresh ? "正在重新生成高亮…" : "正在分析这篇文章…", "busy");
+      var res = await requestSmartQuotes(blocks, {
         method: "POST",
         headers: config.headers,
-        /* 重新生成要认人:服务端只放站长过,所以这一条得带上会话。普通判分匿名即可,
-           未登录时 token() 为 null,请求头里不带 Authorization —— 与今天一样。 */
-        token: auth && auth.token ? auth.token() : null,
+        token: refresh ? auth.token() : null,
         body: {
           page: page,
-          title: pageTitle(),
-          palette: store.PALETTE.map(function (p) {
-            return { id: p.id, label: p.label, when: p.when };
-          }),
+          title: title,
+          palette: palette,
           density: config.density,
           judge: "auto",
           refresh: refresh
         }
-      }, configRevision, config)
-      .then(function (res) {
-        setSmartBusy(null);
-        if (smartConfigRevision !== configRevision) {
-          if (manualSmartPage === pagePath()) smartHighlight();
-          else autoSmart();
-          return;
-        }
-        /* 自动判分在后台执行；站长手动重新生成时显示请求结果。 */
-        var say = function (text, kind) {
-          if (!auto && pagePath() === page && smartRevision === revision && smartVisible()) {
-            setSmartbar(text, kind);
-          }
-        };
-        if (res.status === 401 || res.status === 403) {
-          say(res.body?.message || "请检查模型权限和登录状态。", "warn");
-          return;
-        }
-        if (res.status === 429) {
-          var retry = res.headers && res.headers.get ? Number(res.headers.get("retry-after")) : 0;
-          cooldownUntil = Date.now() + (retry > 0 ? retry * 1000 : 30000);
-          say(
-            (res.body && res.body.message) || "请求过于频繁,请稍后再试。",
-            "warn"
-          );
-          return;
-        }
-        if (res.status === 503) {
-          /* 缺少判分密钥时显示配置提示，临时故障按照 Retry-After 设置冷却时间。 */
-          if (res.body && res.body.error === "highlight_not_configured") {
-            say("智能高亮未启用(服务端缺少判分密钥),批注功能不受影响。", "warn");
-            return;
-          }
-          var retry503 =
-            res.headers && res.headers.get ? Number(res.headers.get("retry-after")) : 0;
-          cooldownUntil = Date.now() + (retry503 > 0 ? retry503 * 1000 : 30000);
-          say(
-            (res.body && res.body.message) || "智能高亮暂时不可用,请稍后再试。",
-            "warn"
-          );
-          return;
-        }
-        if (!res.ok) {
-          // status 0 = 请求根本没发出去(断网/被拦截),别把 0 当状态码念给用户听
-          if (res.status === 0) {
-            say("网络异常,连不上智能高亮服务,请检查网络后重试。", "warn");
-            return;
-          }
-          say("智能高亮失败:" + ((res.body && res.body.message) || res.status), "warn");
-          return;
-        }
+      }, revision, config);
+      if (!res) return;
+      var selected = smartConfig(true);
+      if (selected?.modelFingerprint !== config.modelFingerprint || selected.density !== config.density) return;
+      if (res.ok) {
         res.body.blocks = blocks;
         res.body.fingerprint = config.fingerprint;
-        suggestCache[page] = res.body;
-        /* 判完时人可能已经换到别的页了。结果留在缓存里(回到那一页时按块 id 重绑即可),
-           绝不能往手上这一页的 DOM 上画 —— 块 id 是位置序号,两页的 b0 是两段文字。
-           这一页还没人管过的话,在这里补一次自动判分。 */
-        if (pagePath() !== page) {
-          autoSmart();
-          return;
-        }
-        if (smartVisible()) applySmart(withLiveBlocks(res.body), { refreshed: refresh });
-      }, function (error) {
-        setSmartBusy(null);
-        if (smartConfigRevision === configRevision && pagePath() === page && smartVisible()) {
-          setSmartbar(error.name === "QuotaExceededError" ?
-            "当前标签页的存储空间不足，无法保存个人模型的引文。" : "无法读取智能高亮，请检查本机存储。", "warn");
-        }
-      })
-      /* 排队等着的那一笔重新生成在**这一笔收尾之后**才发:两笔串起来,旧那一份结果
-         先落地、新的后落地 —— 并着发才会有旧结论盖在新的上面。失败也照样放行:
-         store.request 把网络不可达收成 status 0,不会 reject。 */
-      .then(drainPendingRefresh);
+        if (completeSuggestions(res.body)) suggestCache[page] = res.body;
+        if (!current() || pendingSmart?.opts?.refresh) return;
+        if (auto && !job.manual && store.smartDone(page, config.fingerprint)) return;
+        applySmart(withLiveBlocks(res.body), { refreshed: refresh });
+        return;
+      }
+      if (!current()) return;
+      if (res.status === 503 && res.body && res.body.error === "highlight_not_configured") {
+        say("站点尚未设置高亮模型，批注功能不受影响。", "warn");
+        return;
+      }
+      if (res.status === 429 || res.status === 503) {
+        var retry = Number(res.headers?.get("retry-after"));
+        cooldownUntil = Date.now() + (retry > 0 ? retry * 1000 : 30000);
+      }
+      say(res.body?.message || (res.status === 0 ? "无法连接高亮服务，请检查网络。" : "智能高亮失败，请重试。"), "warn");
+    } catch (error) {
+      if (error.name !== "QuotaExceededError") throw error;
+      say("当前标签页的存储空间不足，无法保存个人模型的引文。", "warn");
+    } finally {
+      smartInFlight = null;
+      drainPendingSmart();
+    }
   }
 
-  /**
-   * 排队等着的那一笔重新生成:手上那一笔判分收尾之后接着发。
-   *
-   * 排的是哪一页就冲哪一页发。等的过程里人可能已经翻到别的页 —— 那一页的重新生成
-   * 不是他此刻点的,替他花掉一次判分是错的;新页自己那条自动判分照常跑。
-   */
-  function drainPendingRefresh() {
-    var pending = pendingRefresh;
-    pendingRefresh = null;
+  function drainPendingSmart() {
+    var pending = pendingSmart;
+    pendingSmart = null;
     if (pending === null) return;
     if (pagePath() !== pending.page || smartRevision !== pending.revision || !smartVisible()) return;
-    smartHighlight({ refresh: true });
+    smartHighlight(pending.opts);
   }
 
   /** 根据站点设置自动获取当前页面的建议，保留已经处理过的页面状态。 */
@@ -4485,16 +4440,6 @@
     if (!smartVisible()) return;
     if (document.documentElement.dataset.autoSmart !== "on") return;
     if (window.__aipmIntegrityReady !== true || !window.AipmAI.ready()) return;
-    if (smartInFlight !== null) return;
-    if (Date.now() < cooldownUntil) return;
-    var page = pagePath();
-    var config = smartConfig(true);
-    if (!config || store.smartDone(page, config.fingerprint)) return;
-    checkSmartCache(page, config);
-    if (suggestCache[page]) {
-      applySmart(withLiveBlocks(suggestCache[page]));
-      return;
-    }
     smartHighlight({ auto: true });
   }
 
@@ -4541,7 +4486,7 @@
   }
 
   function smartAnnos() {
-    return store.localList(pagePath()).filter(store.generatedSmart);
+    return store.localList(pagePath()).filter(anno => store.generatedSmart(anno) && annotationVisible(anno));
   }
 
   function validFragment(s) {
@@ -4715,7 +4660,7 @@
     if (missCodes.length > 0) {
       var note = document.createElement("span");
       note.className = "aipm-anno__smart-note";
-      note.textContent = missTotal + " 段没能判定";
+      note.textContent = missTotal + " 段没能判定，可重新点击智能批注";
       note.title =
         "这些段落没拿到结论:" +
         missCodes
@@ -4748,6 +4693,7 @@
         color: s.color || store.DEFAULT_COLOR,
         body: "",
         origin: "smart",
+        smartOwner: currentSmartOwner(),
         smartAnchor: s.anchor,
         author: { githubId: 0, login: who },
         target: { selectors: computeSelectors(s.range) },
@@ -4758,7 +4704,8 @@
     });
     try {
       store.replaceSmart(page, records);
-      store.markSmartDone(page, payload.fingerprint);
+      if (completeSuggestions(payload)) store.markSmartDone(page, payload.fingerprint);
+      else store.markSmartIncomplete(page);
     } catch (err) {
       refreshLocal();
       setSmartbar(err.message, "warn");
@@ -5210,13 +5157,18 @@
     paint(performance.now());
   }
 
-  function jumpToQuote(proposal) {
-    if (proposal.page !== pagePath()) return false;
+  function proposalRange(proposal) {
+    if (proposal.page !== pagePath() || document.querySelector("[data-aipm-account]")) return null;
     if (typeof proposal.quote !== 'string' || !proposal.quote.trim() ||
         (proposal.prefix !== undefined && typeof proposal.prefix !== 'string') ||
-        (proposal.suffix !== undefined && typeof proposal.suffix !== 'string')) return false;
-    var range = resolveRange([{ type: 'TextQuoteSelector', exact: proposal.quote,
-      prefix: proposal.prefix, suffix: proposal.suffix }]);
+        (proposal.suffix !== undefined && typeof proposal.suffix !== 'string')) return null;
+    return findByQuote(collectTextNodes(contentRoot()), {
+      exact: proposal.quote, prefix: proposal.prefix, suffix: proposal.suffix
+    }, true);
+  }
+
+  function jumpToQuote(proposal) {
+    var range = proposalRange(proposal);
     if (!range) return false;
     var ranges = [];
     collectTextNodes(contentRoot()).forEach(function (node) {
@@ -5237,7 +5189,10 @@
     return true;
   }
 
-  window.__aipmAnno = Object.freeze({ jumpToQuote: jumpToQuote });
+  window.__aipmAnno = Object.freeze({
+    jumpToQuote: jumpToQuote,
+    canLocateQuote: function (proposal) { return proposalRange(proposal) !== null; }
+  });
 
   function jumpToPassage(anno) {
     var target = passageAnchor(anno);
@@ -5464,12 +5419,17 @@
     }
   }
 
+  function resetSmartQueue() {
+    smartRevision++;
+    pendingSmart = null;
+    attemptedAuto = null;
+  }
+
   function onPageChange() {
     filters = { annotations: "all", comments: "all" };
     passage = null;
     manualSmartPage = null;
-    smartRevision++;
-    pendingRefresh = null;
+    resetSmartQueue();
     mountEntry();
     hideToolbar();
     syncSmartbar();
@@ -5483,29 +5443,44 @@
 
   window.addEventListener("aipm:auto-smart-change", function () {
     manualSmartPage = null;
-    smartRevision++;
-    pendingRefresh = null;
+    resetSmartQueue();
     refreshLocal();
     syncSmartbar();
     autoSmart();
   });
 
-  window.addEventListener("aipm-integrity-change", autoSmart);
-  window.addEventListener("aipm-ai-catalog", function () {
-    if (manualSmartPage === pagePath() && els.smartbar.dataset.kind === "busy" && !smartInFlight) {
+  function waitingForSmartSettings() {
+    return manualSmartPage === pagePath() && !els.smartbar.hidden &&
+      els.smartbar.dataset.kind === "busy" && !smartInFlight;
+  }
+
+  function resumeSmart() {
+    if (waitingForSmartSettings()) {
       smartHighlight({ refresh: auth.isAdmin() });
     } else autoSmart();
-  });
+  }
+
+  window.addEventListener("aipm-integrity-change", resumeSmart);
+  window.addEventListener("aipm-ai-catalog", resumeSmart);
   window.addEventListener("aipm-ai-change", function (event) {
     if (!["highlight", "all"].includes(event.detail?.feature)) return;
-    smartConfigRevision++;
-    smartRevision++;
-    pendingRefresh = null;
+    var account = currentSmartOwner();
+    var config = smartConfig(true);
+    var selection = JSON.stringify([account, config?.modelFingerprint, config?.density]);
+    if (smartSelection === selection) return;
+    smartSelection = selection;
+    if (account !== smartAccount) {
+      smartAccount = account;
+      manualSmartPage = null;
+      if (!document.querySelector("[data-aipm-account]")) refreshLocal();
+    }
+    var waiting = waitingForSmartSettings();
+    resetSmartQueue();
     suggestCache = {};
     cooldownUntil = 0;
     setSmartbar("", "");
-    if (smartInFlight !== null) return;
-    if (manualSmartPage === pagePath() && !store.smartDone(pagePath(), smartConfig(true)?.fingerprint)) smartHighlight();
+    if (waiting) smartHighlight({ refresh: auth.isAdmin() });
+    else if (manualSmartPage === pagePath()) smartHighlight({ ifNeeded: true });
     else autoSmart();
   });
 

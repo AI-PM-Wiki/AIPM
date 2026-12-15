@@ -1086,10 +1086,10 @@ extra:
   manifest: 'manifest.webmanifest'
   chat_agent:
     enabled: true
-    version: 46
+    version: 47
   annotation:
     enabled: true
-    version: 46
+    version: 47
   seo_home_title: 'AI-PM · 知识库'
   og_image: 'social-card.png'
   seo_verification:

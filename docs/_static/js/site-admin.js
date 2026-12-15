@@ -111,8 +111,20 @@
 
   function requestLabel(config, call) {
     if (call.personal) return "个人服务";
-    const scorer = config.providers.some(p => p.id === call.providerId && p.protocol === "jev");
-    return (scorer ? "辅助评分 · " : "") + modelLabel(config, call);
+    const provider = config.providers.find(p => p.id === call.providerId);
+    if (!provider && call.feature === "test") return "站点服务 · " + call.model;
+    return (provider?.protocol === "jev" ? "辅助评分 · " : "") + modelLabel(config, call);
+  }
+
+  function reservationSummary(item) {
+    return item.unconfirmed ? count(item.unconfirmed) + " 次用量待核对，预留 " + money(item.reservedUsd) : "";
+  }
+
+  function billingLabel(call) {
+    if (call.usageStatus === "unsent") return "请求未发出";
+    if (call.usageStatus === "rejected") return "服务拒收";
+    if (call.usageStatus === "unknown") return call.personal ? "个人用量待核对" : "待核对，预留 " + money(call.reservedUsd);
+    return call.personal ? "用户付费" : money(call.costUsd);
   }
 
   function overview(root, config) {
@@ -130,13 +142,17 @@
       metric("缓存命中", count(total("cached")), "占全部请求 " + percent(total("cached"), requests)));
     const today = card(row(title("今日用量"), link("用量管理", "admin-usage")), metrics);
     if (limits.dailyBudgetUsd) {
-      const used = total("costUsd");
+      const used = total("costUsd") + total("reservedUsd") + config.pendingUsd;
       const meter = node("progress", "sa-budget");
       meter.max = limits.dailyBudgetUsd;
       meter.value = used;
       meter.setAttribute("aria-label", "今日预算使用进度");
-      today.append(group("sa-stack", meter, row(hint("已使用 " + percent(used, limits.dailyBudgetUsd)),
+      today.append(group("sa-stack", meter, row(hint("已使用及预留 " + percent(used, limits.dailyBudgetUsd)),
         hint("剩余 " + money(Math.max(limits.dailyBudgetUsd - used, 0))))));
+    }
+    if (config.pendingUsd) today.append(hint("进行中的请求预留 " + money(config.pendingUsd)));
+    if (total("unconfirmed")) {
+      today.append(hint(reservationSummary({ unconfirmed: total("unconfirmed"), reservedUsd: total("reservedUsd") })));
     }
     today.append(hint("按 UTC 自然日统计。一次操作可能产生多次请求。费用根据站点服务单价估算，个人服务由用户自行付费。"));
     root.append(today);
@@ -199,9 +215,11 @@
     } }));
     root.append(form);
 
-    const usage = card(title("今日功能用量"), hint("按 UTC 自然日统计。"));
+    const usage = card(title("今日功能用量"),
+      hint("按 UTC 自然日统计。用量记录不完整时，预留金额占用当日预算，和已知费用分开显示。请与服务商账单核对。"));
+    if (config.pendingUsd) usage.append(hint("进行中的请求预留 " + money(config.pendingUsd)));
     for (const item of config.usage) {
-      usage.append(group("sa-usage", row(node("strong", "", requestKinds[item.feature]), valueText(money(item.costUsd))),
+      const detail = group("sa-usage", row(node("strong", "", requestKinds[item.feature]), valueText(money(item.costUsd))),
         group("sa-stat-list",
           hint("请求 " + count(item.requests) + " 次"),
           hint("成功率 " + percent(item.successes, item.requests)),
@@ -209,18 +227,21 @@
           hint("输入 Token " + count(item.inputTokens)),
           hint("输出 Token " + count(item.outputTokens)),
           hint("平均耗时 " + (item.requests ? duration(item.avgDurationMs) : "—")),
-          hint("首个 Token " + (item.avgFirstTokenMs != null ? duration(item.avgFirstTokenMs) : "—")))));
+          hint("首个 Token " + (item.avgFirstTokenMs != null ? duration(item.avgFirstTokenMs) : "—"))));
+      if (item.unconfirmed) detail.append(hint(reservationSummary(item)));
+      usage.append(detail);
     }
     if (!config.usage.length) usage.append(hint("今天还没有请求。"));
     root.append(usage);
 
     const modelUsage = card(title("今日站点模型用量"));
     for (const item of config.modelUsage) {
-      modelUsage.append(row(group("sa-stack",
+      const detail = group("sa-stack",
         node("strong", "", serviceName(config, item.providerId) + " / " + item.model),
         hint("请求 " + count(item.requests) + " 次 · 成功率 " + percent(item.successes, item.requests)),
-        hint("输入 " + count(item.inputTokens) + " · 输出 " + count(item.outputTokens) + " Token")),
-      valueText(money(item.costUsd))));
+        hint("输入 " + count(item.inputTokens) + " · 输出 " + count(item.outputTokens) + " Token"));
+      if (item.unconfirmed) detail.append(hint(reservationSummary(item)));
+      modelUsage.append(row(detail, valueText(money(item.costUsd))));
     }
     if (!config.modelUsage.length) modelUsage.append(hint("今天尚未使用站点模型。"));
     root.append(modelUsage);
@@ -235,8 +256,11 @@
       list.replaceChildren(...calls.map(c => {
         const details = group("sa-stack",
           node("strong", "", requestKinds[c.feature] + " · " + requestLabel(config, c)),
-          hint(localTime(c.at) + " · " + duration(c.durationMs) + " · " + (c.personal ? "用户付费" : money(c.costUsd))),
-          hint("输入 " + count(c.inputTokens) + " · 输出 " + count(c.outputTokens) + " Token"));
+          hint(localTime(c.at) + " · " + duration(c.durationMs) + " · " + billingLabel(c)));
+        if (c.usageStatus !== "unknown" || c.inputTokens || c.outputTokens) {
+          details.append(hint((c.usageStatus === "unknown" ? "已返回部分用量 · " : "") +
+            "输入 " + count(c.inputTokens) + " · 输出 " + count(c.outputTokens) + " Token"));
+        }
         if (c.errorCode) details.append(hint("错误代码 " + c.errorCode));
         return row(details, callStatus(c));
       }));
@@ -370,6 +394,7 @@
   }
 
   function serviceEditor(root, config, provider, request, save, cancel) {
+    const id = provider?.id || crypto.randomUUID();
     const form = node("form", "uc-card sa-card");
     form.autocomplete = "off";
     const name = input("text", provider?.name || "", { maxLength: 80, pattern: ".*\\S.*" });
@@ -416,19 +441,22 @@
     const { test, note } = connectionTest(form, () => {
       if (!form.reportValidity()) return null;
       const model = testModel.value;
-      const timeoutMs = timeout.valueAsNumber;
       if (protocol.value === "jev") return null;
+      const draft = {
+        billing: "site", providerId: id, model, timeoutMs: timeout.valueAsNumber,
+        inputCostPerMtok: inputPrice.valueAsNumber, outputCostPerMtok: outputPrice.valueAsNumber
+      };
       if (apiKey.value.trim()) {
-        return { protocol: protocol.value, baseUrl: baseUrl.value.trim(), apiKey: apiKey.value.trim(), model, timeoutMs };
+        return { ...draft, protocol: protocol.value, baseUrl: baseUrl.value.trim(), apiKey: apiKey.value.trim() };
       }
       if (!provider?.models.includes(model)) {
         notify(note, "请提供密钥，或保存新模型后测试。", "error");
         return null;
       }
-      return { providerId: provider.id, model, timeoutMs };
+      return draft;
     }, request);
     const testArea = group("sa-test", field("测试模型", testModel), test);
-    const testHelp = hint("测试连接会向所选服务发送实际请求，可能产生费用。");
+    const testHelp = hint("测试连接会发送实际请求。本站按表单中的单价预留预算，并根据服务返回的用量记录费用。");
     function syncProtocol() {
       const scorer = protocol.value === "jev";
       modelHelp.textContent = scorer
@@ -449,7 +477,6 @@
       group("sa-fields", field("输入单价", inputPrice), field("输出单价", outputPrice), field("超时时间（毫秒）", timeout)),
       hint("单价单位为美元 / 百万 Token，填写 0 时对应的预估费用为零。"),
       testArea, note, testHelp);
-    const id = provider?.id || crypto.randomUUID();
     bindSubmit(form, "保存模型服务", () => {
       const updated = {
         id, name: name.value.trim(), protocol: protocol.value, baseUrl: baseUrl.value.trim(),

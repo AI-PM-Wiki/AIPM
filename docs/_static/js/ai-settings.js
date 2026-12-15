@@ -26,6 +26,18 @@
   }
 
   let account = sessionStorage.getItem("aipm-ai-account") || scope();
+  function pruneCredentials() {
+    const prefix = secretKey("");
+    const providers = new Map(read().providers.map(p => [p.id, p]));
+    for (const name of Object.keys(sessionStorage)) {
+      if (!name.startsWith(prefix)) continue;
+      const provider = providers.get(name.slice(prefix.length));
+      if (!provider || !credential(provider)) {
+        sessionStorage.removeItem(name);
+        sessionStorage.removeItem("aipm-ai-quotes");
+      }
+    }
+  }
   function clearKeys(previous) {
     sessionStorage.removeItem("aipm-ai-quotes");
     for (let i = sessionStorage.length - 1; i >= 0; i--) {
@@ -41,17 +53,27 @@
       clearKeys(previous);
       changed("all");
     }
+    pruneCredentials();
   }
   auth.onChange(syncAccount);
   window.addEventListener("aipm-integrity-change", syncAccount);
   window.addEventListener("storage", (event) => {
     if (event.key === "aipm-anno-auth" || event.key === null) {
       const next = JSON.parse(event.newValue);
-      if (next?.token !== auth.token()) {
+      if (event.key === null || next?.token !== auth.token()) {
         clearKeys(scope());
         changed("all");
       }
-    } else if (event.key === key()) changed("all");
+    } else if (event.key === key()) {
+      pruneCredentials();
+      changed("all");
+    }
+  });
+  window.addEventListener("pageshow", event => {
+    if (event.persisted) {
+      pruneCredentials();
+      changed("all");
+    }
   });
 
   let catalog = null;
@@ -78,11 +100,12 @@
   }
 
   // 凭据与服务版本绑定。其他标签页修改地址后，需要重新填写密钥。
-  function secret(provider) {
+  function credential(provider) {
     const saved = JSON.parse(sessionStorage.getItem(secretKey(provider.id)));
     return saved && saved.revision === provider.revision && saved.baseUrl === provider.baseUrl &&
-      saved.protocol === provider.protocol ? saved.apiKey : "";
+      saved.protocol === provider.protocol ? saved : null;
   }
+  const secret = provider => credential(provider)?.apiKey || "";
   const personalId = (provider) => "personal:" + provider.id;
   const siteId = (provider, model) => JSON.stringify([provider.id, model]);
   function choices(feature, settings) {
@@ -142,9 +165,10 @@
       const p = model.provider;
       const data = { model: model.model };
       if (model.personal) {
-        const apiKey = secret(p);
-        if (!apiKey) throw new Error("请在用户中心的个人模型服务中填写本次会话的 API Key。");
-        Object.assign(data, { protocol: p.protocol, baseUrl: p.baseUrl, apiKey });
+        const saved = credential(p);
+        if (!saved?.apiKey) throw new Error("请在用户中心的个人模型服务中填写本次会话的 API Key。");
+        identity.push(saved.keyRevision);
+        Object.assign(data, { protocol: p.protocol, baseUrl: p.baseUrl, apiKey: saved.apiKey });
       } else data.providerId = p.id;
       headers["X-Aipm-" + feature] = encoded(data);
       identity.push(p.id, p.revision, model.model);
@@ -398,7 +422,7 @@
           const explanation = el("span", "ais-error", "删除后，使用此服务的功能将恢复站点默认模型。");
           const confirm = button("确认删除", () => {
             const settings = read();
-            if (owner !== scope() || !settings.providers.some(item => item.revision === p.revision)) {
+            if (owner !== scope() || !settings.providers.some(item => item.id === p.id && item.revision === p.revision)) {
               status.textContent = "配置已变更，请检查后重试。";
               showList();
               return;
@@ -504,7 +528,7 @@
       function validate() {
         if (owner !== scope() || signal.aborted) return;
         const settings = read();
-        if (existing && !settings.providers.some(p => p.revision === existing.revision)) {
+        if (existing && !settings.providers.some(p => p.id === existing.id && p.revision === existing.revision)) {
           result.textContent = "此服务已在其他页面修改，请取消后重新编辑。";
           return;
         }
@@ -538,9 +562,16 @@
         if (!data) return;
         const settings = read();
         const { apiKey, ...config } = data;
-        const p = { ...config, name: name.value.trim(), id: existing?.id || crypto.randomUUID(), revision: crypto.randomUUID() };
+        const sameConfig = existing && existing.name === name.value.trim() &&
+          existing.protocol === config.protocol && existing.baseUrl === config.baseUrl && existing.model === config.model;
+        const p = sameConfig ? existing : {
+          ...config, name: name.value.trim(), id: existing?.id || crypto.randomUUID(), revision: crypto.randomUUID()
+        };
+        const current = existing && credential(existing);
+        const keyRevision = current?.apiKey === apiKey && current.keyRevision ? current.keyRevision : crypto.randomUUID();
+        if (!sameConfig || current?.keyRevision !== keyRevision) sessionStorage.removeItem("aipm-ai-quotes");
         sessionStorage.setItem(secretKey(p.id), JSON.stringify({
-          apiKey, protocol: p.protocol, baseUrl: p.baseUrl, revision: p.revision
+          apiKey, protocol: p.protocol, baseUrl: p.baseUrl, revision: p.revision, keyRevision
         }));
         if (existing) settings.providers = settings.providers.map(item => item.id === p.id ? p : item);
         else settings.providers.push(p);
