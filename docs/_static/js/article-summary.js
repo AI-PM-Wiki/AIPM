@@ -6,12 +6,20 @@
   function loadMermaid() {
     if (window.mermaid?.render) return Promise.resolve(window.mermaid);
     if (!mermaidReady) mermaidReady = new Promise((resolve, reject) => {
-      const script = document.createElement('script');
-      script.src = 'https://unpkg.com/mermaid@11/dist/mermaid.min.js';
-      script.onload = () => window.mermaid?.render
+      const src = document.querySelector('meta[name="mermaid-script"]').content;
+      const existing = Array.from(document.scripts).find(item => item.src === new URL(src, document.baseURI).href);
+      const script = existing || document.createElement('script');
+      const ready = () => window.mermaid?.render
         ? resolve(window.mermaid) : reject(new Error('Mermaid unavailable'));
-      script.onerror = () => reject(new Error('Mermaid unavailable'));
-      document.head.append(script);
+      script.addEventListener('load', ready, { once: true });
+      script.addEventListener('error', () => {
+        script.remove();
+        reject(new Error('Mermaid unavailable'));
+      }, { once: true });
+      if (!existing) {
+        script.src = src;
+        document.head.append(script);
+      }
     }).catch(error => { mermaidReady = undefined; throw error; });
     return mermaidReady;
   }

@@ -1084,6 +1084,7 @@ extra:
       placeholder: true
   copyright: '<a href="https://creativecommons.org/licenses/by-sa/4.0/deed.zh">CC BY-SA 4.0</a> 和 <a href="https://github.com/zTrix/sata-license">SATA</a>'
   manifest: 'manifest.webmanifest'
+  mermaid_script: '/_static/js/vendor/mermaid-11.17.2/mermaid.min.js'
   chat_agent:
     enabled: true
     version: 47

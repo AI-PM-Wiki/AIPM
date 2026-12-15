@@ -61,7 +61,7 @@ export async function checkArticleSummary({ directory, taskSpace, spaceId, phase
   }
   if (phase === 'diagram-retry') {
     await page.cdp('Network.enable', {});
-    await page.cdp('Network.setBlockedURLs', { urls: ['https://unpkg.com/mermaid*'] });
+    await page.cdp('Network.setBlockedURLs', { urls: ['*/_static/js/vendor/mermaid-*/mermaid.min.js'] });
     await page.goto(config.site + '/intro/faq/');
     await page.waitForFunction(() => window.__aipmIntegrityReady && window.__aipmSummary);
     assert.equal(await page.evaluate(() => !!window.mermaid?.render), false);
