@@ -17,13 +17,14 @@ def modules(*names):
 
 
 CARDS = modules("check_annotation_ui", "check_annotation_likes")
+SEARCH_LAYOUT = ("test_search_overlay_dims_the_docked_panel_and_header_entries",
+                 "test_expanded_search_fits_the_header", "test_mobile_search_covers_the_viewport")
 PANEL_UI = CARDS | {
     DRAFT: "independent",
     "check_smart_annotation": "all",
     "check_reading_style": ("test_automatic_annotation_preferences_persist_and_sync",
                             "test_settings_keyboard_preserves_background_panels"),
-    "check_search": ("test_search_overlay_dims_the_docked_panel_and_header_entries",
-                     "test_expanded_search_fits_the_header", "test_mobile_search_covers_the_viewport"),
+    "check_search": SEARCH_LAYOUT,
 }
 PROPOSALS = modules("check_agent_annotation", "check_agent_confirmation",
                     "check_agent_confirmation_real") | {DRAFT: "model"}
@@ -104,11 +105,17 @@ FIXTURES = {
     "docs/ai/theorems.md": modules("check_mathjax"),
     "docs/ai/capabilities.md": modules("check_mathjax"),
     "docs/pm/index.md": HEADER,
-    "docs/pm/requirements.md": HEADER,
+    "docs/pm/requirements.md": HEADER | {
+        "check_book_navigation": ("test_main_site_metadata_is_preserved",),
+    },
     "docs/index.md": HEADER | modules("check_agent_annotation"),
     "docs/intro/htc.md": modules("check_site_switcher"),
     "docs/ai/index.md": modules("check_site_switcher"),
     "docs/job/jd-breakdowns/images/bytedance_developer_ai_pm_jd_01.png": modules("check_chart_flow"),
+    "docs/product-manager/00/index.md": {"check_search": SEARCH_LAYOUT},
+    "docs/product-manager/02/index.md": {
+        "check_reading_style": ("test_sidebar_controls_follow_the_page_and_drawer",),
+    },
     "docs/product-manager/02/01/index.md": READING | modules("check_mathjax"),
     "docs/product-manager/02/02/index.md": READING,
 }

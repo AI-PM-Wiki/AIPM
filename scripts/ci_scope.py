@@ -48,7 +48,8 @@ def python_tests(paths):
             selected.add(file.stem)
             continue
         if path.startswith("test/browser/"):
-            selected.add("test_agent_native")
+            if file.suffix == ".py":
+                selected.add("test_agent_native")
             continue
         if path.startswith("docs/_static/js/vendor/mathjax-"):
             selected.update(("test_mathjax", "test_perf_assets"))
@@ -81,6 +82,10 @@ def unit_checks(paths):
             return {"typescript", "javascript", "python"}
         if path in {".prettierrc", "tsconfig.json"} or (path.startswith("scripts/") and path.endswith(".ts")):
             checks.add("typescript")
+        elif path == "test/js/context-item-check.mjs":
+            checks.add("python")
+        elif path.startswith("test/js/") and path.endswith(".test.mjs"):
+            checks.add("javascript")
         elif path.startswith(("test/js/", "docs/_static/js/annotation")):
             checks.update(("javascript", "python"))
         elif path in {"agent-server", "annotation-server", "mkdocs-material", "mkdocs.yml",

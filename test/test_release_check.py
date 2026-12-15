@@ -1,5 +1,6 @@
 """Check release reuse against actual unittest results and the checked-out Git tree."""
 
+import ast
 import io
 import sys
 import time
@@ -84,6 +85,26 @@ class ReleaseScope(unittest.TestCase):
         self.assertIn("check_chart_flow", self.affected("docs/ai/rag.md"))
         self.assertIn("check_search", self.affected("docs/pm/requirements.md"))
 
+    def test_shared_pages_include_their_specific_cross_feature_cases(self):
+        requirements = self.affected("docs/pm/requirements.md")
+        self.assertEqual(requirements["check_book_navigation"], ("test_main_site_metadata_is_preserved",))
+        introduction = self.affected("docs/product-manager/00/index.md")
+        self.assertIn("test_search_overlay_dims_the_docked_panel_and_header_entries", introduction["check_search"])
+        chapter = self.affected("docs/product-manager/02/index.md")
+        self.assertEqual(chapter["check_reading_style"], ("test_sidebar_controls_follow_the_page_and_drawer",))
+
+    def test_targeted_methods_exist_in_browser_sources(self):
+        expected = {DRAFT: set(browser.MODEL_DRAFT_METHODS)}
+        for selection in (RULES | FIXTURES).values():
+            for name, methods in selection.items():
+                if isinstance(methods, tuple):
+                    expected.setdefault(name, set()).update(methods)
+        for name, methods in expected.items():
+            with self.subTest(module=name):
+                source = (browser.HERE / f"{name}.py").read_text(encoding="utf-8")
+                existing = {node.name for node in ast.walk(ast.parse(source)) if isinstance(node, ast.FunctionDef)}
+                self.assertFalse(methods - existing)
+
     def test_panel_style_selects_manual_drafts_and_relevant_interactions(self):
         requested = self.affected("docs/_static/css/annotation.css", "test/browser/check_action_menu_ego.mjs")
         self.assertEqual(requested[DRAFT], "independent")
@@ -149,6 +170,15 @@ class ReleaseScope(unittest.TestCase):
         self.assertEqual(unit_checks(["docs/_static/css/annotation.css"]), {"python"})
         self.assertEqual(unit_checks([PANEL, "test/browser/check_annotation_ui_ego.mjs"]), {"javascript", "python"})
         self.assertEqual(unit_checks(["package.json"]), {"typescript", "javascript", "python"})
+
+    def test_ci_uses_the_runner_that_executes_each_javascript_test(self):
+        context = "test/js/context-item-check.mjs"
+        visibility = "test/js/annotation-visibility.test.mjs"
+        self.assertEqual(unit_checks([context]), {"python"})
+        self.assertIn("test_agent_native", python_tests([context]))
+        self.assertEqual(unit_checks([visibility]), {"javascript"})
+        self.assertEqual(unit_checks([context, visibility]), {"python", "javascript"})
+        self.assertEqual(unit_submodules(python_tests(["test/browser/check_annotation_ui_ego.mjs"])), [])
 
     def test_unit_submodules_follow_selected_tests(self):
         css = python_tests(["docs/_static/css/annotation.css"])
