@@ -181,6 +181,49 @@
 
 .sa-admin .sa-test .sa-field { flex: 1 1 160px; }
 .sa-admin .sa-label { font-size: 14px; font-weight: 550; }
+.sa-admin .sa-price-editor {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  border-block: 1px solid var(--uc-line);
+  padding: 18px 0;
+  gap: 14px;
+}
+.sa-admin .sa-price-list {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  max-height: min(520px, 62dvh);
+  overflow: auto;
+  border: 1px solid var(--uc-line);
+  border-radius: 12px;
+}
+.sa-admin .sa-price-list:empty { display: none; }
+.sa-admin .sa-catalog {
+  display: grid;
+  gap: 4px;
+  padding: 12px 14px;
+  border-radius: 10px;
+  background: var(--uc-subtle);
+}
+.sa-admin .sa-price-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  padding: 12px 14px;
+  gap: 8px;
+}
+.sa-admin .sa-price-row + .sa-price-row { border-top: 1px solid var(--uc-line); }
+.sa-admin .sa-price-row .sa-value { color: var(--uc-muted); font-size: 13px; }
+.sa-admin .sa-price-tiers summary { color: var(--uc-accent); cursor: pointer; font-size: 13px; }
+.sa-admin .sa-price-tiers .sa-meta { margin-top: 8px; }
+.sa-admin .sa-price-row .sa-price-fields { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+.sa-admin .sa-price-fields .sa-label { font-size: 13px; }
+.sa-admin .sa-price-fields .sa-control::placeholder { font-size: 12px; }
+.sa-admin .sa-metric {
+  background: var(--uc-subtle);
+  padding: 12px;
+  border-radius: 10px;
+  min-width: 0;
+}
+.sa-admin .sa-card > .sa-actions:last-child { justify-content: flex-end; }
 
 .sa-admin .sa-control:not([type="checkbox"]) {
   display: block;
@@ -240,5 +283,11 @@
   .sa-admin .sa-actions > select { flex-basis: 100%; }
   .sa-admin .sa-fields { grid-template-columns: minmax(0, 1fr); }
   .sa-admin .sa-control:not([type="checkbox"]) { font-size: 16px; }
-  .sa-admin .uc-button { min-height: 40px; }
+  .sa-admin .uc-button { min-height: 44px; }
+  .sa-admin .sa-price-row .sa-price-fields { grid-template-columns: minmax(0, 1fr); }
+  .sa-admin .sa-price-row { padding: 12px; }
+  .sa-admin .sa-price-row .sa-row > .sa-stack { flex-basis: 120px; }
+  .sa-admin .sa-actions { gap: 8px; }
+  .sa-admin .sa-metrics { gap: 8px; }
+  .sa-admin .sa-metric { padding: 10px; }
 }
