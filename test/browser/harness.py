@@ -39,6 +39,7 @@ from bs4 import BeautifulSoup
 
 from model_provider import RealModel
 from annotation_service import RealAnnotationApi
+from service_ports import configured_port, requested_port
 
 ROOT = Path(__file__).resolve().parents[2]
 WORK = Path(os.environ.get("AIPM_TEST_WORK_DIR", ROOT / "meta" / "browser")).resolve()
@@ -51,21 +52,6 @@ def trace_http(event: str, **fields) -> None:
         with Path(destination).open("a", encoding="utf-8") as stream:
             stream.write(json.dumps({"event": event, "time": time.time(),
                                      "pid": os.getpid(), **fields}) + "\n")
-
-def requested_port(name: str) -> int:
-    value = os.environ.get(name)
-    if value is None:
-        return 0
-    port = int(value)
-    if not 1 <= port <= 65535:
-        raise ValueError(f"invalid loopback port: {name}")
-    return port
-
-
-def configured_port(name: str) -> int:
-    with socket.socket() as listener:
-        listener.bind(("127.0.0.1", requested_port(name)))
-        return listener.getsockname()[1]
 
 
 def run(cmd: list[str], cwd: Path = ROOT, **kwargs) -> subprocess.CompletedProcess:

@@ -16,6 +16,8 @@ from urllib.parse import parse_qs, urlsplit
 import urllib.error
 import urllib.request
 
+from service_ports import configured_port
+
 
 class RealAnnotationApi:
     def __init__(self, root: Path, work: Path, site, port: int, *, login: str = "browser-check"):
@@ -59,9 +61,7 @@ class RealAnnotationApi:
         self.start_service(login)
 
     def start_service(self, login: str = "browser-check") -> None:
-        with socket.socket() as listener:
-            listener.bind(("127.0.0.1", int(os.environ.get("AIPM_TEST_ANNOTATION_SERVICE_PORT", "0"))))
-            self.service_port = listener.getsockname()[1]
+        self.service_port = configured_port("AIPM_TEST_ANNOTATION_SERVICE_PORT")
         self.log = (self.data / "service.log").open("a", encoding="utf-8")
         # 这份环境由用例完全决定,不从启动它的 shell 继承任何变量:继承会把开发机上的
         # ANTHROPIC_API_KEY 这类凭据带进服务,让判分 provider 由「未配置」变成「可用」,

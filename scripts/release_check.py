@@ -20,6 +20,7 @@ from scripts.release_scope import METADATA, OAUTH, USES_ANNOTATION_SERVER, git, 
 from test.browser import run as browser
 
 OWN_SITE = {"check_smart_annotation", "check_article_navigation", "check_mathjax"}
+DEFAULT_JOBS = 3 if sys.platform == "darwin" else 4
 
 
 def fingerprint():
@@ -205,7 +206,7 @@ def main():
     parser.add_argument("--base", help="Base revision for a read-only historical plan")
     parser.add_argument("--head", help="Head revision for a read-only historical plan")
     parser.add_argument("--fresh", action="store_true", help="Run even previously verified modules")
-    parser.add_argument("--jobs", type=int, default=4)
+    parser.add_argument("--jobs", type=int, default=DEFAULT_JOBS)
     args = parser.parse_args()
     if args.jobs < 1:
         parser.error("--jobs must be positive")

@@ -1,6 +1,6 @@
 """同源旧 SW 缓存升级后的手写公开批注确认与关键资源故障。
 
-运行时批注服务子模块需检出 fd3bc1fc94995c5eed06fec5ffc68b8dacb47c46。
+运行时批注服务子模块使用主仓库记录的提交。
 """
 import base64
 import hashlib
@@ -8,7 +8,6 @@ import http.server
 import json
 import os
 from pathlib import Path
-import socket
 import subprocess
 import tempfile
 import threading
@@ -20,6 +19,7 @@ import urllib.request
 from playwright.sync_api import sync_playwright
 
 from harness import ROOT, WORK, build_site
+from service_ports import configured_port
 
 
 OLD_REF = "b53084cdb700f513a4767065251036254f370105"
@@ -80,6 +80,7 @@ class AnnotationCacheConsent(unittest.TestCase):
         cls.frozen = build_site(cls.work / "frozen", ref="d537f1e74d04685528bcacc06f07541c3ea220f4")
         cls.candidate = build_site(cls.work / "candidate")
         cls.site = http.server.ThreadingHTTPServer(("127.0.0.1", 0), SiteHandler)
+        cls.addClassCleanup(cls.site.server_close)
         cls.site.root = cls.old
         cls.site.stage = "old"
         cls.site.faults = {}
@@ -87,10 +88,10 @@ class AnnotationCacheConsent(unittest.TestCase):
         cls.site.requests = []
         cls.site_thread = threading.Thread(target=cls.site.serve_forever)
         cls.site_thread.start()
+        cls.addClassCleanup(cls.site_thread.join)
+        cls.addClassCleanup(cls.site.shutdown)
         cls.base = f"http://127.0.0.1:{cls.site.server_port}"
-        with socket.socket() as backend_socket:
-            backend_socket.bind(("127.0.0.1", 0))
-            cls.backend_port = backend_socket.getsockname()[1]
+        cls.backend_port = configured_port("AIPM_TEST_ANNOTATION_SERVICE_PORT")
         cls.backend = f"http://127.0.0.1:{cls.backend_port}"
         callback = cls.backend + "/api/auth/github/callback"
         cls.data = cls.work / "data"
@@ -105,8 +106,11 @@ class AnnotationCacheConsent(unittest.TestCase):
                    GITHUB_API_BASE="https://api.github.com",
                    SEARCH_INDEX_URL=cls.base + "/search/search_index.json", TMPDIR=str(cls.work))
         cls.service_log = (cls.work / "service.log").open("w")
+        cls.addClassCleanup(cls.service_log.close)
         cls.service = subprocess.Popen(["node", "dist/server.js"], cwd=ROOT / "annotation-server",
                                        env=env, stdout=cls.service_log, stderr=subprocess.STDOUT)
+        cls.addClassCleanup(cls.service.wait, timeout=15)
+        cls.addClassCleanup(cls.service.terminate)
         for _ in range(100):
             if cls.service.poll() is not None:
                 raise AssertionError((cls.work / "service.log").read_text())
@@ -118,16 +122,7 @@ class AnnotationCacheConsent(unittest.TestCase):
         else:
             raise AssertionError("annotation service unavailable")
         cls.pw = sync_playwright().start()
-
-    @classmethod
-    def tearDownClass(cls):
-        cls.pw.stop()
-        cls.service.terminate()
-        cls.service.wait(timeout=15)
-        cls.service_log.close()
-        cls.site.shutdown()
-        cls.site.server_close()
-        cls.site_thread.join()
+        cls.addClassCleanup(cls.pw.stop)
 
     def snapshot(self, page, entries, stage):
         browser = page.evaluate("""async () => {
