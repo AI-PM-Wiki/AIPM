@@ -97,6 +97,8 @@ TMPDIR=meta/r uv run python3 test/browser/run.py --group oauth --report meta/bro
 
 真实 GitHub OAuth 用例需要 `AIPM_REAL_GITHUB_CLIENT_ID`、`AIPM_REAL_GITHUB_CLIENT_SECRET` 和 `AIPM_REAL_GITHUB_ID`，并需要对应账号完成浏览器授权。批注服务的开发登录接口只用于隔离服务的许可与持久化检查；该结果不覆盖 GitHub OAuth。
 
+设置 `AIPM_TEST_GITHUB_INTERACTIVE=1` 后，涉及登录的旧缓存用例会显示独立 Chromium 窗口，允许每次授权使用五分钟。请在 GitHub 页面完成登录和授权。用例使用隔离的浏览器上下文，按场景重新发起授权。配置 `AIPM_REAL_TEXT_ONLY_MODEL` 时请选择明确拒绝图片输入的模型，接受图片的服务无法验证拒收提示。
+
 ## 全文 AI 总结验收
 
 全文 AI 总结使用真实模型和真实索引运行。以下命令执行六个客户端的并发请求、完整文章输入检查、服务重启后的缓存复用，然后保留隔离服务供 ego-browser 继续检查：
