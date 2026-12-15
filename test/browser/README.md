@@ -34,6 +34,8 @@ uv run --frozen --group browser --env-file ~/.config/ai-pm-wiki/test.env python 
 
 发布检查的 `check_ai_platform` 模块运行独立的统一服务，验证普通会话的管理权限、访客权限、个人模型连接、密钥隔离、密度切换与撤销、快速摘要、精读、思维导图、拓展阅读和联网回答。使用真实模型和外部检索，会消耗配额。
 
+`test_account_menu_and_private_notes` 与 `test_local_selection_and_nested_replies` 验证用户中心的选区批注、整篇评论、回复归类和原文定位，覆盖本机划线、私有评论、回复对象、单条删除、保留后续回复与刷新。响应式布局用例还会检查手机导航的行列、站内栏目切换和屏幕边界。
+
 要检查持续运行的预览站点，可用 `uv run mkdocs serve --livereload --dev-addr 127.0.0.1:8036` 启动站点，并按照 [统一后端说明](../../aipm-server/README.md) 启动预览服务。个人服务用例会把授权模型凭据填入隔离的 Chromium 标签页，只能在受信任的本机预览上运行。
 
 ```bash
@@ -208,6 +210,7 @@ await checkLocalConfirmation({ directory: '/absolute/repo/meta/local-confirmatio
 随后保留数据重启服务并更新 GitHub 登录 ID，
 验证混合大小写、仅大小写变更、已有会话、历史评论、回复和本机记录的展示。
 点击自己的头像进入用户中心，填写评论后点击头像会在新标签页打开主页并保留草稿。
+「我的评论」和「我的回复」检查三种可见范围、按文章标题搜索、返回原回复及手机显示。需要复用当前测试的 ego-browser 空间时，可设置 `AIPM_TEST_UI_SPACE_ID`，复用时由调用方在检查结束后关闭该空间。
 退出登录后通过回复头像访问作者在本文中的公开互动，检查显示范围、窄屏布局和返回原回复时的键盘焦点。
 服务端 `unit-check`
 同时检查同名账号之间的权限隔离、内容时间与点赞保留。

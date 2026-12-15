@@ -202,6 +202,10 @@ class ReleaseScope(unittest.TestCase):
                          ["npm", "--prefix", "aipm-server/annotation-server", "run", "build"])
 
     def test_browser_helpers_and_inherited_tests(self):
+        for path in ("hooks/templates/account.html", "hooks/site_navigation.py"):
+            self.assertIn("test_site_navigation", python_tests([path]))
+            self.assertIn("check_annotation_ui", self.affected(path))
+            self.assertIn("check_ai_platform", self.affected(path))
         for helper in ("check_comment_composer_ego.mjs", "check_author_profile_ego.mjs"):
             path = "test/browser/" + helper
             self.assertEqual(self.affected(path), modules("check_annotation_ui"))

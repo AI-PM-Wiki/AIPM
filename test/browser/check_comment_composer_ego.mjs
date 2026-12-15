@@ -103,7 +103,8 @@ export async function checkCommentComposer(page, site) {
   await profile.waitForURL(site + '/account/#profile');
   await profile.waitForSelector('.uc-profile .uc-name', { state: 'visible' });
   assert.equal(await profile.evaluate(() => document.querySelector('.uc-name').innerText), '访客');
-  await profile.close();
+  await page.cdp('Page.bringToFront');
+  await page.waitForFunction(() => document.visibilityState === 'visible');
   assert.equal((await layout(page, true)).text, draft);
   await page.click('.aipm-anno__sort-btn:not(.is-active)');
   assert.equal((await layout(page, true)).text, draft);

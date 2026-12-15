@@ -3,7 +3,7 @@
   <div class="md-content" data-md-component="content">
     <div class="md-content__inner uc-content">
       <div id="aipm-site-navigation" data-navigation="{{ site_navigation | tojson | forceescape }}" hidden></div>
-      <div data-aipm-account class="rr-block">
+      <div data-aipm-account data-article-titles='{{ article_titles | tojson }}' class="rr-block">
         <div role="status">正在加载用户中心…</div>
         <noscript>{{ page.content }}</noscript>
       </div>

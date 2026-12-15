@@ -323,7 +323,7 @@ export async function checkAnnotationUi(configPath, phase, spaceId) {
     result.beforeRename = await page.evaluate(() => window.__aipmAnnoStore.localList(location.pathname));
     result.renamedExistingSession = true;
     if (phase === 'recased') {
-      await checkOwnProfile(page, config.site, renamed.user);
+      await checkOwnProfile(page, config, renamed.user, resize);
       await ready();
       await open('评论');
       await page.click('.aipm-anno__account');

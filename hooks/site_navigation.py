@@ -33,6 +33,10 @@ def on_env(env, **kwargs):
 def on_page_context(context, nav, config, **kwargs):
     space = next(item for item in nav if item.active)
     page = context["page"]
+    if page.file.src_uri == "account/index.md":
+        context["article_titles"] = {
+            "/" + article.url.lstrip("/"): article.title for article in nav.pages if article is not page
+        }
     for attribute in ("previous_page", "next_page"):
         adjacent = getattr(page, attribute)
         if adjacent is not None and space not in adjacent.ancestors:

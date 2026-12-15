@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { waitForEditorLayout } from './editor_input_trace.mjs';
 
 export async function checkSelectionToolbar({ page, site }) {
   const toolbar = '.aipm-anno__toolbar';
@@ -158,7 +159,9 @@ export async function checkSelectionToolbar({ page, site }) {
   const editor = 'form[data-editor="edit"]';
   await page.waitForSelector(editor, { state: 'visible' });
   await page.fill(editor + ' textarea', '给划线添加笔记');
+  assert.ok((await waitForEditorLayout(page, editor + ' button[type="submit"]')).ready);
   await page.click(editor + ' button[type="submit"]');
+  await page.waitForSelector(editor, { state: 'detached' });
   const updated = await local();
   assert.equal(updated.length, 1);
   assert.equal(updated[0].id, saved[0].id);

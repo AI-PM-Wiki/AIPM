@@ -86,7 +86,8 @@ RULES = {
     "hooks/chat_agent.py": CHAT,
     "hooks/book_footnotes.py": BOOK,
     "hooks/book_layout.py": BOOK | NAV,
-    "hooks/site_navigation.py": NAV,
+    "hooks/site_navigation.py": NAV | modules("check_annotation_ui", "check_ai_platform"),
+    "hooks/templates/account.html": ANNOTATIONS | NAV,
     "hooks/templates/partials/article-navigation.html": modules("check_article_navigation"),
     BACKEND: PLATFORM,
     "agent-server": PROPOSALS | modules("check_chart_flow", "check_chat_mobile"),
@@ -115,7 +116,6 @@ RULES = {
 # These pages supply text, selectors, formulas or images to the browser fixtures.
 FIXTURES = {
     "docs/account/index.md": ANNOTATIONS | NAV,
-    "hooks/templates/account.html": ANNOTATIONS | NAV,
     "docs/ai/evaluation.md": modules("check_ai_platform", "check_annotation_ui"),
     "docs/ai/rag.md": CHAT | ANNOTATIONS | HEADER | modules("check_static_transport"),
     "docs/ai/prompting.md": modules("check_agent_annotation"),

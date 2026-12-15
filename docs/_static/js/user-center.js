@@ -6,6 +6,8 @@
     history: ["阅读记录", "M3 11a9 9 0 1 1 2 7M3 5v6h6m3-4v5l3 2"],
     saved: ["我的收藏", "M6 3h12a1 1 0 0 1 1 1v17l-7-4-7 4V4a1 1 0 0 1 1-1Z"],
     annotations: ["我的批注", "M5 4h10m-4 16H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2M7 9h3m-3 4h1m4-1 7-7 3 3-7 7-4 1z"],
+    comments: ["我的评论", "M5 4h14a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2h-9l-6 3v-3a2 2 0 0 1-1-2V6a2 2 0 0 1 2-2ZM7 9h10M7 13h6"],
+    replies: ["我的回复", "M10 5 3 11l7 6v-4c5 0 8 1 11 6 0-7-3-10-11-10Z"],
     ai: ["AI 设置", "M10 3q1 8 9 9-8 1-9 9-1-8-8-9 7-1 8-9ZM19 2v6M16 5h6"],
     providers: ["模型服务", "m12 3 9 5-9 5-9-5 9-5Zm-9 9 9 5 9-5M3 16l9 5 9-5"]
   };
@@ -17,8 +19,24 @@
     "admin-logs": ["操作记录", "M3 11a9 9 0 1 1 2 7M3 5v6h6m3-4v5l3 2"]
   };
   const scopes = { all: "全部", private: "私有", public: "公开", local: "仅本机" };
+  const discussionViews = {
+    annotations: {
+      kind: "annotation", description: "你在正文中标记的文字和写下的批注",
+      search: "搜索引文、批注或文章", hint: "在文章中选择文字，划线或写下批注，就可以在这里回顾。"
+    },
+    comments: {
+      kind: "comment", description: "你对整篇文章发表的评论",
+      search: "搜索评论或文章", hint: "在文章的评论面板发表看法，就可以在这里查看。"
+    },
+    replies: {
+      kind: "reply", description: "你在批注和评论下发表的回复",
+      search: "搜索回复、作者或文章", hint: "参与讨论后，你发表的回复会出现在这里。"
+    }
+  };
+  const kindLabels = { annotation: "批注", comment: "评论", reply: "回复" };
   let controller;
   let currentRoot;
+  let articleTitles;
   let activeRoute;
   let auth;
   let store;
@@ -105,6 +123,7 @@
     }
     function group(title, items) {
       const section = node("div", "uc-group");
+      section.classList.toggle("uc-group--personal", items === personal);
       section.classList.toggle("uc-group--current", Object.hasOwn(items, route) || !auth.isAdmin());
       section.append(node("div", "uc-caption", title));
       for (const [key, [label, shape]] of Object.entries(items)) {
@@ -415,7 +434,7 @@
       }
       for (const reply of item.replies) {
         if (reply.author.githubId !== id) continue;
-        records.push({ id: item.id, page, replyId: reply.id, author: reply.author,
+        records.push({ id: reply.id, page, annotationId: item.id, author: reply.author,
           body: reply.body, createdAt: reply.createdAt, kind: "回复" });
       }
     }
@@ -428,7 +447,7 @@
     const top = node("div", "uc-row");
     top.append(identity(records[0].author), node("span", "uc-badge", records.length + " 条公开互动"));
     const saved = JSON.parse(sessionStorage.getItem(returnKey) || "null");
-    const title = saved?.path?.split("#")[0] === page && saved.title || page;
+    const title = saved?.path?.split("#")[0] === page && saved.title || articleTitles[page] || page;
     const article = link(title, page, "uc-source");
     article.prepend(icon(personal.annotations[1]));
     card.append(top, article);
@@ -453,10 +472,15 @@
     if (url.origin === location.origin && url.protocol === location.protocol && !url.username && !url.password) {
       const title = remove ? record.title || url.pathname : "查看原" + record.kind;
       const source = link(title, location.origin + url.pathname, "uc-source");
+      if (remove) {
+        source.title = "返回原文查看" + record.kind;
+        source.append(icon("M7 17 17 7M7 7h10v10"));
+      }
       source.addEventListener("click", event => {
         if (event.ctrlKey || event.metaKey || event.altKey || event.shiftKey || event.button !== 0) return;
         sessionStorage.setItem("aipm-open-annotation", JSON.stringify({
-          page: url.pathname, id: record.id, replyId: record.replyId, expiresAt: Date.now() + 30000
+          page: url.pathname, id: record.annotationId || record.id,
+          replyId: record.annotationId ? record.id : undefined, expiresAt: Date.now() + 30000
         }));
       });
       top.append(source);
@@ -465,6 +489,14 @@
     card.append(top);
     if (record.quote) card.append(node("blockquote", "uc-quote", record.quote));
     if (record.body) card.append(node("div", "uc-body", record.body));
+    if (remove && record.annotationId) {
+      const target = record.replyTo;
+      const context = node("div", "uc-context");
+      context.append(node("span", "uc-muted", target
+        ? "回复 " + target.login + " 的" + kindLabels[target.kind] : "原回复已删除"));
+      if (target?.excerpt) context.append(node("span", "uc-excerpt", target.excerpt));
+      card.append(context);
+    }
     const bottom = node("div", "uc-row");
     const date = new Date(record.updatedAt || record.createdAt);
     bottom.append(node("span", "uc-muted", Number.isFinite(date.getTime()) ?
@@ -485,7 +517,9 @@
         actions.replaceChildren(erase);
         erase.focus();
       });
-      actions.replaceChildren(node("span", "uc-muted", "同时删除回复，无法恢复。"), cancel, confirm);
+      const warning = record.annotationId ? "仅删除这条回复，保留其他发言。" :
+        "删除这条" + record.kind + "和全部回复后无法恢复。";
+      actions.replaceChildren(node("span", "uc-muted", warning), cancel, confirm);
       cancel.focus();
     }, "uc-quiet");
     actions.append(erase);
@@ -493,63 +527,125 @@
     return card;
   }
 
-  async function annotations(container, signal) {
-    const token = auth.token();
+  function discussionKind(item) {
+    return item.target?.scope === "page" ? "comment" : "annotation";
+  }
+
+  function quoteOf(item) {
+    return item.target?.selectors?.find(s => s.type === "TextQuoteSelector")?.exact || "";
+  }
+
+  function ownsLocal(item) {
+    const owner = item.author?.githubId;
+    return !owner || owner === auth.user()?.githubId;
+  }
+
+  function localDiscussions(kind) {
     const local = Object.values(store.exportPayload().pages).flat()
       .filter(a => a.visibility === "local" && !store.serverIdOf(a.id) && !store.generatedSmart(a));
-    const notice = node("div", "uc-muted");
+    if (kind !== "reply") return local.filter(item => ownsLocal(item) && discussionKind(item) === kind);
+    return local.flatMap(item => {
+      const replies = item.replies || [];
+      const parents = new Map(replies.map(reply => [reply.id, reply]));
+      return replies.filter(ownsLocal).map(reply => {
+        const parent = reply.parentId ? parents.get(reply.parentId) : item;
+        return {
+          ...reply, annotationId: item.id, page: item.page, title: item.title, visibility: "local",
+          replyTo: parent ? {
+            login: parent.author?.login || "本机",
+            kind: reply.parentId ? "reply" : discussionKind(item),
+            excerpt: Array.from(parent.body || quoteOf(parent)).slice(0, 140).join("")
+          } : null
+        };
+      });
+    });
+  }
+
+  function removeLocal(record) {
+    const id = record.annotationId || record.id;
+    const item = store.localList(record.page).find(a => a.id === id);
+    if (!item || store.serverIdOf(id)) return "记录已变更，请刷新后查看。";
+    if (!record.annotationId) {
+      if (!ownsLocal(item)) return "只能删除自己的记录。";
+      store.localRemove(record.page, id);
+      return;
+    }
+    const reply = item.replies?.find(r => r.id === record.id);
+    if (!reply || !ownsLocal(reply)) return "回复已变更，请刷新后查看。";
+    store.localUpdate(record.page, id, { replies: item.replies.filter(r => r.id !== record.id) });
+  }
+
+  async function discussions(container, route, signal) {
+    const view = discussionViews[route];
+    const label = kindLabels[view.kind];
+    const replies = view.kind === "reply";
+    const token = auth.token();
+    const notice = node("div", "uc-muted uc-discussion-notice");
     notice.setAttribute("role", "status");
     container.append(notice);
-    let items = local;
+    let remote = [];
     if (token) {
-      notice.textContent = "正在加载批注…";
-      const result = await store.request("/api/me/annotations", { token });
+      notice.textContent = "正在加载" + label + "…";
+      const path = replies ? "/api/me/replies" : "/api/me/annotations?kind=" + view.kind;
+      const result = await store.request(path, { token, signal });
       if (signal.aborted || auth.token() !== token) return;
       if (result.status === 401) return auth.forget();
-      if (result.ok && Array.isArray(result.body?.annotations)) {
-        items = local.concat(result.body.annotations);
+      const items = replies ? result.body?.replies : result.body?.annotations;
+      if (result.ok && Array.isArray(items)) {
+        remote = replies ? items : items.filter(item => discussionKind(item) === view.kind);
         notice.remove();
       } else {
-        notice.append("暂时无法获取账号批注，当前仅显示本机记录。", button("重新加载", () => show(true)));
+        notice.replaceChildren("暂时无法获取账号" + label + "，当前仅显示本机记录。", button("重新加载", () => show(true)));
       }
     } else {
-      notice.append("登录后还可以查看你的公开与私有批注。", button("登录 GitHub", () => auth.login()));
+      notice.append("登录后可以查看账号的公开与私有" + label + "。", button("登录 GitHub", () => auth.login()));
     }
-    const titles = new Map(Array.from(document.querySelectorAll('.md-sidebar .md-nav__link[href]'),
-      a => [a.pathname, a.textContent.trim()]));
-    const records = items.map(a => ({
-      ...a, title: a.title || titles.get(a.page),
-      quote: a.target?.selectors?.find(s => s.type === "TextQuoteSelector")?.exact || ""
+    const records = localDiscussions(view.kind).concat(remote).map(a => ({
+      ...a, kind: label, title: articleTitles[a.page] || a.title, quote: quoteOf(a)
     })).sort((a, b) => Date.parse(b.updatedAt || b.createdAt) - Date.parse(a.updatedAt || a.createdAt));
     const tools = node("div", "uc-tools");
     const search = node("input", "uc-control");
     search.type = "search";
-    search.placeholder = "搜索引文、批注或文章路径";
-    search.setAttribute("aria-label", "搜索我的批注");
+    search.placeholder = view.search;
+    search.setAttribute("aria-label", "搜索" + personal[route][0]);
     const scope = node("select", "uc-control");
     scope.setAttribute("aria-label", "可见范围");
     for (const [value, text] of Object.entries(scopes)) scope.add(new Option(text, value));
     tools.append(search, scope);
-    const counts = node("div", "uc-muted");
+    const info = node("div", "uc-row uc-muted uc-discussion-info");
+    const counts = node("span");
     counts.setAttribute("role", "status");
+    info.append(node("span", "", view.description), counts);
     const list = node("div", "uc-note-list");
-    container.append(tools, counts, list);
+    list.setAttribute("aria-label", personal[route][0]);
+    container.append(tools, info, list);
     let limit = 20;
 
     async function remove(record) {
       if (signal.aborted || token !== auth.token()) return "登录状态已变更。";
       if (record.visibility === "local") {
-        store.localRemove(record.page, record.id);
+        const error = removeLocal(record);
+        if (error) return error;
       } else {
-        const result = await store.request("/api/annotations/" + encodeURIComponent(record.id), {method: "DELETE", token});
+        const path = "/api/annotations/" + encodeURIComponent(record.annotationId || record.id) +
+          (replies ? "/replies/" + encodeURIComponent(record.id) : "");
+        const result = await store.request(path, {method: "DELETE", token});
         if (signal.aborted || token !== auth.token()) return;
         if (result.status === 401) return auth.forget();
-        if (!result.ok && result.status !== 404) return result.body?.message || "删除失败，请重试。";
-        const shadow = store.localList(record.page).find(a => store.serverIdOf(a.id) === record.id);
-        if (shadow) store.localRemove(shadow.page, shadow.id);
+        if (result.status === 404) return show(true);
+        if (!result.ok) return result.body?.message || "删除失败，请重试。";
+        if (!replies) {
+          const shadow = store.localList(record.page).find(a => store.serverIdOf(a.id) === record.id);
+          if (shadow) store.localRemove(shadow.page, shadow.id);
+        }
       }
       const index = records.indexOf(record);
       if (index !== -1) records.splice(index, 1);
+      if (replies) {
+        for (const other of records) {
+          if (other.annotationId === record.annotationId && other.parentId === record.id) other.replyTo = null;
+        }
+      }
       update();
       search.focus({preventScroll: true});
     }
@@ -557,18 +653,27 @@
     function update() {
       const query = search.value.trim().toLowerCase();
       const filtered = records.filter(a => (scope.value === "all" || scope.value === a.visibility) &&
-        [a.title, a.body, a.page, a.quote].some(s => s?.toLowerCase().includes(query)));
-      counts.textContent = filtered.length + " 条记录 · 按更新时间排列";
+        [a.title, a.body, a.page, a.quote, a.replyTo?.login, a.replyTo?.excerpt].some(s => s?.toLowerCase().includes(query)));
+      counts.textContent = filtered.length + " 条 · 最近更新优先";
       list.replaceChildren(...filtered.slice(0, limit).map(a => annotationCard(a, remove)));
-      if (!filtered.length) list.append(node("div", "uc-card uc-empty", records.length ?
-        "没有匹配的批注，试试其他关键词或可见范围。" : "在文章中选择文字并写下批注后，就可以在这里查看。"));
+      if (!filtered.length) {
+        const empty = node("div", "uc-card uc-empty uc-library-empty");
+        empty.append(icon(personal[route][1]), node("div", "uc-title", (records.length ? "没有匹配的" : "还没有") + label),
+          node("div", "uc-muted", records.length ? "试试其他关键词或可见范围。" : view.hint));
+        if (!records.length) empty.append(link("浏览知识库", "/", "uc-button"));
+        list.append(empty);
+      }
       if (filtered.length > limit) list.append(button("显示更多", () => {
         limit += 20;
         update();
       }));
     }
-    search.addEventListener("input", update);
-    scope.addEventListener("change", update);
+    function filter() {
+      limit = 20;
+      update();
+    }
+    search.addEventListener("input", filter);
+    scope.addEventListener("change", filter);
     update();
   }
 
@@ -583,6 +688,7 @@
     if (!force && root === currentRoot && activeRoute === current) return;
     controller?.abort();
     const switching = !!root && currentRoot === root && current !== activeRoute;
+    if (currentRoot !== root) articleTitles = root && JSON.parse(root.dataset.articleTitles);
     currentRoot = root;
     activeRoute = current;
     header(root);
@@ -591,9 +697,15 @@
     controller = new AbortController();
     const { signal } = controller;
     const layout = node("div", "uc-layout");
-    // 保留浏览器的 hashchange，用户中心的子页面由本组件处理。
     layout.addEventListener("click", event => {
-      if (event.target.closest('a[href^="#"]')) event.stopPropagation();
+      const anchor = event.target.closest('a[href^="#"]');
+      if (!anchor || event.defaultPrevented || event.button !== 0 ||
+          event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
+      event.preventDefault();
+      event.stopPropagation();
+      if (location.hash === anchor.hash) return;
+      history.pushState(null, "", anchor.hash);
+      show();
     });
     const main = node("div", "uc-main");
     const top = node("div", "uc-row uc-heading");
@@ -619,7 +731,7 @@
       if (!auth.user()) pane.append(button("通过 GitHub 登录", () => auth.login(), "uc-button--primary"));
     } else if (route === "profile") profile(pane, auth.user(), signal);
     else if (route === "history" || route === "saved") loadLibrary(pane, signal, route, filter);
-    else if (route === "annotations") annotations(pane, signal);
+    else if (Object.hasOwn(discussionViews, route)) discussions(pane, route, signal);
     else (admin ? window.AipmAdmin : window.AipmAI).render(pane, route, { auth, store, signal });
   }
 
