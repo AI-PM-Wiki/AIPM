@@ -16,6 +16,9 @@ from mkdocs.utils import templates
 CLASSIC = {
     "_static/js/annotation-store.js": "annotation",
     "_static/js/annotation-auth.js": "annotation",
+    "_static/js/ai-settings.js": "annotation",
+    "_static/js/site-admin.js": "annotation",
+    "_static/js/user-center.js": "annotation",
     "_static/js/annotation.js": "annotation",
     "_static/js/chat-widget.js": "chat_agent",
     "_static/js/article-summary.js": "chat_agent",

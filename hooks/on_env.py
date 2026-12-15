@@ -22,6 +22,13 @@ def on_env(env, config, files, **kwargs):
     env.filters["nav_math"] = _nav_math()
     return env
 
+
+def on_serve(server, **kwargs):
+    """容纳连续切换页面时同时发出的脚本、字体与完整性校验请求。"""
+    server.request_queue_size = max(server.request_queue_size, 128)
+    return server
+
+
 def on_config(config, **kwargs):
     # mkdocs 内置 search 插件会把经典主题的搜索 UI(search/main.js)注入每页,
     # 本仓库用 Material 模板渲染搜索,该脚本是死代码且依赖经典主题的 base_url 全局变量,

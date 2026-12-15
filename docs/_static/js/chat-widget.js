@@ -72,7 +72,7 @@
   const localHost = location.hostname === "localhost" || location.hostname === "127.0.0.1";
   const API_BASE = localHost && window.__aipmLocalApi?.agent
     ? window.__aipmLocalApi.agent
-    : localHost ? "http://127.0.0.1:8787" : "https://docs-agent.nvc.ac";
+    : window.__aipmAnnoStore.ANNO_API_BASE;
   if (localHost && window.__aipmLocalApi?.agent) {
     const endpoint = new URL(API_BASE);
     if (endpoint.protocol !== "http:" || endpoint.hostname !== "127.0.0.1" ||
@@ -198,6 +198,19 @@
       '<div class="aipm-chat__ctxbar" hidden></div>' +
       '<div class="aipm-chat__attachbar" hidden></div>' +
       '<textarea class="aipm-chat__input" rows="1" placeholder="提出问题…" aria-label="提问"></textarea>' +
+      '<div class="aipm-chat__options" role="group" aria-label="助手设置">' +
+        '<div class="aipm-chat__model"></div>' +
+        '<label class="aipm-chat__web">' +
+          '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/>' +
+            '<ellipse cx="12" cy="12" rx="4" ry="9"/><path d="M3 12h18"/></svg>' +
+          '<select aria-label="联网搜索">' +
+            '<option value="auto">自动联网</option>' +
+            '<option value="always">始终联网</option>' +
+            '<option value="off">仅站内</option>' +
+          '</select>' +
+          '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>' +
+        '</label>' +
+      '</div>' +
       '<div class="aipm-chat__inputrow">' +
         '<button type="button" class="aipm-chat__attach" title="添加附件(最多 ' + ATTACH_MAX + ' 个)" aria-label="添加附件">' + CLIP_ICON + "</button>" +
         '<button type="submit" class="aipm-chat__send" title="发送" aria-label="发送" disabled>' + SEND_ICON + "</button>" +
@@ -221,6 +234,24 @@
   els.attach = panel.querySelector(".aipm-chat__attach");
   els.file = panel.querySelector(".aipm-chat__file");
   els.grip = panel.querySelector(".aipm-chat__grip");
+
+  const ai = window.AipmAI;
+  const web = panel.querySelector(".aipm-chat__web");
+  const webMode = web.querySelector("select");
+  const webHints = {
+    auto: "助手根据问题决定是否查询外部资料",
+    always: "每次回答都检索外部资料",
+    off: "使用站内文档和本次对话，不检索外部资料",
+  };
+  const updateWebMode = () => {
+    webMode.value = ai.getSearch();
+    web.dataset.mode = webMode.value;
+    web.title = webHints[webMode.value];
+  };
+  ai.mount(panel.querySelector(".aipm-chat__model"), "assistant");
+  updateWebMode();
+  webMode.addEventListener("change", () => ai.setSearch(webMode.value));
+  window.addEventListener("aipm-ai-change", updateWebMode);
 
   /* ================================================================
      Markdown-lite(先 escapeHtml 再转义,防 XSS;系统提示词已约束
@@ -246,7 +277,7 @@
     });
     text = text.replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>");
     text = text.replace(LINK_RE, (m, t, u) =>
-      `<a href="${u}" target="_blank" rel="noopener">${t}</a>`);
+      `<a href="${u}" target="_blank" rel="noopener noreferrer">${t}</a>`);
     text = text.replace(/\x00(\d+)\x00/g, (m, i) => `<code>${codes[+i]}</code>`);
     return text;
   };
@@ -350,8 +381,13 @@
       for (const m of arr.slice(-HISTORY_MAX))
         if (m && (m.role === "user" || m.role === "assistant") && typeof m.content === "string") {
           const rec = { role: m.role, content: m.content };
+          if (m.role === 'assistant') {
+            if (typeof m.model === 'string') rec.model = m.model.slice(0, 160);
+            if (Array.isArray(m.sources)) rec.sources = mergeSources([], m.sources);
+          }
           if (m.role === 'assistant' && window.__aipmSummary.isSummary(m.summary)) {
             rec.summary = m.summary;
+            if (typeof m.summaryFingerprint === 'string') rec.summaryFingerprint = m.summaryFingerprint;
             rec.summaryView = m.summaryView === 'reading' ? 'reading' : 'mindmap';
           }
           /* 语境随用户消息一起恢复:重新生成那一轮时要按原样重发,
@@ -518,31 +554,104 @@
     return { wrap, bubble, md, sources, meta, actions, copy, regen };
   };
 
-  const renderSources = (ctx) => {
-    ctx.sources.style.display = "none";
-    ctx.sources.textContent = "";
-    for (const r of ctx.sourceList) {
-      const a = document.createElement("a");
-      a.className = "aipm-chat__chip";
-      a.href = r.url;
-      a.target = "_blank";
-      a.rel = "noopener";
-      a.title = r.url;
-      a.textContent = r.title || r.url;
-      ctx.sources.appendChild(a);
-    }
-    if (ctx.sourceList.length) ctx.sources.style.display = "";
+  const sourceRecord = (source) => {
+    if (typeof source?.url !== 'string' || !URL.canParse(source.url)) return null;
+    const url = new URL(source.url);
+    if (url.username || url.password) return null;
+    const internal = url.origin === location.origin || url.origin === 'https://aipm.ac';
+    if (url.protocol !== 'https:' && !(localHost && internal && url.protocol === 'http:')) return null;
+    const title = typeof source.title === 'string' ? source.title.trim().slice(0, 300) : '';
+    const kind = source.kind === 'web' || !internal ? 'web' : 'wiki';
+    return { url: url.href, title: title || url.hostname, kind, read: kind === 'wiki' && source.read === true };
   };
 
-  const fmtUsage = (data) => {
+  const mergeSources = (existing, incoming) => {
+    const pages = new Map();
+    for (const item of [...existing, ...incoming]) {
+      const source = sourceRecord(item);
+      if (!source) continue;
+      const url = new URL(source.url);
+      url.hash = '';
+      const current = pages.get(url.href);
+      if (!current || (source.read && !current.read)) pages.set(url.href, source);
+    }
+    return [...pages.values()];
+  };
+
+  const sourceLink = (r) => {
+    const a = document.createElement('a');
+    a.href = r.url;
+    a.target = '_blank';
+    a.rel = 'noopener noreferrer';
+    a.title = r.title + '\n' + r.url;
+    const title = document.createElement('span');
+    title.textContent = r.title;
+    a.append(title);
+    if (r.kind === 'web') {
+      const host = document.createElement('small');
+      host.textContent = new URL(r.url).hostname;
+      a.append(host);
+    }
+    return a;
+  };
+
+  const renderSources = (ctx) => {
+    const { sources, sourceList } = ctx;
+    sources.style.display = ctx.webStatus || sourceList.length ? '' : 'none';
+    let status = sources.querySelector('[role="status"]');
+    if (ctx.webStatus) {
+      status ??= document.createElement('span');
+      status.className = 'aipm-chat__search-status';
+      status.setAttribute('role', 'status');
+      status.textContent = ctx.webStatus;
+      sources.prepend(status);
+    } else status?.remove();
+    if (!sourceList.length) return;
+
+    const read = sourceList.filter(source => source.read);
+    const webResults = sourceList.filter(source => source.kind === 'web');
+    const candidates = sourceList.filter(source => source.kind === 'wiki' && !source.read);
+    const labels = [];
+    if (read.length) labels.push('查阅站内 ' + read.length + ' 篇');
+    if (webResults.length) labels.push('检索网页 ' + webResults.length + ' 条');
+    if (!labels.length) labels.push('站内检索结果 ' + candidates.length + ' 篇');
+    let details = sources.querySelector('details');
+    if (!details) {
+      details = document.createElement('details');
+      details.append(document.createElement('summary'), document.createElement('div'));
+      sources.append(details);
+    }
+    details.firstElementChild.textContent = labels.join(' · ');
+    const list = details.lastElementChild;
+    const showCandidates = list.querySelector('details')?.open === true;
+    list.replaceChildren();
+    for (const [label, group] of [['已查阅的站内文章', read], ['网页搜索结果', webResults], ['站内候选文章', candidates]]) {
+      if (!group.length) continue;
+      const nested = group === candidates && Boolean(read.length || webResults.length);
+      const section = document.createElement(nested ? 'details' : 'div');
+      if (nested) section.open = showCandidates;
+      if (nested || labels.length > 1) {
+        const heading = document.createElement(nested ? 'summary' : 'strong');
+        heading.textContent = nested ? label + '（' + group.length + '）' : label;
+        section.append(heading);
+      }
+      section.append(...group.map(sourceLink));
+      list.append(section);
+    }
+  };
+
+  const fmtUsage = (data, model) => {
     const parts = [];
+    if (model) parts.push(model);
     if (data.durationMs != null) parts.push(`耗时 ${(data.durationMs / 1000).toFixed(1)} 秒`);
     const usage = data.usage || {};
-    const inTok = usage.input_tokens ?? usage.prompt_tokens;
+    const inTok = usage.input_tokens == null ? usage.prompt_tokens :
+      usage.input_tokens + (usage.cache_read_input_tokens ?? 0) + (usage.cache_creation_input_tokens ?? 0);
     const outTok = usage.output_tokens ?? usage.completion_tokens;
-    if (inTok != null || outTok != null)
-      parts.push(`输入 ${(inTok ?? 0).toLocaleString()} / 输出 ${(outTok ?? 0).toLocaleString()} 词元`);
-    if (data.costUsd != null) parts.push(`成本 $${Number(data.costUsd).toFixed(4)}`);
+    const tokens = [];
+    if (Number.isSafeInteger(inTok) && inTok >= 0) tokens.push('输入 ' + inTok.toLocaleString());
+    if (Number.isSafeInteger(outTok) && outTok >= 0) tokens.push('输出 ' + outTok.toLocaleString());
+    if (tokens.length) parts.push(tokens.join(' / ') + ' Token');
     if (data.numTurns != null) parts.push(`${data.numTurns} 轮`);
     return parts.join(" · ");
   };
@@ -565,6 +674,7 @@
     index_unavailable: "文章索引暂不可用,请稍后重试",
     image_unsupported: "当前模型不接受图像输入,去掉对话框上方的图片语境后再问一次",
     summary_stale: "文章总结已更新，请重新打开 AI 总结后继续讨论。",
+    web_search_failed: "联网搜索暂不可用，请稍后重试或选择仅站内。",
     internal: "服务内部错误,请稍后重试",
     http_400: "请求格式有误,请重试",
     http_403: "无权访问问答服务",
@@ -1138,7 +1248,7 @@
   const runTurn = async (message, context, page) => {
     const myTurn = ++turnSeq;             // 捕获本 turn 令牌:清空/新 turn 后本 turn 失效
     const t = addAiBubble();
-    const ctx = { acc: "", sources: t.sources, sourceList: [], sourceSeen: new Set(), requestId: null, proposals: [], summary: null };
+    const ctx = { acc: "", sources: t.sources, sourceList: [], requestId: null, proposals: [], summary: null };
     let finished = false;                 // 收尾只执行一次(done/error/流自然结束)
     setThinking(t.md);
     setStreamingUI(true);
@@ -1157,7 +1267,6 @@
     };
     if (typeof page === "string") body.page = page;
     const summaryTurn = history.findLast(turn => turn.summary?.page === page);
-    if (summaryTurn) body.summaryRevision = summaryTurn.summary.revision;
     /* 显式语境为空时省略 context；本轮页面单独发送。 */
     const wire = CTX && context && context.length ? CTX.toPayload(context) : [];
     if (wire.length) body.context = wire;
@@ -1175,6 +1284,9 @@
       }
       Object.assign(retained, { content, terminal, errorCode,
         summary: ctx.summary || undefined,
+        summaryFingerprint: ctx.summary ? ctx.summaryFingerprint : undefined,
+        model: ctx.model,
+        sources: ctx.sourceList.length ? ctx.sourceList : undefined,
         proposals: ctx.proposals.length ? ctx.proposals : undefined });
       persist();
     };
@@ -1182,6 +1294,10 @@
       if (finished) return;
       finished = true;
       const stale = myTurn !== turnSeq;
+      if (!stale && ctx.searching) {
+        ctx.webStatus = "联网搜索未完成。";
+        renderSources(ctx);
+      }
       if (!stale && (assistantText || ctx.proposals.length || ctx.summary)) {
         retainProposalTurn(assistantText ?? ctx.acc, assistantText === null ? 'error' : 'done',
           assistantText === null ? errorCode : undefined);
@@ -1197,6 +1313,25 @@
         }));
     };
 
+    let headers;
+    try {
+      const assistant = ai.request('assistant');
+      headers = { "Content-Type": "application/json", ...assistant.headers };
+      const summaries = ai.request('summary', { optional: true });
+      const continuing = summaries && summaryTurn?.summaryFingerprint === summaries.fingerprint;
+      const askingForSummary = /总结|摘要|精读|概括|思维导图|脑图|内容提要|summari[sz]e|summary|mind ?map/iu.test(message);
+      if (continuing) body.summaryRevision = summaryTurn.summary.revision;
+      if (summaries && (!summaries.personal || continuing || askingForSummary)) {
+        Object.assign(headers, summaries.headers);
+        ctx.summaryFingerprint = summaries.fingerprint;
+      } else body.allowSummary = false;
+      body.webMode = assistant.search;
+    } catch (error) {
+      t.bubble.classList.add('is-error');
+      t.md.textContent = error.message;
+      finish(null, 'model_config');
+      return;
+    }
     try {
       const acceptance = await refreshLocalAcceptance(requestSignal);
       if (acceptance && (acceptance.halted || (acceptance.limit !== null && acceptance.sent >= acceptance.limit))) {
@@ -1205,7 +1340,6 @@
         finish(null, 'acceptance_limit');
         return;
       }
-      const headers = { "Content-Type": "application/json" };
       const annotationAuth = window.__aipmAnnoAuth;
       const annotationToken = annotationAuth && typeof annotationAuth.token === "function"
         ? annotationAuth.token() : null;
@@ -1214,6 +1348,7 @@
         headers["X-AIPM-Annotation-Token"] = annotationToken;
       const res = await fetch(API_BASE + "/api/chat", {
         method: "POST",
+        redirect: "error",
         headers,
         body: JSON.stringify(body),
         signal: requestSignal,
@@ -1241,15 +1376,20 @@
         switch (event) {
           case "ready":
             ctx.requestId = data.requestId || null;
+            if (typeof data.model === 'string') ctx.model = data.model.slice(0, 160);
             break;
           case "sources":
-            for (const r of (data.results || [])) {
-              if (r && r.url && !ctx.sourceSeen.has(r.url)) {
-                ctx.sourceSeen.add(r.url);
-                ctx.sourceList.push({ title: r.title || r.url, url: r.url });
-              }
+            if (data.kind === 'web') {
+              ctx.searching = data.state === 'searching';
+              ctx.webStatus = ctx.searching ? '正在查询外部资料…'
+                : data.state === 'error' ? '联网搜索失败，本次检索没有返回资料。'
+                : data.results?.length ? '' : '本次检索未找到相关网页。';
             }
+            ctx.sourceList = mergeSources(ctx.sourceList, (data.results || []).map(item => ({
+              ...item, kind: data.kind, read: data.state === 'read',
+            })));
             renderSources(ctx);
+            scrollBottom(false);
             break;
           case "summary":
             if (requestSignal.aborted || !window.__aipmSummary.isSummary(data.summary) ||
@@ -1288,8 +1428,7 @@
             break;
           case "done":
             t.md.innerHTML = ctx.acc ? mdLite(ctx.acc) : "";
-            if (data.usage || data.costUsd != null || data.durationMs != null || data.numTurns != null)
-              t.meta.textContent = fmtUsage(data);
+            t.meta.textContent = fmtUsage(data, ctx.model);
             finish(ctx.acc);
             if (hasLocalAcceptanceStatus()) void refreshLocalAcceptance();
             break;
@@ -1847,6 +1986,8 @@
       } else {
         const t = addAiBubble();
         if (!m.summary || m.terminal) t.md.innerHTML = mdLite(m.content);
+        if (m.model) t.meta.textContent = m.model;
+        if (m.sources?.length) renderSources({ sources: t.sources, sourceList: m.sources });
         if (m.summary) renderSummary(t, m);
         if (m.terminal === 'error' || m.terminal === 'pending') {
           t.bubble.classList.add('is-error');
@@ -1942,7 +2083,9 @@
         renderCtx();
       }
       const content = window.__aipmSummary.contextText(summary);
-      let record = history.findLast(turn => turn.summary?.revision === summary.revision && turn.summary.page === summary.page);
+      const summaryFingerprint = ai.request('summary', { optional: true })?.fingerprint;
+      let record = history.findLast(turn => turn.summary?.revision === summary.revision &&
+        turn.summary.page === summary.page && turn.summaryFingerprint === summaryFingerprint);
       if (!record) {
         clearEmpty();
         const message = '一起阅读《' + summary.title + '》的 AI 总结。';
@@ -1951,7 +2094,7 @@
         history.push({ role: 'user', content: message, page: summary.page });
         const t = addAiBubble();
         t.wrap.setAttribute('data-hidx', history.length);
-        record = { role: 'assistant', content, summary, summaryView: selection.view };
+        record = { role: 'assistant', content, summary, summaryFingerprint, summaryView: selection.view };
         history.push(record);
         renderSummary(t, record);
         showActions(t, content);

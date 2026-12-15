@@ -32,6 +32,8 @@
 
   const ICON = {
     spark: '<path d="m12 3 2.3 6.7L21 12l-6.7 2.3L12 21l-2.3-6.7L3 12l6.7-2.3L12 3Z"/><path d="M20 2v4m-2-2h4"/>',
+    brief: '<path d="M4 5h16M4 12h16M4 19h10"/>',
+    globe: '<circle cx="12" cy="12" r="9"/><ellipse cx="12" cy="12" rx="4" ry="9"/><path d="M3 12h18"/>',
     map: '<rect x="3" y="9" width="5" height="6" rx="1"/><rect x="16" y="3" width="5" height="6" rx="1"/><rect x="16" y="15" width="5" height="6" rx="1"/><path d="M8 12h4m4-6h-4v12h4"/>',
     reading: '<path d="M5 4h14v16H5zM9 8h6M9 12h6M9 16h3"/>',
     expandPoints: '<path d="M4 4h16M4 8h10M7 12v6h5m5-5v8m-4-4h8"/>',
@@ -63,17 +65,20 @@
 
   function isSummary(data) {
     const string = value => typeof value === 'string';
-    const strings = value => Array.isArray(value) && value.length > 0 && value.length <= 5 && value.every(string);
+    const strings = (value, min = 1) => Array.isArray(value) && value.length >= min && value.length <= 5 && value.every(string);
     return !!data && data.version === 1 && string(data.page) && data.page.startsWith('/') &&
       !data.page.startsWith('//') && !/[?#\\]/.test(data.page) && string(data.title) &&
       /^[a-f0-9]{64}$/.test(data.revision) && string(data.generatedAt) && string(data.model) &&
+      (data.viewModels === undefined || (data.viewModels && typeof data.viewModels === 'object' &&
+        !Array.isArray(data.viewModels) && Object.entries(data.viewModels).every(([key, model]) =>
+          ['brief', 'reading', 'mindmap'].includes(key) && string(model) && model.trim().length > 0))) &&
       Array.isArray(data.mindmap?.branches) && data.mindmap.branches.length > 0 &&
       data.mindmap.branches.length <= 32 && data.mindmap.branches.every(branch => branch &&
         string(branch.label) && string(branch.anchor) && strings(branch.points)) &&
       string(data.reading?.overview) && Array.isArray(data.reading.sections) &&
       data.reading.sections.length > 0 && data.reading.sections.length <= 48 &&
       data.reading.sections.every(section => section && string(section.heading) && string(section.anchor) &&
-        string(section.explanation) && strings(section.takeaways));
+        string(section.explanation) && strings(section.takeaways, 0));
   }
 
   function label(text) {
@@ -102,8 +107,7 @@
         section.explanation + '\n' + section.takeaways.join('\n')).join('\n\n');
   }
 
-  // The view owns presentation only; hosts supply article navigation and conversation actions.
-  function createView({ host, navigate, continueChat, view = 'mindmap', onViewChange }) {
+  function createView({ host, navigate, continueChat, view = 'mindmap', onViewChange, related }) {
     const id = 'aipm-summary-view-' + (++sequence);
     const root = element('section', 'aipm-summary-view');
     const tabs = element('div', 'aipm-summary__tabs');
@@ -113,12 +117,18 @@
     status.setAttribute('role', 'status');
     const map = element('div', 'aipm-summary__content');
     const reading = element('div', 'aipm-summary__content');
-    const content = [map, reading];
+    const brief = element('div', 'aipm-summary__content');
+    const views = [
+      { name: 'mindmap', title: '思维导图', icon: 'map', content: map },
+      { name: 'reading', title: 'AI 精读', icon: 'reading', content: reading },
+    ];
+    if (related) views.unshift({ name: 'brief', title: '快速摘要', icon: 'brief', content: brief });
+    const content = views.map(item => item.content);
     const body = element('div', 'aipm-summary__body');
-    body.append(map, reading);
-    const tabButtons = ['思维导图', 'AI 精读'].map((title, index) => {
+    body.append(...content);
+    const tabButtons = views.map(({ title, icon: symbol }, index) => {
       const tab = button(title, () => select(index));
-      tab.prepend(icon(index === 0 ? 'map' : 'reading'));
+      tab.prepend(icon(symbol));
       tab.id = id + '-tab-' + index;
       tab.setAttribute('role', 'tab');
       tab.setAttribute('aria-controls', id + '-panel-' + index);
@@ -129,8 +139,9 @@
       return tab;
     });
     let active = 0;
-    const scrollPositions = [0, 0];
+    const scrollPositions = views.map(() => 0);
     let generation = 0;
+    let searchRequest;
     let data = null;
     let disposed = false;
     let expanded = false;
@@ -169,6 +180,10 @@
       exitFullscreen();
       navigate(page, anchor);
     }
+    function showModel() {
+      const model = data.viewModels?.[views[active].name] ?? data.model;
+      status.textContent = model + ' · ' + data.mindmap.branches.length + ' 个主题 · ' + data.reading.sections.length + ' 节精读';
+    }
     function select(index, notify = true) {
       scrollPositions[active] = body.scrollTop;
       active = index;
@@ -177,12 +192,16 @@
         tab.tabIndex = current === index ? 0 : -1;
         content[current].hidden = current !== index;
       });
+      const placeholder = body.querySelector('.aipm-summary__loading');
+      if (placeholder) content[active].append(placeholder);
+      if (data && status.dataset.state === 'ready') showModel();
       body.scrollTop = scrollPositions[index];
-      if (notify) onViewChange?.(index === 0 ? 'mindmap' : 'reading');
+      if (notify) onViewChange?.(views[index].name);
     }
-    function selectView(view) {
-      if (view !== 'mindmap' && view !== 'reading') throw new Error('invalid summary view');
-      select(view === 'mindmap' ? 0 : 1);
+    function selectView(view, notify = true) {
+      const index = views.findIndex(item => item.name === view);
+      if (index < 0) throw new Error('invalid summary view');
+      select(index, notify);
     }
     function topicButton(view, index, title) {
       const discuss = button('讨论这个主题', () => continueChat(data, { view, index }));
@@ -193,10 +212,10 @@
     }
     tabs.addEventListener('keydown', event => {
       let next;
-      if (event.key === 'ArrowRight') next = (active + 1) % 2;
-      if (event.key === 'ArrowLeft') next = (active + 1) % 2;
+      if (event.key === 'ArrowRight') next = (active + 1) % views.length;
+      if (event.key === 'ArrowLeft') next = (active + views.length - 1) % views.length;
       if (event.key === 'Home') next = 0;
-      if (event.key === 'End') next = 1;
+      if (event.key === 'End') next = views.length - 1;
       if (next === undefined) return;
       event.preventDefault();
       select(next);
@@ -317,22 +336,21 @@
     function setLoading() {
       exitFullscreen();
       stopDrawing();
+      searchRequest?.abort();
       generation++;
       data = null;
       expanded = false;
-      select(0);
-      map.replaceChildren();
-      reading.replaceChildren();
+      content.forEach(item => item.replaceChildren());
       body.scrollTop = 0;
       scrollPositions.fill(0);
       footer.replaceChildren();
       root.setAttribute('aria-busy', 'true');
       status.dataset.state = 'loading';
-      status.textContent = '正在整理全文，生成思维导图与 AI 精读…';
+      status.textContent = '正在阅读全文，整理重点…';
       const placeholder = element('div', 'aipm-summary__loading');
       placeholder.setAttribute('aria-hidden', 'true');
       for (let index = 0; index < 3; index++) placeholder.append(element('span'));
-      map.append(placeholder);
+      content[active].append(placeholder);
     }
     function setError(message, retry) {
       root.setAttribute('aria-busy', 'false');
@@ -341,19 +359,95 @@
       root.querySelector('.aipm-summary__loading')?.remove();
       if (retry) status.append(button('重试', retry));
     }
-    function setData(summary) {
+    function showBrief(autoSearch) {
+      const intro = element('section', 'aipm-summary__intro');
+      intro.append(element('p', 'aipm-summary__overview', data.reading.overview));
+      const recommendations = element('section', 'aipm-summary__related');
+      const heading = element('h3', '', '拓展阅读');
+      heading.prepend(icon('globe'));
+      const message = element('p', 'aipm-summary__status', '根据这篇文章的主题搜索站外资料。');
+      message.setAttribute('role', 'status');
+      const list = element('ol');
+      const search = button('联网查找', async () => {
+        const controller = new AbortController();
+        searchRequest = controller;
+        search.disabled = true;
+        recommendations.setAttribute('aria-busy', 'true');
+        message.dataset.state = 'loading';
+        message.textContent = '正在搜索相关资料…';
+        list.replaceChildren();
+        try {
+          const result = await related(data.page, controller.signal);
+          if (controller.signal.aborted) return;
+          if (!Array.isArray(result.sources) || typeof result.query !== 'string') throw new Error('搜索结果格式异常。');
+          const items = result.sources.map(source => {
+            const url = new URL(source.url);
+            if (url.protocol !== 'https:' || url.username || url.password ||
+                typeof source.title !== 'string' || typeof source.snippet !== 'string') {
+              throw new Error('搜索结果格式异常。');
+            }
+            const item = element('li');
+            const link = element('a', 'aipm-summary__source', source.title.trim() || url.hostname);
+            link.href = url.href;
+            link.target = '_blank';
+            link.rel = 'noopener noreferrer';
+            item.append(element('small', '', url.hostname), link);
+            if (source.snippet) item.append(element('p', '', source.snippet));
+            return item;
+          });
+          message.dataset.state = 'ready';
+          message.textContent = items.length ? '搜索词 · ' + result.query : '没有找到相关资料。';
+          if (Array.isArray(result.unavailable) && result.unavailable.length) {
+            message.append(element('span', 'aipm-summary__partial', result.unavailable.join('、') + ' 暂时无法连接。'));
+          }
+          list.append(...items);
+          search.textContent = '重新搜索';
+        } catch (error) {
+          if (controller.signal.aborted) return;
+          message.dataset.state = 'error';
+          message.textContent = error instanceof TypeError ? '无法连接搜索服务，请稍后重试。' : error.message;
+          search.textContent = '重试';
+        } finally {
+          search.disabled = false;
+          recommendations.setAttribute('aria-busy', 'false');
+        }
+      });
+      const header = element('div');
+      header.append(heading, search);
+      recommendations.append(header, message, list);
+      brief.replaceChildren(intro);
+      const topics = element('div', 'aipm-summary__topics');
+      const seen = new Set();
+      for (const { anchor, heading } of data.reading.sections) {
+        if (!anchor || seen.has(anchor)) continue;
+        seen.add(anchor);
+        topics.append(sourceLink(heading, anchor));
+        if (seen.size === 3) break;
+      }
+      if (topics.childElementCount) brief.append(element('h3', 'aipm-summary__outline-title', '跳到原文'), topics);
+      brief.append(recommendations);
+      if (autoSearch) search.click();
+    }
+    function setData(summary, options = {}) {
       if (!isSummary(summary)) throw new Error('invalid article summary');
       exitFullscreen();
       stopDrawing();
+      searchRequest?.abort();
       data = summary;
       const current = ++generation;
       root.setAttribute('aria-busy', 'false');
       status.dataset.state = 'ready';
-      status.textContent = data.mindmap.branches.length + ' 个主题 · ' + data.reading.sections.length + ' 节精读';
+      showModel();
       map.replaceChildren();
-      const intro = element('section', 'aipm-summary__intro');
-      intro.append(element('span', 'aipm-summary__eyebrow', '全文导读'), element('p', 'aipm-summary__overview', data.reading.overview));
-      reading.replaceChildren(intro);
+      reading.replaceChildren();
+      if (related) showBrief(options.autoSearch);
+      else {
+        const intro = element('section', 'aipm-summary__intro');
+        const briefModel = data.viewModels?.brief ?? data.model;
+        const label = briefModel === (data.viewModels?.reading ?? data.model) ? '快速摘要' : '快速摘要 · ' + briefModel;
+        intro.append(element('span', 'aipm-summary__eyebrow', label), element('p', 'aipm-summary__overview', data.reading.overview));
+        reading.append(intro);
+      }
       const outline = element('ol', 'aipm-summary__outline');
       data.mindmap.branches.forEach((branch, index) => {
         const item = element('li');
@@ -374,15 +468,20 @@
         const number = element('span', 'aipm-summary__number', String(index + 1).padStart(2, '0'));
         number.setAttribute('aria-hidden', 'true');
         title.append(number, sourceLink(section.heading, section.anchor));
-        const points = element('ul');
-        section.takeaways.forEach(point => points.append(element('li', '', point)));
-        card.append(title, element('p', '', section.explanation), points);
+        card.append(title, element('p', '', section.explanation));
+        if (section.takeaways.length) {
+          const points = element('ul');
+          section.takeaways.forEach(point => points.append(element('li', '', point)));
+          card.append(points);
+        }
         if (continueChat) card.append(topicButton('reading', index, section.heading));
         reading.append(card);
       });
       footer.replaceChildren();
       if (continueChat) {
-        const discuss = button('与 AI 继续讨论', () => continueChat(data, { view: active === 0 ? 'mindmap' : 'reading' }));
+        const discuss = button('与 AI 继续讨论', () => continueChat(data, {
+          view: views[active].name === 'mindmap' ? 'mindmap' : 'reading',
+        }));
         discuss.classList.add('aipm-summary__discuss');
         discuss.prepend(icon('chat'));
         discuss.append(icon('arrow'));
@@ -393,13 +492,18 @@
     }
     root.append(tabs, status, body);
     host.append(root);
-    select(view === 'reading' ? 1 : 0, false);
+    selectView(view, false);
     const theme = new MutationObserver(() => {
       if (!root.isConnected) { exitFullscreen(); fullscreen.remove(); theme.disconnect(); return; }
-      if (data) setData(data);
+      if (data) {
+        stopDrawing();
+        (fullscreen.open ? fullscreen : map).querySelector('.aipm-summary__graph')?.remove();
+        void draw(++generation);
+      }
     });
     theme.observe(document.body, { attributes: true, attributeFilter: ['data-md-color-scheme'] });
-    return { setLoading, setError, setData, selectView, exitFullscreen, dispose: () => {
+    return { setLoading, setError, setData, selectView, exitFullscreen, cancelSearch: () => searchRequest?.abort(), dispose: () => {
+      searchRequest?.abort();
       exitFullscreen();
       disposed = true; generation++; stopDrawing(); theme.disconnect(); fullscreen.remove(); root.remove();
     } };
@@ -411,7 +515,7 @@
   const panels = window.__aipmPanels;
   if (!panels) throw new Error('summary requires panel-shared.js');
   const local = location.hostname === 'localhost' || location.hostname === '127.0.0.1';
-  const api = local ? (window.__aipmLocalApi?.agent || 'http://127.0.0.1:8787') : 'https://docs-agent.nvc.ac';
+  const api = local && window.__aipmLocalApi?.agent || window.__aipmAnnoStore.ANNO_API_BASE;
   if (local) {
     const endpoint = new URL(api);
     if (endpoint.protocol !== 'http:' || endpoint.hostname !== '127.0.0.1' ||
@@ -440,7 +544,10 @@
   title.prepend(icon('spark'));
   title.id = 'aipm-summary-title';
   const closeButton = iconButton('close', '关闭 AI 总结', () => close());
-  head.append(title, closeButton);
+  const picker = element('div', 'aipm-summary__picker');
+  picker.addEventListener('pointerdown', event => event.stopPropagation());
+  window.AipmAI.mount(picker, 'summary');
+  head.append(title, picker, closeButton);
   const articleTitle = element('p', 'aipm-summary__article');
   const host = element('div', 'aipm-summary__host');
   const backdrop = button('', () => close());
@@ -454,6 +561,7 @@
   let opened = false;
   let request;
   let currentPage = '';
+  let currentSettings;
   let loaded = false;
   let previousFocus;
   const dock = window.matchMedia('(min-width: 75em)');
@@ -462,7 +570,16 @@
   let snap = 'half';
   const view = createView({
     host,
+    view: 'brief',
     navigate,
+    async related(page, signal) {
+      const response = await fetch(api + '/api/related?page=' + encodeURIComponent(page), {
+        signal, redirect: 'error', credentials: 'omit',
+      });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.message || '拓展阅读暂时不可用，请稍后重试。');
+      return data;
+    },
     continueChat: (data, selection) => {
       const result = window.__aipmChat?.openSummary(data, selection);
       if (!result?.ok) view.setError(result?.message || 'AI 助手尚未就绪，请稍后重试。');
@@ -543,15 +660,20 @@
 
   async function load() {
     request?.abort();
-    const controller = new AbortController();
-    request = controller;
     const page = location.pathname;
     currentPage = page;
     loaded = false;
     articleTitle.textContent = document.querySelector('.md-content__inner h1')?.textContent.replace(/¶/g, '').trim() || document.title;
     view.setLoading();
+    if (!window.AipmAI.ready()) return;
+    const controller = new AbortController();
+    request = controller;
     try {
-      const response = await fetch(api + '/api/summary?page=' + encodeURIComponent(page), { signal: controller.signal });
+      const { headers, fingerprint, related } = window.AipmAI.request('summary');
+      currentSettings = { fingerprint, related };
+      const response = await fetch(api + '/api/summary?page=' + encodeURIComponent(page), {
+        headers, signal: controller.signal, redirect: 'error', credentials: 'omit', cache: 'no-store',
+      });
       const data = await response.json();
       if (controller.signal.aborted || location.pathname !== page) return;
       if (!response.ok) {
@@ -560,7 +682,7 @@
         throw new Error((data.message || 'AI 总结暂时不可用。') + wait);
       }
       if (!isSummary(data) || data.page !== page) throw new Error('AI 总结内容校验失败，请重试。');
-      view.setData(data);
+      view.setData(data, { autoSearch: related });
       loaded = true;
     } catch (error) {
       if (controller.signal.aborted || location.pathname !== page) return;
@@ -571,6 +693,7 @@
   }
 
   function open() {
+    if (accountPage()) return;
     previousFocus = document.activeElement;
     opened = true;
     snap = 'half';
@@ -589,16 +712,45 @@
     if (restoreFocus !== false) (previousFocus?.isConnected ? previousFocus : entry).focus();
   }
 
+  function accountPage() {
+    return location.pathname === '/account/' || !!document.querySelector('[data-aipm-account]');
+  }
+
   function mount() {
     const header = document.querySelector('.md-header__inner');
-    if (header && entry.parentElement !== header) header.append(entry);
+    if (accountPage()) {
+      entry.remove();
+      if (opened) close(false);
+    } else if (header && entry.parentElement !== header) header.append(entry);
     if (currentPage !== location.pathname) {
       request?.abort();
+      view.cancelSearch();
       loaded = false;
       currentPage = '';
       if (opened) void load();
     }
   }
+
+  window.addEventListener('aipm-ai-change', ({ detail }) => {
+    if (!['summary', 'all'].includes(detail?.feature)) return;
+    if (currentSettings) {
+      try {
+        const { fingerprint, related } = window.AipmAI.request('summary');
+        if (currentSettings.fingerprint === fingerprint && currentSettings.related === related) return;
+      } catch (error) {
+        request?.abort();
+        loaded = false;
+        currentSettings = null;
+        view.setLoading();
+        view.setError(error.message, () => void load());
+        return;
+      }
+    }
+    request?.abort();
+    view.cancelSearch();
+    loaded = false;
+    if (opened) void load();
+  });
 
   panels.register('summary', { open, close: () => close(false), isOpen: () => opened });
   panels.attachDockResize(panel);
@@ -619,8 +771,8 @@
       close();
     }
     if (event.key !== 'Tab' || !locked()) return;
-    const nodes = [...panel.querySelectorAll('button, a, [tabindex="0"]')]
-      .filter(node => !node.disabled && node.getClientRects().length);
+    const nodes = [...panel.querySelectorAll('button, select, a, [tabindex="0"]')]
+      .filter(node => !node.disabled && node.tabIndex >= 0 && node.getClientRects().length);
     const first = nodes[0];
     const last = nodes[nodes.length - 1];
     if (event.shiftKey && (document.activeElement === first || !panel.contains(document.activeElement))) {

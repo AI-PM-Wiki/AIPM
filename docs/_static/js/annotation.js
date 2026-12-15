@@ -66,13 +66,9 @@
   var SWIPE_V = 0.45;
   var CLOSE_RATIO = 0.6;
   var SHEET_MIN_H = 56;
-  /** 服务端每请求块数上限(与 HIGHLIGHT_MAX_BLOCKS 对齐);超出部分不下发。
-      取值:2026-09 实测全站 601 页,最长的一页 654 块,按两倍留冗余。 */
+  /** 每批请求的传输限制。长文分批发送。 */
   var MAX_BLOCKS = 1308;
-  /** 单块送去判分的字符上限:过长会把预算花在一条上,截断即可(锚定仍用整块)。 */
-  var MAX_BLOCK_CHARS = 1000;
-  /** 送去判分的总字符闸,与服务端 HIGHLIGHT_MAX_CHARS(60000)对齐并留余量。
-      没有它,块数上限一抬,字符密的页面就会撞服务端 400 too_many_chars。 */
+  var MAX_BLOCK_CHARS = 8000;
   var MAX_BLOCK_TOTAL_CHARS = 55000;
   var BLOCK_SELECTOR = "p, li, blockquote, td, th, dd, dt";
   var sentences = new Intl.Segmenter("zh", { granularity: "sentence" });
@@ -548,13 +544,23 @@
       return '<option value="' + v.id + '">' + v.label + '</option>';
     }).join("") +
     '</select>' + ICON.chevron + '</label>' +
+    '<span class="aipm-anno__smart-tools">' +
     '<button type="button" class="aipm-anno__group-smart">' + ICON.spark + '智能批注</button>' +
+    '<button type="button" class="aipm-anno__smart-options" title="智能高亮设置" aria-label="智能高亮设置" ' +
+    'aria-expanded="false" aria-controls="aipm-highlight-settings">' +
+    '<svg viewBox="0 0 20 20" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round">' +
+    '<path d="M3 6h6m4 0h4M3 14h2m4 0h8"/><circle cx="11" cy="6" r="2"/><circle cx="7" cy="14" r="2"/></svg>' +
+    '</button></span>' +
     '<button type="button" class="aipm-anno__all-passages" hidden>查看全篇</button>' +
     '</div>' +
-    '<div class="aipm-anno__acct" hidden>' +
+    '<div id="aipm-highlight-settings" role="group" aria-label="智能高亮设置" hidden></div>' +
+    '<nav id="aipm-account-menu" class="aipm-anno__acct rr-block" aria-label="账号菜单" hidden>' +
     '<span class="aipm-anno__acct-name"></span>' +
+    '<a href="/account/#profile">用户中心</a>' +
+    '<a href="/account/#ai">AI 设置</a>' +
+    '<a href="/account/#admin" hidden>站点管理</a>' +
     '<button type="button" class="aipm-anno__logout">退出登录</button>' +
-    "</div>" +
+    "</nav>" +
     '<div class="aipm-anno__smartbar" hidden></div>' +
     /* 列表是面板里唯一的滚动区,编辑卡也长在里面 —— 新建/编辑/回复三种编辑器都由
        render() 按当前状态现场产出,不再有固定在底部的编辑条。 */
@@ -616,15 +622,33 @@
     filters: panel.querySelector(".aipm-anno__filters"),
     filter: panel.querySelector(".aipm-anno__filter select"),
     smart: panel.querySelector(".aipm-anno__group-smart"),
+    smartOptions: panel.querySelector(".aipm-anno__smart-options"),
+    smartSettings: panel.querySelector("#aipm-highlight-settings"),
     allPassages: panel.querySelector(".aipm-anno__all-passages"),
     account: panel.querySelector(".aipm-anno__account"),
     acct: panel.querySelector(".aipm-anno__acct"),
     acctName: panel.querySelector(".aipm-anno__acct-name"),
+    siteAdmin: panel.querySelector('a[href="/account/#admin"]'),
     close: panel.querySelector(".aipm-anno__close"),
     smartbar: panel.querySelector(".aipm-anno__smartbar"),
     list: panel.querySelector(".aipm-anno__list"),
     logout: panel.querySelector(".aipm-anno__logout")
   };
+  window.AipmAI.mountHighlight(els.smartSettings);
+  function showSmartSettings(open) {
+    els.smartSettings.hidden = !open;
+    els.smartOptions.setAttribute("aria-expanded", String(open));
+  }
+  els.smartOptions.addEventListener("click", function () {
+    showSmartSettings(els.smartSettings.hidden);
+    if (!els.smartSettings.hidden && mode === "sheet" && snap === "peek") setSnap("expanded", false);
+  });
+  els.smartSettings.addEventListener("keydown", function (event) {
+    if (event.key !== "Escape") return;
+    event.stopPropagation();
+    showSmartSettings(false);
+    els.smartOptions.focus();
+  });
   /* 通知条右端那颗「关掉它」。它**不进 panel.innerHTML** —— 通知的正文是用
      textContent 整段重写的,写在壳子里的节点下一次就被抹掉了。所以它是一个常驻
      节点:每次重画(setSmartbar / renderSuggestions)再 appendChild 回来。
@@ -866,7 +890,7 @@
     syncChrome();
     hideToolbar();
     closePop();
-    els.acct.hidden = true;
+    closeAccount();
     entry.focus();
     void openedAt;
   }
@@ -980,15 +1004,17 @@
   }
 
   function smartVisible() {
+    if (location.pathname === "/account/" || document.querySelector("[data-aipm-account]")) return false;
     return document.documentElement.dataset.autoSmart === "on" || manualSmartPage === pagePath();
   }
 
   function annotationVisible(anno) {
-    return anno.origin !== "smart" || smartVisible();
+    return !store.generatedSmart(anno) || (!!anno.smartAnchor && smartVisible());
   }
 
   /** 面板列表里出现的条目:改为公开或私有之后的本机记录由服务端那份代表。 */
   function listed(anno) {
+    if (store.generatedSmart(anno) && !resolved[anno.id]) return false;
     return annotationVisible(anno) && !isShadow(anno);
   }
 
@@ -1079,6 +1105,14 @@
      ================================================================ */
 
   function ensureAnnotationsLoaded() {
+    if (document.querySelector("[data-aipm-account]")) {
+      if (open) closePanel();
+      publicList = [];
+      privateList = [];
+      localList = [];
+      invalidate();
+      return Promise.resolve();
+    }
     var page = pagePath();
     if (currentPage === page && cache[page]) {
       render();
@@ -1122,6 +1156,7 @@
       applyAll();
       render();
       maybeRestoreDraft();
+      openFromAccount(page);
     });
   }
 
@@ -1141,6 +1176,7 @@
 
   /** 同一处文字优先绘制当前筛选范围内自己的批注。 */
   function markPriority(anno) {
+    if (store.generatedSmart(anno)) return 4;
     var hidden = filters.annotations !== "all" && filters.annotations !== groupOf(anno);
     return (hidden ? 2 : 0) + (isReaderMark(anno) ? 1 : 0);
   }
@@ -1151,12 +1187,21 @@
     orphanIds = {};
     positions = new Map();
     var all = publicList.concat(privateList).concat(localList).filter(annotationVisible);
+    var smartBlocks;
     all.sort(function (a, b) { return markPriority(a) - markPriority(b); });
     for (var i = 0; i < all.length; i++) {
       var anno = all[i];
       if (isShadow(anno)) continue;
       if (isPageComment(anno)) continue;
-      var range = resolveRange((anno.target && anno.target.selectors) || []);
+      var range;
+      if (anno.smartAnchor && store.generatedSmart(anno)) {
+        smartBlocks ||= new Map(extractBlocks(true).map(function (b) { return [b.id, b]; }));
+        var fragment = locateFragment(smartBlocks.get(anno.smartAnchor.id), anno.smartAnchor);
+        if (!fragment) continue;
+        range = fragment.range;
+      } else {
+        range = resolveRange((anno.target && anno.target.selectors) || []);
+      }
       if (range === null) {
         orphanIds[anno.id] = true;
         continue;
@@ -1412,6 +1457,8 @@
     els.filter.disabled = !!editorDraft && editorDraft.kind !== "create";
     els.allPassages.hidden = !passage;
     els.smart.hidden = !!passage || panelMode === "comments";
+    els.smart.parentElement.hidden = els.smart.hidden;
+    if (els.smart.hidden) showSmartSettings(false);
     els.titleLabel.textContent = passage ? "本句批注" : panelMode === "comments" ? "评论" : "批注";
     var items = publicList.concat(privateList).concat(localList)
       .filter(listed).filter(inMode).filter(matchesFilter).filter(inPassage);
@@ -2523,6 +2570,7 @@
      ================================================================ */
 
   function selectionInContent() {
+    if (document.querySelector("[data-aipm-account]")) return null;
     var sel = window.getSelection();
     if (!sel || sel.isCollapsed || sel.rangeCount === 0) return null;
     var range = sel.getRangeAt(0);
@@ -3487,7 +3535,15 @@
     els.account.title = me ? me.login + "(已登录)" : "用 GitHub 登录";
     els.account.setAttribute("aria-label", me ? "账号:" + me.login : "用 GitHub 登录");
     els.acctName.textContent = me ? me.login : "";
+    els.siteAdmin.hidden = !auth?.isAdmin();
+    if (me) {
+      els.account.setAttribute("aria-controls", els.acct.id);
+      els.account.setAttribute("aria-expanded", String(!els.acct.hidden));
+    }
     if (!me) {
+      closeAccount();
+      els.account.removeAttribute("aria-controls");
+      els.account.removeAttribute("aria-expanded");
       els.account.innerHTML = ICON.login;
       els.account.classList.remove("has-avatar");
       return;
@@ -3827,6 +3883,7 @@
       var anno = {
         id: store.uid(),
         page: page,
+        title: pageTitle(),
         visibility: "local",
         color: annoColor,
         style: annoStyle,
@@ -4051,6 +4108,7 @@
     }
     var record = {
       author: displayAuthor(anno.author),
+      title: pageTitle(),
       body: anno.body || "",
       color: anno.color || store.DEFAULT_COLOR,
       style: styleOf(anno),
@@ -4107,6 +4165,7 @@
      智能高亮
      ================================================================ */
   var suggestCache = {};
+  var smartConfigRevision = 0;
   var cooldownUntil = 0;
   /* 当前判分来源：自动生成、管理员重新生成，或者手动判分。 */
   var smartInFlight = null;
@@ -4121,34 +4180,19 @@
      自己关掉的**不能再自作主张弹回来 —— 这两件事都表现为「条子不见了」,得分开记。 */
   var smartbarDismissed = null;
 
-  /**
-   * 抽本页的候选块。
-   *
-   * `includeMarked` 为真时连已经划过高亮的块也一并返回 —— 换页回来重建建议条时
-   * 要按块 id 把 Range 重绑到当前 DOM 上(见 withLiveBlocks),落过高亮的块若被
-   * 跳过,它在建议里就「不存在」,一条已落过一半的页面会被显示成「本页没有值得
-   * 高亮的地方」。判分那一整条路(自动、✨、重新生成)同样带着它:判完的结论要
-   * 写回服务端那一页的缓存格,缺了已高亮的那几块就是一份缺段的整页结果(见
-   * smartHighlight)。不带它的只剩 autoSmart 那一道闸 —— 那是在问「这一页还有
-   * 没有没划过的地方要判」。
-   */
-  function extractBlocks(includeMarked) {
+  /** 块编号只依赖正文顺序，同一块中可以选择多个独立片段。 */
+  function extractBlocks(live) {
     var root = contentRoot();
+    if (location.pathname === "/account/" || document.querySelector("[data-aipm-account]")) return [];
     var nodes = root.querySelectorAll(BLOCK_SELECTOR);
     var out = [];
     var seq = 0;
-    var totalChars = 0;
-    for (var i = 0; i < nodes.length && out.length < MAX_BLOCKS; i++) {
+    for (var i = 0; i < nodes.length; i++) {
       var el = nodes[i];
       if (el.closest(".aipm-anno, .aipm-chat, .md-nav, nav, .md-sidebar")) continue;
       // 只取叶子块:含子块时交给子块,避免同一段文字被判两次
       if (el.querySelector(BLOCK_SELECTOR)) continue;
-      // 块 id 取「文档里的位置序号」而不是「入选块的序号」:已高亮的块会被下面跳过,
-      // 若用入选项计数,同一页在不同客户端(批注多少不同)就会算出不同的 id↔段落
-      // 映射,而服务端同页缓存是按页面内容哈希共享的 —— 那样 id 会错配到别的段落。
-      // 位置序号只依赖 DOM 顺序,各客户端一致。
       var id = "b" + seq++;
-      if (!includeMarked && el.querySelector("mark.aipm-anno-mark")) continue;
       /* 页脚那一段(「发现错误?想一起完善?…本页面的全部内容在…协议下提供」,
          partials/comments.html)是主题模板文字,不是页面正文 —— 站内正文索引按
          page.content 建,里面没有它,送去判分只会被服务端按「不属于该页」退掉。
@@ -4157,16 +4201,101 @@
       if (el.closest(".page-copyright")) continue;
       var text = (el.textContent || "").replace(/\s+/g, " ").trim();
       if (!text) continue;
-      var clipped = text.length > MAX_BLOCK_CHARS ? text.slice(0, MAX_BLOCK_CHARS) : text;
-      // 到顶就停(而不是跳过该块继续找短的):块的 id 是位置序号,继续找会让
-      // 「哪些块被送出去」依赖文本长短,反而更难解释。停在整页靠前的位置更可预期。
-      if (totalChars + clipped.length > MAX_BLOCK_TOTAL_CHARS) break;
-      totalChars += clipped.length;
-      var range = document.createRange();
-      range.selectNodeContents(el);
-      out.push({ id: id, text: clipped, range: range });
+      var offset = 0;
+      while (offset < text.length) {
+        var end = Math.min(text.length, offset + MAX_BLOCK_CHARS);
+        if (end < text.length) {
+          var boundary = sentences.segment(text).containing(end - 1);
+          if (boundary.index > offset) end = boundary.index;
+          else if (/^[\uDC00-\uDFFF]$/.test(text[end])) end--;
+        }
+        var block = { id: offset ? id + "_" + offset : id, text: text.slice(offset, end) };
+        if (live) {
+          block.element = el;
+          block.offset = offset;
+        }
+        out.push(block);
+        offset = end;
+      }
     }
     return out;
+  }
+
+  async function requestSmartBatches(blocks, options, revision) {
+    var combined;
+    var index = 0;
+    while (index < blocks.length) {
+      var start = index;
+      var size = 0;
+      while (index < blocks.length && index - start < MAX_BLOCKS &&
+             size + blocks[index].text.length <= MAX_BLOCK_TOTAL_CHARS) {
+        size += blocks[index++].text.length;
+      }
+      if (smartConfigRevision !== revision) return null;
+      options.body.blocks = blocks.slice(start, index);
+      var result = await store.request("/api/highlight/suggest", options);
+      if (!result.ok) return result;
+      if (!Array.isArray(result.body?.suggestions) || !result.body.suggestions.every(validFragment)) {
+        return { ok: false, status: 502, body: { message: "服务未返回有效的原文片段。" } };
+      }
+      if (!combined) combined = result;
+      else {
+        combined.body.suggestions = combined.body.suggestions.concat(result.body.suggestions);
+        combined.body.degraded = combined.body.degraded.concat(result.body.degraded);
+        combined.body.cached = !!(combined.body.cached && result.body.cached);
+        if (result.body.model) combined.body.model = result.body.model;
+      }
+    }
+    return combined;
+  }
+
+  /** 个人模型的完整引文只在当前标签页复用，切换密度无需重复付费。 */
+  async function requestSmartQuotes(blocks, options, revision, config) {
+    if (!config.personal) return requestSmartBatches(blocks, options, revision);
+    var data = new TextEncoder().encode(JSON.stringify([
+      "quote-v5", config.modelFingerprint, options.body.page, options.body.title, options.body.palette, blocks
+    ]));
+    var hash = new Uint8Array(await crypto.subtle.digest("SHA-256", data));
+    var key = btoa(String.fromCharCode(...hash));
+    var previous = JSON.parse(sessionStorage.getItem("aipm-ai-quotes"));
+    var response;
+    if (!options.body.refresh && previous?.key === key) {
+      response = { ok: true, status: 200, body: { ...previous.body, cached: true } };
+    } else {
+      options.body.density = "detailed";
+      response = await requestSmartBatches(blocks, options, revision);
+      if (smartConfigRevision !== revision || !response?.ok) return response;
+      if (response.body.degraded.every(item => DELIBERATE_SKIP[item.reason])) {
+        sessionStorage.setItem("aipm-ai-quotes", JSON.stringify({ key, body: response.body }));
+      }
+    }
+    var minimum = { sparse: 3, balanced: 2, detailed: 1 }[config.density];
+    response.body.suggestions = response.body.suggestions.filter(item => item.importance >= minimum);
+    return response;
+  }
+
+  function highlightSettings() {
+    var options = window.AipmAI.request("highlight");
+    return {
+      headers: options.headers,
+      personal: options.personal,
+      modelFingerprint: options.fingerprint,
+      density: options.density,
+      fingerprint: JSON.stringify(["quote-v5", options.fingerprint, options.density])
+    };
+  }
+
+  function smartConfig(auto) {
+    try {
+      return highlightSettings();
+    } catch (err) {
+      if (!auto) setSmartbar(err.message, "warn");
+      return null;
+    }
+  }
+
+  function checkSmartCache(page, config) {
+    if (suggestCache[page]?.fingerprint !== config.fingerprint) delete suggestCache[page];
   }
 
   /** 记录当前判分请求；null 表示请求结束。 */
@@ -4186,6 +4315,7 @@
    * 拿到的建议直接写成「仅本机」高亮。
    */
   function smartHighlight(opts) {
+    if (!smartVisible()) return;
     var refresh = !!(opts && opts.refresh);
     var auto = !!(opts && opts.auto);
     if (!auto) {
@@ -4207,6 +4337,10 @@
       setSmartbar("正在重新生成…(等这一页当前的判分跑完)", "busy");
       return;
     }
+    if (!window.AipmAI.ready()) {
+      if (!auto) setSmartbar("正在读取模型设置…", "busy");
+      return;
+    }
     var now = Date.now();
     if (now < cooldownUntil) {
       if (auto) return;
@@ -4218,18 +4352,15 @@
     }
     var page = pagePath();
     var revision = smartRevision;
+    var configRevision = smartConfigRevision;
+    var config = smartConfig(auto);
+    if (!config) return;
+    checkSmartCache(page, config);
     if (!refresh && suggestCache[page]) {
       if (!auto) applySmart(withLiveBlocks(suggestCache[page]));
       return;
     }
-    /* 判分始终发送本页全部可判定内容，所有请求来源使用相同内容。
-       跳过已落过高亮的块会送出一份**子集**,而服务端那份同页缓存只有页面粒度
-       (它的 key 是页面 + 内容哈希 + judge + 色板,不含这一次送了哪些块),判完照
-       原样覆盖整页那一格:漏掉的那几段在缓存里从此没有结论,后面进这一页的人身上
-       没有标记、送来的是整页,命中的却是这份缺段的结果。已经划过的那几块照送不误
-       —— 结论回来时按块挡着,已有的那几笔不再添(见 freshSuggestions)。全部块都已
-       高亮时也要发,「点下去什么都不会发生」的按钮比一次重判更糟。 */
-    var blocks = extractBlocks(true);
+    var blocks = extractBlocks();
     if (blocks.length === 0) {
       if (auto) return;
       setSmartbar("这一页没有可判定的正文。", "warn");
@@ -4244,9 +4375,9 @@
       );
     }
     setSmartBusy(auto ? "auto" : refresh ? "refresh" : "judge");
-    store
-      .request("/api/highlight/suggest", {
+    requestSmartQuotes(blocks, {
         method: "POST",
+        headers: config.headers,
         /* 重新生成要认人:服务端只放站长过,所以这一条得带上会话。普通判分匿名即可,
            未登录时 token() 为 null,请求头里不带 Authorization —— 与今天一样。 */
         token: auth && auth.token ? auth.token() : null,
@@ -4256,25 +4387,26 @@
           palette: store.PALETTE.map(function (p) {
             return { id: p.id, label: p.label, when: p.when };
           }),
-          blocks: blocks.map(function (b) {
-            return { id: b.id, text: b.text };
-          }),
+          density: config.density,
           judge: "auto",
           refresh: refresh
         }
-      })
+      }, configRevision, config)
       .then(function (res) {
         setSmartBusy(null);
+        if (smartConfigRevision !== configRevision) {
+          if (manualSmartPage === pagePath()) smartHighlight();
+          else autoSmart();
+          return;
+        }
         /* 自动判分在后台执行；站长手动重新生成时显示请求结果。 */
         var say = function (text, kind) {
           if (!auto && pagePath() === page && smartRevision === revision && smartVisible()) {
             setSmartbar(text, kind);
           }
         };
-        /* 服务端那两道路闸(未登录 / 不是站长)。界面上这颗笔只对站长可点,所以走到
-           这里通常意味着会话在这中间过期了 —— 如实说一句,别把 403 念成「失败」。 */
         if (res.status === 401 || res.status === 403) {
-          say("重新生成仅限站长使用,请重新登录后再试。", "warn");
+          say(res.body?.message || "请检查模型权限和登录状态。", "warn");
           return;
         }
         if (res.status === 429) {
@@ -4311,6 +4443,7 @@
           return;
         }
         res.body.blocks = blocks;
+        res.body.fingerprint = config.fingerprint;
         suggestCache[page] = res.body;
         /* 判完时人可能已经换到别的页了。结果留在缓存里(回到那一页时按块 id 重绑即可),
            绝不能往手上这一页的 DOM 上画 —— 块 id 是位置序号,两页的 b0 是两段文字。
@@ -4320,6 +4453,12 @@
           return;
         }
         if (smartVisible()) applySmart(withLiveBlocks(res.body), { refreshed: refresh });
+      }, function (error) {
+        setSmartBusy(null);
+        if (smartConfigRevision === configRevision && pagePath() === page && smartVisible()) {
+          setSmartbar(error.name === "QuotaExceededError" ?
+            "当前标签页的存储空间不足，无法保存个人模型的引文。" : "无法读取智能高亮，请检查本机存储。", "warn");
+        }
       })
       /* 排队等着的那一笔重新生成在**这一笔收尾之后**才发:两笔串起来,旧那一份结果
          先落地、新的后落地 —— 并着发才会有旧结论盖在新的上面。失败也照样放行:
@@ -4343,24 +4482,19 @@
 
   /** 根据站点设置自动获取当前页面的建议，保留已经处理过的页面状态。 */
   function autoSmart() {
+    if (!smartVisible()) return;
     if (document.documentElement.dataset.autoSmart !== "on") return;
+    if (window.__aipmIntegrityReady !== true || !window.AipmAI.ready()) return;
     if (smartInFlight !== null) return;
     if (Date.now() < cooldownUntil) return;
     var page = pagePath();
-    if (store.smartDone(page)) return;
+    var config = smartConfig(true);
+    if (!config || store.smartDone(page, config.fingerprint)) return;
+    checkSmartCache(page, config);
     if (suggestCache[page]) {
       applySmart(withLiveBlocks(suggestCache[page]));
       return;
     }
-    /* 已有智能批注的页面保留用户选择，并记录自动处理状态。 */
-    if (smartAnnos().length > 0) {
-      store.markSmartDone(page);
-      return;
-    }
-    /* 这一页的每一块都已经有高亮了(手写的、别人公开的、本机剩下的):判一遍
-       也添不上什么,不必花这笔钱。这里问的是「还有没有没划过的地方」,所以不带
-       已高亮的块 —— 与送出去的那一份(整页,见 smartHighlight)是两个问题。 */
-    if (extractBlocks().length === 0) return;
     smartHighlight({ auto: true });
   }
 
@@ -4388,69 +4522,99 @@
 
   function sourceLabel(source) {
     if (source === "jev") return "Jev";
-    if (source === "llm") return "备用模型";
+    if (source === "llm") return "语言模型";
     return "规则";
   }
 
-  /** 显示服务端返回的模型名称，DeepSeek 缩写为 ds。 */
+  /** 显示实际生成建议的模型名称。 */
   function judgeLabel(payload) {
-    return payload.model ? String(payload.model).replace(/deepseek/gi, "ds") : sourceLabel(payload.judge);
+    return payload.model ? String(payload.model) : sourceLabel(payload.judge);
   }
 
-  /**
-   * 把 payload 里的块 Range 重绑到**当前**这份 DOM 上。
-   *
-   * payload 可能来自缓存(甚至是上一页的缓存),里面的 Range 指向早已脱离文档的
-   * 旧节点 —— 拿它去落高亮会落到虚空中。块 id 是文档里的位置序号,同页同内容时
-   * 稳定(见 extractBlocks),所以按 id 重绑即可。绑不上的块(页面改了、块被删了)
-   * 直接丢掉:宁可不给这条建议,也不要落在错段落上。
-   */
+  /** 仅复用编号和正文都一致的内容。 */
   function withLiveBlocks(payload) {
-    var live = {};
-    extractBlocks(true).forEach(function (b) {
-      live[b.id] = b.range;
+    var live = extractBlocks(true);
+    var current = live.length === payload.blocks.length && live.every(function (b, index) {
+      return b.id === payload.blocks[index].id && b.text === payload.blocks[index].text;
     });
-    var blocks = [];
-    (payload.blocks || []).forEach(function (b) {
-      if (live[b.id]) blocks.push({ id: b.id, text: b.text, range: live[b.id] });
-    });
-    var out = {};
-    for (var k in payload) {
-      if (Object.prototype.hasOwnProperty.call(payload, k)) out[k] = payload[k];
-    }
-    out.blocks = blocks;
-    return out;
+    return Object.assign({}, payload, { blocks: current ? live : [], stale: !current });
   }
 
-  /** 本页由智能高亮落下的「仅本机」批注(带 origin 标记,刷新后仍认得出)。 */
   function smartAnnos() {
-    return store.localList(pagePath()).filter(function (a) {
-      return a && a.visibility === "local" && a.origin === "smart";
-    });
+    return store.localList(pagePath()).filter(store.generatedSmart);
   }
 
-  /**
-   * 块内是否已有高亮。用它挡住重复落库 —— 之前 extractBlocks 里那句
-   * `el.closest("mark...")` 是往上找,块不可能在 mark 里,从未命中过,于是
-   * 已高亮的段落会被反复送去判分、再次点击就重复落库。
-   */
-  function blockMarked(block) {
-    if (!block || !block.range) return true;
-    var el = block.range.startContainer;
-    if (el && el.nodeType !== 1) el = el.parentNode;
-    return !!(el && el.querySelector && el.querySelector("mark.aipm-anno-mark"));
+  function validFragment(s) {
+    return s && typeof s.id === "string" && typeof s.quote === "string" &&
+      s.quote.trim().length > 0 && s.quote === s.quote.trim() &&
+      typeof s.prefix === "string" && typeof s.suffix === "string";
   }
 
-  /** 还没有落过高亮的那部分建议(已高亮的不再重复出现)。 */
+  /** 用规范化的前后文唯一定位，再还原 DOM 中的空白和跨节点范围。 */
+  function locateFragment(block, s) {
+    if (!block || !validFragment(s) || block.text === s.quote) return null;
+    var at = -1;
+    for (var i = block.text.indexOf(s.quote); i >= 0; i = block.text.indexOf(s.quote, i + 1)) {
+      var after = i + s.quote.length;
+      if (s.prefix ? !block.text.slice(0, i).endsWith(s.prefix) : i !== 0) continue;
+      if (s.suffix ? !block.text.startsWith(s.suffix, after) : after !== block.text.length) continue;
+      if (at >= 0) return null;
+      at = i;
+    }
+    if (at < 0) return null;
+    at += block.offset;
+    var nodes = collectTextNodes(block.element);
+    var text = nodes.map(function (node) { return node.nodeValue; }).join("");
+    var normalized = 0;
+    var start;
+    var end;
+    var limit = at + s.quote.length;
+    for (var run of text.matchAll(/\S+/g)) {
+      var next = normalized + run[0].length;
+      if (at >= normalized && at < next) start = run.index + at - normalized;
+      if (limit > normalized && limit <= next) {
+        end = run.index + limit - normalized;
+        break;
+      }
+      normalized = next + 1;
+    }
+    if (start === undefined || end === undefined) return null;
+    var range = rangeFromOffsets(nodes, start, end);
+    if (!range || range.toString().replace(/\s+/g, " ") !== s.quote) return null;
+    var key = JSON.stringify([s.id, s.quote, s.prefix, s.suffix]);
+    var anchor = { id: s.id, quote: s.quote, prefix: s.prefix, suffix: s.suffix, key: key };
+    return { anchor: anchor, range: range, start: start, end: end, color: s.color };
+  }
+
   function freshSuggestions(payload) {
-    var byId = {};
-    (payload.blocks || []).forEach(function (b) {
-      byId[b.id] = b;
+    var byId = new Map(payload.blocks.map(function (b) { return [b.id, b]; }));
+    var excluded = store.smartExclusions(pagePath());
+    var replacing = new Set(smartAnnos().map(function (a) { return a.id; }));
+    var occupied = new Map();
+    var selected = new Set();
+    var fresh = [];
+    payload.suggestions.forEach(function (s) {
+      var block = byId.get(s.id);
+      var fragment = locateFragment(block, s);
+      if (!fragment || excluded.has(fragment.anchor.key) || selected.has(s.quote)) return;
+      var spans = occupied.get(s.id) || [];
+      if (spans.some(function (span) {
+        return span.start < fragment.end && fragment.start < span.end;
+      })) return;
+      var offset = 0;
+      for (var node of collectTextNodes(block.element)) {
+        if (offset >= fragment.end) break;
+        offset += node.length;
+        if (offset <= fragment.start) continue;
+        var mark = node.parentElement.closest("mark.aipm-anno-mark");
+        if (mark && !replacing.has(mark.dataset.annoId)) return;
+      }
+      spans.push(fragment);
+      selected.add(s.quote);
+      occupied.set(s.id, spans);
+      fresh.push(fragment);
     });
-    return (payload.suggestions || []).filter(function (s) {
-      var block = byId[s.id];
-      return block && !blockMarked(block);
-    });
+    return fresh;
   }
 
   /** 服务端 degraded 的理由 → 人话。未知理由按「服务暂时不可用」兜底(宁可多说)。 */
@@ -4458,7 +4622,6 @@
     not_in_page: "不属于本页正文",
     no_answer: "服务没给这一段结论",
     budget_exhausted: "今日预算已用完",
-    over_page_limit: "超出每页建议上限",
     not_worth: "不值得高亮",
     below_threshold: "不值得高亮",
     too_short: "过短",
@@ -4480,8 +4643,7 @@
     navigation: 1,
     duplicate: 1,
     not_worth: 1,
-    below_threshold: 1,
-    over_page_limit: 1
+    below_threshold: 1
   };
 
   function reasonLabel(reason) {
@@ -4507,7 +4669,7 @@
     els.smartbar.appendChild(head);
 
     var applied = smartAnnos();
-    var fresh = freshSuggestions(payload);
+    var fresh = applied.length ? [] : freshSuggestions(payload);
     var btn = document.createElement("button");
     btn.type = "button";
     btn.className = "aipm-anno__smart-toggle";
@@ -4525,8 +4687,8 @@
     } else {
       btn.disabled = true;
       btn.textContent = (payload.suggestions || []).length
-        ? "本页已全部高亮"
-        : "本页没有值得高亮的地方";
+        ? "没有可添加的片段"
+        : "当前密度没有合适片段";
     }
     els.smartbar.appendChild(btn);
 
@@ -4541,11 +4703,6 @@
       els.smartbar.appendChild(stale);
     }
 
-    /* 「N 段未判定」只在**真出了问题**时才说。过短、纯符号、代码块、导航目录、
-       与本页其他段落重复、「不值得高亮」、超出每页上限 —— 这些都是刻意不给建议的
-       段落,数量还随页面结构浮动(首页随手一判就有十来个)。把它们计成一个
-       「10 段未判定」摆出来,只会让人以为功能坏了(用户验收意见:「10 段未判定
-       又是什么鬼」)。真正的失败才提示,原因摊在 tooltip 里。 */
     var misses = {};
     var missTotal = 0;
     (payload.degraded || []).forEach(function (d) {
@@ -4572,59 +4729,49 @@
     els.smartbar.appendChild(smartClose);
   }
 
-  /**
-   * 全开:一次性把余下的建议落成「仅本机」。已高亮的块跳过,不重复落。
-   *
-   * 署名写**判分用的那个模型型号**(服务端回的 model id,jev-1.13.0 / deepseek-flash…):
-   * 这些批注说的是模型的判断,署名要指出是哪一次判断给的。
-   */
   function applySmart(payload, opts) {
     if (!smartVisible()) return;
-    var byId = {};
-    (payload.blocks || []).forEach(function (b) {
-      byId[b.id] = b;
-    });
-    var fresh = freshSuggestions(payload);
     var page = pagePath();
+    payload = withLiveBlocks(payload);
+    if (payload.stale) {
+      delete suggestCache[page];
+      setSmartbar("正文已更新，请重新生成。", "warn");
+      return;
+    }
     var now = new Date().toISOString();
     var who = judgeLabel(payload);
-    var added = 0;
-    fresh.forEach(function (s) {
-      var block = byId[s.id];
-      if (!block || !block.range || blockMarked(block)) return;
-      try {
-        store.localAdd({
-          id: store.uid(),
-          page: page,
-          visibility: "local",
-          color: s.color || store.DEFAULT_COLOR,
-          body: "",
-          origin: "smart",
-          author: { githubId: 0, login: who },
-          target: { selectors: computeSelectors(block.range) },
-          replies: [],
-          createdAt: now,
-          updatedAt: now
-        });
-        added++;
-      } catch (err) {
-        setHint(err.message);
-      }
+    var records = freshSuggestions(payload).map(function (s) {
+      return {
+        id: store.uid(),
+        page: page,
+        visibility: "local",
+        color: s.color || store.DEFAULT_COLOR,
+        body: "",
+        origin: "smart",
+        smartAnchor: s.anchor,
+        author: { githubId: 0, login: who },
+        target: { selectors: computeSelectors(s.range) },
+        replies: [],
+        createdAt: now,
+        updatedAt: now
+      };
     });
-    /* 这一页的自动判分就此用掉(见 autoSmart):往后增加、改色、删除都归用户,
-       自动那条不再插手。 */
-    store.markSmartDone(page);
+    try {
+      store.replaceSmart(page, records);
+      store.markSmartDone(page, payload.fingerprint);
+    } catch (err) {
+      refreshLocal();
+      setSmartbar(err.message, "warn");
+      return;
+    }
     refreshLocal();
     renderSuggestions(payload, page, opts);
   }
 
-  /** 全关:把本页由智能高亮落下的批注全部撤掉。手写的批注不受影响。 */
+  /** 用户已修改的批注保留，撤销状态独立于模型选择。 */
   function revertSmart(payload) {
-    smartAnnos().forEach(function (a) {
-      store.localRemove(a.page, a.id);
-    });
-    /* 记录当前页面的撤销操作，后续访问保持用户选择。 */
-    store.markSmartDone(pagePath());
+    store.replaceSmart(pagePath(), []);
+    store.markSmartDone(pagePath(), payload.fingerprint, true);
     refreshLocal();
     renderSuggestions(payload);
   }
@@ -4679,21 +4826,35 @@
   });
 
   /* 账号按钮提供登录与账号管理入口。 */
+  function closeAccount() {
+    els.acct.hidden = true;
+    if (els.account.hasAttribute("aria-controls")) els.account.setAttribute("aria-expanded", "false");
+  }
+
   function openAccount() {
     if (auth && auth.isLoggedIn()) {
-      els.acct.hidden = !els.acct.hidden;
+      if (!els.acct.hidden) return closeAccount();
+      if (mode === "sheet") setSnap("expanded", false);
+      els.acct.hidden = false;
+      els.account.setAttribute("aria-expanded", "true");
+      els.acct.querySelector("a").focus({ preventScroll: true });
       return;
     }
     if (auth) auth.loginForDraft(draftForLogin());
   }
   els.account.addEventListener("click", openAccount);
+  els.acct.addEventListener("click", function (event) {
+    if (event.target.closest("a")) closePanel();
+  });
+  function closeOutsideAccount(event) {
+    if (!els.acct.hidden && !els.acct.contains(event.target) && !els.account.contains(event.target)) closeAccount();
+  }
+  document.addEventListener("pointerdown", closeOutsideAccount);
+  document.addEventListener("focusin", closeOutsideAccount);
   els.logout.addEventListener("click", function () {
     if (!auth) return;
-    els.acct.hidden = true;
-    auth.logout().then(function () {
-      invalidate();
-      return ensureAnnotationsLoaded();
-    });
+    closeAccount();
+    auth.logout();
   });
 
   /* 点在别处:收起可见范围菜单与卡片上的浮层。这些都是附在卡片上的小浮层,
@@ -5099,6 +5260,39 @@
     flashPassage(fragments);
   }
 
+  function openFromAccount(page) {
+    var key = "aipm-open-annotation";
+    var saved = sessionStorage.getItem(key);
+    if (!saved) return;
+    var target = JSON.parse(saved);
+    if (target.page !== page || target.expiresAt < Date.now()) {
+      sessionStorage.removeItem(key);
+      return;
+    }
+    var anno = annoById(target.id);
+    if (!anno) return;
+    sessionStorage.removeItem(key);
+    requestAnimationFrame(function () {
+      if (pagePath() !== page || !annoById(anno.id) || editorDraft) return;
+      if (!isPageComment(anno)) {
+        jumpToPassage(anno);
+        return;
+      }
+      panelMode = "comments";
+      syncMode();
+      if (panels) panels.claim("annotation");
+      else openPanel();
+      if (mode === "sheet") setSnap("expanded", false);
+      render();
+      var item = els.list.querySelector('[data-anno-id="' + CSS.escape(anno.id) + '"]');
+      if (item) {
+        item.scrollIntoView({ block: "center" });
+        item.classList.add("is-flash");
+        setTimeout(function () { item.classList.remove("is-flash"); }, 900);
+      }
+    });
+  }
+
   /** 从引文元素找回它那条批注,再跳。 */
   function jumpFromQuote(q) {
     var card = q.closest("[data-anno-id]");
@@ -5206,6 +5400,11 @@
     }
     if (!open) return;
     if (escape) {
+      if (!els.acct.hidden) {
+        closeAccount();
+        els.account.focus({ preventScroll: true });
+        return;
+      }
       if (document.activeElement && panel.contains(document.activeElement) &&
           document.activeElement.tagName === "TEXTAREA") {
         document.activeElement.blur();
@@ -5291,6 +5490,25 @@
     autoSmart();
   });
 
+  window.addEventListener("aipm-integrity-change", autoSmart);
+  window.addEventListener("aipm-ai-catalog", function () {
+    if (manualSmartPage === pagePath() && els.smartbar.dataset.kind === "busy" && !smartInFlight) {
+      smartHighlight({ refresh: auth.isAdmin() });
+    } else autoSmart();
+  });
+  window.addEventListener("aipm-ai-change", function (event) {
+    if (!["highlight", "all"].includes(event.detail?.feature)) return;
+    smartConfigRevision++;
+    smartRevision++;
+    pendingRefresh = null;
+    suggestCache = {};
+    cooldownUntil = 0;
+    setSmartbar("", "");
+    if (smartInFlight !== null) return;
+    if (manualSmartPage === pagePath() && !store.smartDone(pagePath(), smartConfig(true)?.fingerprint)) smartHighlight();
+    else autoSmart();
+  });
+
   window.addEventListener("pageshow", function (event) {
     if (event.persisted) onPageChange();
   });
@@ -5355,13 +5573,25 @@
   window.addEventListener("aipm-integrity-change", syncLocalAuthor);
 
   if (auth) {
+    var accountToken;
     auth.ready().then(function () {
+      accountToken = auth.token();
       syncLocalAuthor();
       syncComposer();
       if (auth.isLoggedIn()) invalidate();
       ensureAnnotationsLoaded();
     });
     auth.onChange(function () {
+      if (accountToken !== undefined && accountToken !== auth.token()) {
+        accountToken = auth.token();
+        privateList = [];
+        publicList = [];
+        invalidate();
+        if (!document.querySelector("[data-aipm-account]")) {
+          refreshLocal();
+          ensureAnnotationsLoaded();
+        }
+      }
       syncLocalAuthor();
       if (pendingLoginConsent && !auth.sameStoredSession(
         pendingLoginConsent.ticket.token, pendingLoginConsent.ticket.githubId

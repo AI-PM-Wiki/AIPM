@@ -38,7 +38,7 @@ uv sync --index-url https://pypi.tuna.tsinghua.edu.cn/simple/
 
 # 两种方法（选其一即可）：
 # 1. 运行一个本地服务器，访问 http://127.0.0.1:8000 可以查看效果
-uv run mkdocs serve -v
+uv run mkdocs serve --livereload -v
 
 # 2. 在 site 文件夹下得到静态页面
 uv run mkdocs build -v
@@ -48,6 +48,14 @@ uv run mkdocs --help
 ```
 
 * * *
+
+## 登录、批注与 AI 服务
+
+前端本地预览通过 `127.0.0.1:8787` 连接统一后端。运行 `git submodule update --init aipm-server` 获取服务代码。安装、配置、数据迁移和真实模型验收见 [后端说明](aipm-server/README.md)。
+
+登录后点击批注面板的头像进入用户中心。个人模型、联网模式和智能高亮密度在「AI 设置」中管理。管理员可从同一菜单进入「站点管理」。
+
+在文章中，点击「智能批注」旁的设置按钮可以直接选择模型和密度。默认精简模式只显示全文核心。高亮数量由内容决定，可以整篇没有高亮。修改过的批注会保留。
 
 ## 如何参与完善 AI-PM
 

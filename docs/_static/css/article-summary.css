@@ -96,6 +96,20 @@
   height: .9rem;
 }
 
+.aipm-summary__picker {
+  display: flex;
+  min-width: 0;
+  max-width: 54%;
+  margin-inline: auto .25rem;
+  padding-inline-start: .5rem;
+}
+
+.aipm-summary__picker select {
+  max-width: 100%;
+  min-width: 0;
+  text-overflow: ellipsis;
+}
+
 .aipm-summary__button {
   display: inline-flex;
   align-items: center;
@@ -139,6 +153,9 @@
   font-weight: 650;
   line-height: 1.4;
   letter-spacing: -.02em;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .aipm-summary__host {
@@ -165,6 +182,15 @@
   gap: 1.2rem;
   margin-inline: 1.2rem;
   border-bottom: 1px solid var(--summary-line);
+}
+
+.aipm-summary__host .aipm-summary__tabs {
+  justify-content: space-between;
+  gap: .2rem;
+}
+
+.aipm-summary__host .aipm-summary__tabs .aipm-summary__button {
+  gap: .25rem;
 }
 
 .aipm-summary__tabs .aipm-summary__button {
@@ -478,6 +504,102 @@
   margin: .45rem 0 0;
   font-size: .75rem;
   line-height: 1.95;
+}
+
+.aipm-summary__intro > p:first-child {
+  margin: 0;
+  white-space: pre-line;
+}
+
+.aipm-summary__topics {
+  display: grid;
+  justify-items: start;
+}
+
+.aipm-summary__topics > a {
+  padding: .35rem 0;
+  font-size: .72rem;
+  font-weight: 500;
+}
+
+.aipm-summary__related {
+  margin-top: .95rem;
+  padding-top: .65rem;
+  border-top: 1px solid var(--summary-line);
+}
+
+.aipm-summary__related > div,
+.aipm-summary__related h3 {
+  display: flex;
+  align-items: center;
+  gap: .35rem;
+}
+
+.aipm-summary__related > div {
+  justify-content: space-between;
+}
+
+.aipm-summary__related h3 {
+  font-size: .75rem;
+  font-weight: 600;
+  margin: 0;
+}
+
+.aipm-summary__related h3 .aipm-summary__icon {
+  color: var(--md-accent-fg-color);
+  width: .85rem;
+}
+
+.aipm-summary__related .aipm-summary__button {
+  font-size: .65rem;
+  color: var(--md-accent-fg-color);
+  background: var(--md-accent-fg-color--transparent);
+}
+
+.aipm-summary__related .aipm-summary__button:disabled {
+  opacity: .65;
+  cursor: wait;
+}
+
+.aipm-summary__related .aipm-summary__status {
+  margin: .35rem 0 0;
+}
+
+.aipm-summary__partial {
+  display: block;
+}
+
+.aipm-summary__related ol {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.aipm-summary__related li {
+  display: grid;
+  gap: .2rem;
+  margin-top: .8rem;
+}
+
+.aipm-summary__related li + li {
+  padding-top: .8rem;
+  border-top: 1px solid var(--summary-line);
+}
+
+.aipm-summary__related li a {
+  font-weight: 600;
+  line-height: 1.55;
+}
+
+.aipm-summary__related li small,
+.aipm-summary__related li p {
+  color: var(--summary-muted);
+  margin: 0;
+  font-size: .65rem;
+}
+
+.aipm-summary__related li small {
+  font-size: .6rem;
 }
 
 .aipm-summary__footer {

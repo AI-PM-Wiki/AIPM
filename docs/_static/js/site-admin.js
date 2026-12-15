@@ -1,0 +1,618 @@
+(() => {
+  "use strict";
+
+  const features = {
+    highlight: "智能高亮",
+    summary: "AI 总结",
+    assistant: "AI 助手"
+  };
+  const requestKinds = { ...features, test: "连接测试" };
+  const protocols = {
+    anthropic: "Anthropic Messages",
+    openai: "OpenAI Compatible",
+    jev: "Jev · TypeSafe"
+  };
+  const summaryViews = { brief: "快速摘要", reading: "AI 精读", mindmap: "思维导图" };
+  const count = value => value.toLocaleString("zh-CN");
+  const money = value => value > 0 && value < 0.000001 ? "< $0.000001" : value.toLocaleString("en-US", {
+    style: "currency", currency: "USD", minimumFractionDigits: 2, maximumFractionDigits: 6
+  });
+  const duration = ms => ms < 1000 ? Math.round(ms) + " ms" : (ms / 1000).toFixed(2) + " 秒";
+  const percent = (part, total) => total ? (part * 100 / total).toFixed(1) + "%" : "—";
+  const localTime = iso => new Date(iso).toLocaleString("zh-CN", { hour12: false });
+
+  function node(tag, classes, text) {
+    const el = document.createElement(tag);
+    if (classes) el.className = classes;
+    if (text !== undefined) el.textContent = text;
+    return el;
+  }
+
+  function group(classes, ...children) {
+    const div = node("div", classes);
+    div.append(...children);
+    return div;
+  }
+
+  const title = text => node("h2", "uc-title", text);
+  const hint = text => node("div", "uc-muted sa-meta", text);
+  const row = (...content) => group("sa-row", ...content);
+  const actions = (...content) => group("sa-actions", ...content);
+  const card = (...content) => group("uc-card sa-card", ...content);
+  const status = (text, tone = "") => node("span", "sa-badge " + tone, text);
+  const valueText = text => node("div", "sa-value", text);
+  const button = (label, action, style = "") => {
+    const el = node("button", "uc-button " + style, label);
+    el.type = "button";
+    el.addEventListener("click", action);
+    return el;
+  };
+
+  function link(label, route) {
+    const el = node("a", "sa-link", label);
+    el.href = "#" + route;
+    return el;
+  }
+
+  function feedback() {
+    const el = node("div", "sa-feedback");
+    el.setAttribute("role", "status");
+    el.setAttribute("aria-live", "polite");
+    return el;
+  }
+
+  function notify(target, message, type = "") {
+    target.dataset.tone = type;
+    target.textContent = message;
+  }
+
+  function input(type, value, properties = {}) {
+    const el = node("input", "sa-control");
+    Object.assign(el, { type, value, required: true, ...properties });
+    return el;
+  }
+
+  function select(options, selected) {
+    const el = node("select", "sa-control");
+    for (const [value, label] of options) el.add(new Option(label, value));
+    el.value = selected;
+    return el;
+  }
+
+  function field(label, control, description) {
+    const el = node("label", "sa-field");
+    el.append(node("span", "sa-label", label), control);
+    if (description) el.append(hint(description));
+    return el;
+  }
+
+  function toggle(label, checked) {
+    const el = node("label", "sa-toggle");
+    const control = input("checkbox", "", { required: false, checked });
+    el.append(control, node("span", "", label));
+    return { el, control };
+  }
+
+  function serviceName(config, id) {
+    return config.providers.find(p => p.id === id)?.name || id || "未配置";
+  }
+
+  function assigned(config, provider) {
+    return [
+      ...Object.entries(features).map(([id, label]) => ({ label, ...config.features[id] })),
+      ...Object.entries(summaryViews).map(([id, label]) => ({ label, ...config.features.summary.views?.[id] }))
+    ].filter(setting => setting.providerId === provider.id);
+  }
+
+  function modelLabel(config, selection) {
+    if (!selection?.model) return "未配置";
+    return serviceName(config, selection.providerId) + " / " + selection.model;
+  }
+
+  function requestLabel(config, call) {
+    if (call.personal) return "个人服务";
+    const scorer = config.providers.some(p => p.id === call.providerId && p.protocol === "jev");
+    return (scorer ? "辅助评分 · " : "") + modelLabel(config, call);
+  }
+
+  function overview(root, config) {
+    const { usage, calls, limits } = config;
+    const total = key => usage.reduce((sum, item) => sum + item[key], 0);
+    const requests = total("requests");
+    const metric = (label, value, detail) => group("sa-metric",
+      hint(label), valueText(value), hint(detail));
+    const metrics = group("sa-metrics",
+      metric("请求次数", count(requests), "成功率 " + percent(total("successes"), requests)),
+      metric("预估费用", money(total("costUsd")), limits.dailyBudgetUsd
+        ? "每日预算 " + money(limits.dailyBudgetUsd) : "未设置每日预算"),
+      metric("Token 用量", count(total("inputTokens") + total("outputTokens")),
+        "输入 " + count(total("inputTokens")) + " · 输出 " + count(total("outputTokens"))),
+      metric("缓存命中", count(total("cached")), "占全部请求 " + percent(total("cached"), requests)));
+    const today = card(row(title("今日用量"), link("用量管理", "admin-usage")), metrics);
+    if (limits.dailyBudgetUsd) {
+      const used = total("costUsd");
+      const meter = node("progress", "sa-budget");
+      meter.max = limits.dailyBudgetUsd;
+      meter.value = used;
+      meter.setAttribute("aria-label", "今日预算使用进度");
+      today.append(group("sa-stack", meter, row(hint("已使用 " + percent(used, limits.dailyBudgetUsd)),
+        hint("剩余 " + money(Math.max(limits.dailyBudgetUsd - used, 0))))));
+    }
+    today.append(hint("按 UTC 自然日统计。一次操作可能产生多次请求。费用根据站点服务单价估算，个人服务由用户自行付费。"));
+    root.append(today);
+
+    const models = card(row(title("全站模型"), link("功能配置", "admin-models")));
+    for (const [id, label] of Object.entries(features)) {
+      const defaults = config.features[id];
+      const recent = calls.find(call => call.feature === id);
+      const line = group("sa-stack", node("strong", "", label), valueText("默认 · " + modelLabel(config, defaults)));
+      if (id === "summary") {
+        for (const [view, name] of Object.entries(summaryViews)) {
+          if (defaults.views?.[view]) line.append(hint(name + " · " + modelLabel(config, defaults.views[view])));
+        }
+      }
+      if (id === "highlight") {
+        const auxiliary = config.providers.find(p => p.protocol === "jev" && p.enabled);
+        if (auxiliary) line.append(hint("辅助评分 · " + auxiliary.name + " / " + auxiliary.models[0]));
+      }
+      if (recent) {
+        line.append(hint("最近请求 · " + requestLabel(config, recent) + " · " + localTime(recent.at)));
+      }
+      models.append(row(line, recent ? callStatus(recent) : status("暂无请求")));
+    }
+    root.append(models);
+
+    const services = card(row(title("服务状态"), link("模型服务", "admin-providers")));
+    if (!config.providers.length) services.append(hint("尚未添加站点模型服务。"));
+    for (const provider of config.providers) {
+      const last = calls.find(c => !c.personal && c.providerId === provider.id && !c.cached);
+      const detail = group("sa-stack", node("strong", "", provider.name), hint(provider.endpoint));
+      const spent = config.modelUsage.filter(s => s.providerId === provider.id)
+        .reduce((sum, item) => sum + item.costUsd, 0);
+      detail.append(hint("今日费用 " + money(spent) + (last
+        ? " · " + requestKinds[last.feature] + " · " + last.model + " · " + localTime(last.at) : "")));
+      services.append(row(detail,
+        !provider.enabled ? status("已停用") : last ? callStatus(last) : status("暂无调用")));
+    }
+    root.append(services);
+  }
+
+  function callStatus(call) {
+    if (!call.ok) return status("请求失败", "sa-bad");
+    return status(call.cached ? "缓存命中" : "请求成功", "sa-good");
+  }
+
+  function usageView(root, config, save) {
+    const { limits } = config;
+    const budget = input("number", limits.dailyBudgetUsd, { min: 0, max: 1000000, step: "any" });
+    const rate = input("number", limits.requestsPerMinute, { min: 1, max: 10000 });
+    const concurrency = input("number", limits.concurrency, { min: 1, max: 256 });
+    const form = node("form", "uc-card sa-card");
+    form.append(title("全站使用限制"),
+      group("sa-fields",
+        field("每日预算（美元）", budget, "填写 0 表示不限制预算。"),
+        field("每分钟请求上限", rate, "一次 AI 总结会产生 2 至 3 次模型请求。"),
+        field("最大并发请求数", concurrency)));
+    bindSubmit(form, "保存使用限制", () => save({ limits: {
+      dailyBudgetUsd: budget.valueAsNumber, requestsPerMinute: rate.valueAsNumber,
+      concurrency: concurrency.valueAsNumber
+    } }));
+    root.append(form);
+
+    const usage = card(title("今日功能用量"), hint("按 UTC 自然日统计。"));
+    for (const item of config.usage) {
+      usage.append(group("sa-usage", row(node("strong", "", requestKinds[item.feature]), valueText(money(item.costUsd))),
+        group("sa-stat-list",
+          hint("请求 " + count(item.requests) + " 次"),
+          hint("成功率 " + percent(item.successes, item.requests)),
+          hint("缓存命中率 " + percent(item.cached, item.requests)),
+          hint("输入 Token " + count(item.inputTokens)),
+          hint("输出 Token " + count(item.outputTokens)),
+          hint("平均耗时 " + (item.requests ? duration(item.avgDurationMs) : "—")),
+          hint("首个 Token " + (item.avgFirstTokenMs != null ? duration(item.avgFirstTokenMs) : "—")))));
+    }
+    if (!config.usage.length) usage.append(hint("今天还没有请求。"));
+    root.append(usage);
+
+    const modelUsage = card(title("今日站点模型用量"));
+    for (const item of config.modelUsage) {
+      modelUsage.append(row(group("sa-stack",
+        node("strong", "", serviceName(config, item.providerId) + " / " + item.model),
+        hint("请求 " + count(item.requests) + " 次 · 成功率 " + percent(item.successes, item.requests)),
+        hint("输入 " + count(item.inputTokens) + " · 输出 " + count(item.outputTokens) + " Token")),
+      valueText(money(item.costUsd))));
+    }
+    if (!config.modelUsage.length) modelUsage.append(hint("今天尚未使用站点模型。"));
+    root.append(modelUsage);
+
+    const filter = select([["", "全部请求"], ...Object.entries(requestKinds)], "");
+    filter.setAttribute("aria-label", "按类型筛选请求");
+    const failures = toggle("仅查看失败", false);
+    const list = group("sa-list");
+    const renderCalls = () => {
+      const calls = config.calls.filter(c => (!filter.value || c.feature === filter.value) &&
+        (!failures.control.checked || !c.ok));
+      list.replaceChildren(...calls.map(c => {
+        const details = group("sa-stack",
+          node("strong", "", requestKinds[c.feature] + " · " + requestLabel(config, c)),
+          hint(localTime(c.at) + " · " + duration(c.durationMs) + " · " + (c.personal ? "用户付费" : money(c.costUsd))),
+          hint("输入 " + count(c.inputTokens) + " · 输出 " + count(c.outputTokens) + " Token"));
+        if (c.errorCode) details.append(hint("错误代码 " + c.errorCode));
+        return row(details, callStatus(c));
+      }));
+      if (!calls.length) list.append(hint("没有符合条件的记录。"));
+    };
+    filter.addEventListener("change", renderCalls);
+    failures.control.addEventListener("change", renderCalls);
+    renderCalls();
+    root.append(card(row(title("最近请求"), actions(filter, failures.el)), hint("显示最近 100 条请求，时间按当前设备的时区显示。"), list));
+  }
+
+  function logView(root, config) {
+    const list = group("sa-list");
+    for (const item of config.logs) {
+      list.append(row(group("sa-stack", node("strong", "", item.action), hint(item.actor + " · 配置版本 " + item.version)),
+        node("time", "uc-muted sa-meta", localTime(item.at))));
+    }
+    if (!config.logs.length) list.append(hint("尚无管理操作记录。"));
+    root.append(card(title("站点配置变更"), hint("显示最近 100 次变更，时间按当前设备的时区显示。"), list));
+  }
+
+  function bindSubmit(form, label, submit, extraButtons = []) {
+    const save = node("button", "uc-button uc-button--primary", label);
+    save.type = "submit";
+    const note = feedback();
+    form.append(note, actions(...extraButtons, save));
+    form.addEventListener("submit", async event => {
+      event.preventDefault();
+      if (save.disabled) return;
+      save.disabled = true;
+      notify(note, "正在保存…");
+      try {
+        await submit();
+      } catch (error) {
+        notify(note, error.message, "error");
+      } finally {
+        save.disabled = false;
+      }
+    });
+  }
+
+  function modelView(root, config, save) {
+    const form = node("form", "uc-card sa-card");
+    const choices = config.providers
+      .filter(provider => provider.enabled && provider.protocol !== "jev")
+      .flatMap(provider => provider.models.map(model => ({
+        providerId: provider.id, label: provider.name + " / " + model, model
+      })));
+    form.append(row(title("全站默认模型"), link("管理模型服务", "admin-providers")),
+      hint("默认模型用于没有个人选择的请求。站点模型选择与个人 API 可分别授权。"));
+    if (!choices.length) form.append(hint("请先添加并启用支持文本生成的模型服务。"));
+    function modelPicker(current, emptyLabel) {
+      const options = choices.map((choice, index) => [String(index), choice.label]);
+      options.unshift(["", emptyLabel]);
+      const index = current ? choices.findIndex(c => c.providerId === current.providerId && c.model === current.model) : -1;
+      return select(options, index < 0 ? "" : String(index));
+    }
+    const controls = {};
+    const overrides = {};
+    for (const [id, label] of Object.entries(features)) {
+      const current = config.features[id];
+      const model = modelPicker(current, "未配置");
+      const selection = toggle("允许选择站点模型", current.allowSelection);
+      const personal = toggle("允许使用个人 API", current.allowPersonal);
+      controls[id] = { model, selection, personal };
+      const rule = group("sa-rule", field(label, model), actions(selection.el, personal.el));
+      rule.setAttribute("role", "group");
+      rule.setAttribute("aria-label", label);
+      if (id === "summary") {
+        const fields = group("sa-fields");
+        for (const [key, viewLabel] of Object.entries(summaryViews)) {
+          const picker = modelPicker(current.views?.[key], "沿用 AI 总结");
+          fields.append(field(viewLabel, picker));
+          overrides[key] = picker;
+        }
+        rule.append(group("sa-overrides", fields,
+          hint("各视图可单独指定默认模型。用户选择 AI 总结模型后，三个视图统一使用用户的选择。")));
+      }
+      if (id === "highlight") {
+        const auxiliary = config.providers.find(p => p.protocol === "jev" && p.enabled);
+        rule.append(row(hint(auxiliary ? "辅助评分 · " + auxiliary.name + " / " + auxiliary.models[0] : "Jev 辅助评分已关闭"),
+          link("管理 Jev", "admin-providers")));
+      }
+      form.append(rule);
+    }
+    bindSubmit(form, "保存全站默认模型", () => {
+      const next = {};
+      for (const [id, control] of Object.entries(controls)) {
+        const choice = choices[control.model.value];
+        next[id] = {
+          providerId: choice?.providerId || "",
+          model: choice?.model || "",
+          allowSelection: control.selection.control.checked,
+          allowPersonal: control.personal.control.checked
+        };
+      }
+      next.summary.views = {};
+      for (const [view, control] of Object.entries(overrides)) {
+        const choice = choices[control.value];
+        if (choice) next.summary.views[view] = { providerId: choice.providerId, model: choice.model };
+      }
+      if (Object.keys(next.summary.views).length && !next.summary.providerId) {
+        throw new Error("请先为 AI 总结选择默认模型。");
+      }
+      return save({ features: next });
+    });
+    root.append(form);
+  }
+
+  function connectionTest(scope, getRequest, request) {
+    const note = feedback();
+    const clear = () => notify(note, "");
+    scope.addEventListener("input", clear);
+    scope.addEventListener("change", clear);
+    const test = button("测试连接", async () => {
+      const body = getRequest();
+      if (!body) return;
+      const controls = scope.querySelectorAll(":is(input, textarea, select, button):enabled");
+      for (const control of controls) control.disabled = true;
+      notify(note, "正在连接…");
+      try {
+        await request("/api/models/test", body);
+        notify(note, body.model + " 连接成功。", "success");
+      } catch (error) {
+        notify(note, error.message, "error");
+      } finally {
+        for (const control of controls) control.disabled = false;
+      }
+    });
+    return { test, note };
+  }
+
+  function serviceEditor(root, config, provider, request, save, cancel) {
+    const form = node("form", "uc-card sa-card");
+    form.autocomplete = "off";
+    const name = input("text", provider?.name || "", { maxLength: 80, pattern: ".*\\S.*" });
+    const baseUrl = input("url", provider?.baseUrl || "", {
+      maxLength: 512, placeholder: "https://…", spellcheck: false, pattern: "https://.+"
+    });
+    const protocol = select(Object.entries(protocols), provider?.protocol || "anthropic");
+    const apiKey = input("password", "", {
+      maxLength: 2048, autocomplete: "new-password", spellcheck: false, pattern: ".*\\S.*",
+      placeholder: provider ? "留空保留当前密钥" : "输入服务商提供的密钥"
+    });
+    const enabled = toggle("启用服务", provider?.enabled ?? true);
+    const models = node("textarea", "sa-control");
+    Object.assign(models, {
+      required: true, rows: 3, value: provider?.models.join("\n") || "", spellcheck: false
+    });
+    const inputPrice = input("number", provider?.inputCostPerMtok ?? 0, { min: 0, max: 1000000, step: "any" });
+    const outputPrice = input("number", provider?.outputCostPerMtok ?? 0, { min: 0, max: 1000000, step: "any" });
+    const timeout = input("number", provider?.timeoutMs ?? 60000, { min: 1000, max: 180000 });
+    const testModel = select([], "");
+    const modelHelp = hint("");
+    const activeScorer = config.providers.find(p => p.protocol === "jev" && p.enabled && p.id !== provider?.id);
+    const getModels = () => [...new Set(models.value.split("\n").map(s => s.trim()).filter(Boolean))];
+    const syncModels = () => {
+      const next = getModels();
+      const previous = testModel.value;
+      models.setCustomValidity(next.length < 1 || next.length > 100 || next.some(m => m.length > 160)
+        ? "请填写 1 至 100 个模型，每个模型名称最多 160 个字符。" : "");
+      testModel.replaceChildren(...next.map(id => new Option(id, id)));
+      if (next.includes(previous)) testModel.value = previous;
+    };
+    const syncKey = () => {
+      apiKey.required = !provider || provider.baseUrl !== baseUrl.value.trim() || provider.protocol !== protocol.value;
+      if (provider) apiKey.placeholder = apiKey.required ? "地址或协议变更后需要重新填写密钥" : "留空保留当前密钥";
+    };
+    models.addEventListener("input", syncModels);
+    baseUrl.addEventListener("input", syncKey);
+    protocol.addEventListener("change", syncKey);
+    syncModels();
+    syncKey();
+    const keyField = field("API Key", apiKey, provider
+      ? "当前密钥 " + provider.keyHint + "。地址或协议变更后需要重新填写密钥。"
+      : "密钥将发送到站点后端保存，请确认服务地址可信。");
+    const { test, note } = connectionTest(form, () => {
+      if (!form.reportValidity()) return null;
+      const model = testModel.value;
+      const timeoutMs = timeout.valueAsNumber;
+      if (protocol.value === "jev") return null;
+      if (apiKey.value.trim()) {
+        return { protocol: protocol.value, baseUrl: baseUrl.value.trim(), apiKey: apiKey.value.trim(), model, timeoutMs };
+      }
+      if (!provider?.models.includes(model)) {
+        notify(note, "请提供密钥，或保存新模型后测试。", "error");
+        return null;
+      }
+      return { providerId: provider.id, model, timeoutMs };
+    }, request);
+    const testArea = group("sa-test", field("测试模型", testModel), test);
+    const testHelp = hint("测试连接会向所选服务发送实际请求，可能产生费用。");
+    function syncProtocol() {
+      const scorer = protocol.value === "jev";
+      modelHelp.textContent = scorer
+        ? "Jev 使用第一行的模型为站点智能高亮候选片段评分。保存后可在服务列表测试连接。"
+        : "每行填写一个完整的模型 ID。";
+      if (scorer && activeScorer) {
+        modelHelp.textContent += "如需启用此服务，请先停用「" + activeScorer.name + "」。";
+      }
+      baseUrl.placeholder = scorer ? "https://api.typesafe.ai" : "https://…";
+      testArea.hidden = scorer;
+      testHelp.hidden = scorer;
+    }
+    protocol.addEventListener("change", syncProtocol);
+    syncProtocol();
+    form.append(row(title(provider ? "编辑模型服务" : "添加模型服务"), enabled.el),
+      group("sa-fields", field("服务名称", name), field("API 协议", protocol)),
+      field("API Base URL", baseUrl), keyField, group("sa-stack", field("模型名称", models), modelHelp),
+      group("sa-fields", field("输入单价", inputPrice), field("输出单价", outputPrice), field("超时时间（毫秒）", timeout)),
+      hint("单价单位为美元 / 百万 Token，填写 0 时对应的预估费用为零。"),
+      testArea, note, testHelp);
+    const id = provider?.id || crypto.randomUUID();
+    bindSubmit(form, "保存模型服务", () => {
+      const updated = {
+        id, name: name.value.trim(), protocol: protocol.value, baseUrl: baseUrl.value.trim(),
+        models: getModels(), enabled: enabled.control.checked,
+        inputCostPerMtok: inputPrice.valueAsNumber, outputCostPerMtok: outputPrice.valueAsNumber,
+        timeoutMs: timeout.valueAsNumber
+      };
+      if (apiKey.value.trim()) updated.apiKey = apiKey.value.trim();
+      if (updated.protocol === "jev" && updated.enabled && activeScorer) {
+        throw new Error("只可启用一个 Jev 评分服务。请先停用「" + activeScorer.name + "」。");
+      }
+      if (provider) {
+        const blocked = assigned(config, provider).filter(rule =>
+          !updated.enabled || updated.protocol === "jev" || !updated.models.includes(rule.model));
+        if (blocked.length) throw new Error("请先在功能配置中更改" + blocked.map(rule => rule.label).join("、") + "的默认模型。");
+      }
+      const providers = provider ? config.providers.map(item => item.id === id ? updated : item)
+        : [...config.providers, updated];
+      return save({ providers });
+    }, [button("取消", cancel)]);
+    root.replaceChildren(form);
+    name.focus();
+  }
+
+  function providersView(root, config, save, request) {
+    const edit = provider => serviceEditor(root, config, provider, request, save, () => {
+      root.replaceChildren();
+      providersView(root, config, save, request);
+      root.querySelector("button").focus();
+    });
+    root.append(row(hint("测试连接将向对应服务发送请求，可能产生费用。"),
+      button("添加模型服务", () => edit(), "uc-button--primary")));
+    if (!config.providers.length) root.append(card(title("尚未添加模型服务"),
+      hint("添加模型服务后，请在功能配置中分配默认模型。")));
+    for (const provider of config.providers) {
+      const usages = assigned(config, provider);
+      const entry = card(row(title(provider.name), status(provider.enabled ? "已启用" : "已停用",
+        provider.enabled ? "sa-good" : "")), group("sa-stack",
+        hint(protocols[provider.protocol] + " · 实际请求地址"), valueText(provider.endpoint),
+        hint("API Base URL " + provider.baseUrl),
+        hint("API Key " + provider.keyHint + " · 超时 " + duration(provider.timeoutMs))),
+        actions(...provider.models.map(model => status(model))),
+        hint("每百万 Token · 输入 " + money(provider.inputCostPerMtok) + " · 输出 " + money(provider.outputCostPerMtok)));
+      entry.setAttribute("role", "group");
+      entry.setAttribute("aria-label", provider.name);
+      if (usages.length) entry.append(row(hint("默认用于 " + usages.map(rule => rule.label).join("、")),
+        link("更改默认模型", "admin-models")));
+      if (provider.protocol === "jev") {
+        entry.append(hint(provider.enabled
+          ? "智能高亮使用 " + provider.models[0] + " 为候选片段评分。"
+          : "启用后可为智能高亮候选片段评分。"));
+      }
+      const commands = actions();
+      const model = select(provider.models.map(id => [id, id]), provider.models[0]);
+      model.setAttribute("aria-label", provider.name + " 测试模型");
+      const { test, note } = connectionTest(entry, () => ({
+        providerId: provider.id, model: model.value, timeoutMs: provider.timeoutMs
+      }), request);
+      if (provider.models.length > 1) commands.append(model);
+      commands.append(test, button("编辑", () => edit(provider)));
+      entry.append(note);
+      if (!usages.length) {
+        const remove = button("移除", async () => {
+          if (!window.confirm("确认从全站移除模型服务「" + provider.name + "」及对应密钥？")) return;
+          remove.disabled = true;
+          try {
+            await save({ providers: config.providers.filter(p => p.id !== provider.id) });
+          } catch (error) {
+            notify(note, error.message, "error");
+          } finally {
+            remove.disabled = false;
+          }
+        }, "uc-button--danger");
+        commands.append(remove);
+      }
+      entry.append(commands);
+      root.append(entry);
+    }
+  }
+
+  const views = {
+    admin: overview,
+    "admin-providers": providersView,
+    "admin-models": modelView,
+    "admin-usage": usageView,
+    "admin-logs": logView
+  };
+
+  async function render(container, route, { auth, store, signal }) {
+    const token = auth.token();
+    if (!token || !auth.isAdmin()) {
+      container.replaceChildren(hint("此页面仅供站点管理员使用。"));
+      return;
+    }
+    const root = group("sa-admin rr-block");
+    const body = group("sa-body");
+    const note = feedback();
+    const refresh = button("刷新数据", () => load());
+    const timestamp = hint("");
+    root.append(row(timestamp, refresh), note, body);
+    container.replaceChildren(root);
+    const current = () => !signal.aborted && root.isConnected && auth.token() === token && auth.isAdmin();
+
+    async function request(path, payload) {
+      if (!current()) throw new Error("请确认登录状态。");
+      const response = await store.request(path,
+        payload ? { token, body: payload, method: "POST" } : { token });
+      if (!current()) throw new Error("页面或登录状态已变更。");
+      if (response.status === 401) {
+        auth.forget();
+        throw new Error("登录已过期，请重新登录。");
+      }
+      if (response.status === 403) {
+        body.replaceChildren();
+        notify(note, "此操作需要管理员权限。", "error");
+        throw new Error(note.textContent);
+      }
+      if (response.status === 409) throw new Error("配置已更新，请刷新数据后重新编辑。");
+      if (!response.ok || !response.body) {
+        throw new Error(response.body?.message || "站点服务暂时不可用，请稍后重试。");
+      }
+      return response.body;
+    }
+
+    const path = "/api/admin/config";
+    function display(config) {
+      const save = async changes => {
+        refresh.disabled = true;
+        body.inert = true;
+        try {
+          const { version, providers, features, limits } = config;
+          const result = await request(path, { version, providers, features, limits, ...changes });
+          display(result);
+          notify(note, "站点配置已保存。", "success");
+          note.scrollIntoView({ block: "nearest" });
+          window.AipmAI.refresh().catch(() => {
+            if (current()) notify(note, "站点配置已保存，个人模型列表更新失败。请刷新页面。", "error");
+          });
+        } finally {
+          body.inert = false;
+          refresh.disabled = false;
+        }
+      };
+      body.replaceChildren();
+      timestamp.textContent = "配置版本 " + config.version + " · 读取于 " + new Date().toLocaleTimeString("zh-CN");
+      views[route](body, config, save, request);
+    }
+    async function load() {
+      refresh.disabled = true;
+      body.inert = true;
+      notify(note, "正在读取站点配置…");
+      try {
+        display(await request(path));
+        notify(note, "");
+      } catch (error) {
+        if (current()) notify(note, error.message, "error");
+      } finally {
+        body.inert = false;
+        refresh.disabled = false;
+      }
+    }
+    await load();
+  }
+
+  window.AipmAdmin = { render };
+})();

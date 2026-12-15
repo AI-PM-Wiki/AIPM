@@ -105,15 +105,8 @@
       !!user() && user().githubId === expectedId;
   }
 
-  /** 管理员登录名与服务端 ADMIN_LOGINS 的默认配置一致，按小写比较。 */
-  var ADMIN_LOGINS = ["huangyincan"];
-
-  /** 前端据此选择智能批注的重新生成操作，请求权限由服务端校验。 */
   function isAdmin() {
-    if (session === null) return false;
-    if (session.admin === true) return true;
-    var login = session.user && session.user.login;
-    return typeof login === "string" && ADMIN_LOGINS.indexOf(login.toLowerCase()) !== -1;
+    return session?.admin === true;
   }
 
   function onChange(cb) {
@@ -163,15 +156,18 @@
    * 启动时调用:先处理回跳(若有),再拉一次 /api/auth/me 校准身份
    * (换设备后本地可能残留一个已失效的 token)。
    */
-  function ready() {
+  function initialize() {
     session = readSession();
+    if (session) session.admin = false;
     return consumeAuthCode()
       .then(function () {
         if (session === null) return null;
         if (mePromise === null) {
+          var expectedToken = session.token;
           mePromise = store
-            .request("/api/auth/me", { token: session.token })
+            .request("/api/auth/me", { token: expectedToken })
             .then(function (res) {
+              if (token() !== expectedToken) return null;
               if (res.status === 401) {
                 forget();
                 return null;
@@ -195,6 +191,21 @@
       });
   }
 
+  var startup = null;
+  function ready() {
+    if (!startup) startup = initialize();
+    return startup.then(user);
+  }
+
+  window.addEventListener("storage", function (event) {
+    if (event.key !== null && event.key !== K_AUTH) return;
+    if ((readSession()?.token || null) === token()) return;
+    session = null;
+    startup = mePromise = null;
+    notify();
+    ready();
+  });
+
   /**
    * 发起登录:先把草稿存好再跳走。`returnTo` 默认回当前页(location.href),
    * 服务端会拿它跟站点来源白名单核对(开放重定向防护)。
@@ -216,7 +227,7 @@
   function logout() {
     var t = token();
     var done = function () {
-      forget();
+      if (token() === t) forget();
     };
     if (t === null) {
       done();
