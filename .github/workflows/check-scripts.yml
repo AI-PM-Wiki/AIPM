@@ -6,6 +6,8 @@ on:
       - main
     paths:
       - .github/workflows/check-scripts.yml
+      - .gitmodules
+      - aipm-server
       - scripts/**
       - hooks/**
       - test/**
@@ -45,9 +47,16 @@ jobs:
       - id: scope
         run: python3 scripts/ci_scope.py >> "$GITHUB_OUTPUT"
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
-        if: steps.scope.outputs.node == 'true'
+        if: steps.scope.outputs.node == 'true' || steps.scope.outputs.backend == 'true'
         with:
-          node-version: '20.20.2'
+          node-version: '24.x'
+      - name: Check unified backend
+        if: steps.scope.outputs.backend == 'true'
+        run: |
+          git submodule update --init --recursive --depth 1 -- aipm-server
+          npm --prefix aipm-server run setup
+          npm --prefix aipm-server run typecheck
+          npm --prefix aipm-server test
       - name: Cache Node.js dependencies
         if: steps.scope.outputs.node == 'true'
         uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5
