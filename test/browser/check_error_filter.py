@@ -13,8 +13,7 @@
   脚本**里(见 `harness.THEME_SCRIPT_PREFIX`)、消息里那个地址确实在别人那里、
   浏览器自己报过它没加载成。少一样就是我们的问题;
 - 出处拿不准(堆栈里没有帧)的,按失败计入;
-- 主题那几份脚本的位置不是猜的:真站点拦掉主题取 mermaid 的那个 CDN,主题的
-  bundle 真的在那里抛出这句话(`ThemeHintOnTheRealSiteCase`)。
+- 主题加载站内 Mermaid 失败时，浏览器报告的脚本错误必须计入站内失败。
 
 顺带把 `assert_no_page_errors` 自己的两条断言钉住:声明的「弄坏的地址」必须与浏览器
 实际报出来的对得上 —— 声明了却没人报,和不声明就报出来,两头都要响。
@@ -59,12 +58,7 @@ FINE_JS = "window.__cdnFine = true;"
 #: 自己抛的那一条在 `ThemeHintOnTheRealSiteCase`。
 THEME_PROBE = THEME_SCRIPT_PREFIX.lstrip("/") + "probe-bundle.js"
 
-#: 主题那句提示说的是**这个**地址:主题取 mermaid 的那个 CDN(见 mkdocs-material 的
-#: components/content/mermaid)。
-MERMAID_CDN = "https://unpkg.com/mermaid@11/dist/mermaid.min.js"
-
-#: 正文里只有一张 mermaid 图的一页 —— 拦掉主题那个 CDN 之后,主题只为这一张图抛
-#: 这句话,页面上的噪声因此最少。
+#: 正文只包含一张 Mermaid 图。
 HINT_PAGE = "/ai/jargon/"
 
 
@@ -322,11 +316,7 @@ class ErrorFilterCase(unittest.TestCase):
 
 
 class ThemeHintOnTheRealSiteCase(unittest.TestCase):
-    """主题那句提示真的出自主题自己的 bundle —— 真站点、真 CDN 拦下来对着看。
-
-    上面那些用例里的抛出位置是照着规则摆出来的;这一条量的是规则里的那个位置
-    确实是主题脚本:`/assets/javascripts/` 那一份真 bundle 取不到 mermaid 的 CDN
-    时,堆栈第一帧就在它上面,这句话才被放行。位置要是猜错了,这里立刻响。"""
+    """在站点构建产物中区分主题脚本的执行位置和加载失败的站内资源。"""
 
     @classmethod
     def setUpClass(cls):
@@ -343,36 +333,35 @@ class ThemeHintOnTheRealSiteCase(unittest.TestCase):
     def test_the_theme_hint_is_thrown_by_the_theme_bundle(self):
         browser = Browser(self.engine, self.site.base, service_workers="block")
         self.addCleanup(browser.close)
-        browser.page.route("**/unpkg.com/**", lambda route: route.abort())
+        browser.page.route("**/_static/js/vendor/mermaid-*/mermaid.min.js", lambda route: route.abort())
         with browser.page.expect_event(
             "pageerror", predicate=lambda error: INVALID_SCRIPT_RE.match(error.message) is not None
         ):
             browser.page.goto(self.site.base + HINT_PAGE, wait_until="domcontentloaded")
         browser.page.wait_for_timeout(2500)
 
-        self.assertTrue(browser.page_errors, "主题没有抛那句提示 —— 前提不成立")
+        path = browser.page.locator('meta[name="mermaid-script"]').get_attribute("content")
+        self.assertRegex(path, r"^/_static/js/vendor/mermaid-[\d.]+/mermaid\.min\.js$")
+        url = self.site.base + path
+        self.assertTrue(browser.page_errors, "主题未报告脚本加载错误")
         for entry in browser.page_errors:
-            self.assertEqual(entry["named_url"], MERMAID_CDN, f"这句话说的不是那个 CDN:{entry}")
+            self.assertEqual(entry["named_url"], url)
             self.assertTrue(
                 browser.is_theme_script(entry["throw_origin"]),
                 f"这句话的抛出位置不在主题自己的脚本里:{entry['throw_origin']}",
             )
         self.assertTrue(
             any(
-                entry["url"] == MERMAID_CDN and entry["text"].startswith(LOAD_FAILURE_PREFIX)
+                entry["url"] == url and entry["text"].startswith(LOAD_FAILURE_PREFIX)
                 for entry in browser.console_errors
             ),
-            "浏览器没有报过那个 CDN 没加载成 —— 前提不成立",
+            "浏览器未报告 Mermaid 加载失败",
         )
 
-        errors, ignored, _ = browser.classify()
-        self.assertEqual(errors, [], f"主题那句提示被当成了我们的失败:{errors}")
-        self.assertEqual(
-            [(entry["origin"], entry["reason"]) for entry in ignored if not browser.is_ambient(entry["origin"])],
-            [(MERMAID_CDN, REASON_THEME_HINT)] * len(browser.page_errors)
-            + [(MERMAID_CDN, REASON_FOREIGN_RESOURCE)],
-            f"挡下来的记录与预期对不上:{ignored}",
-        )
+        errors, ignored, failures = browser.classify()
+        self.assertEqual([item["url"] for item in failures], [url])
+        self.assertEqual(errors, [entry["line"] for entry in browser.page_errors] + [failures[0]["line"]])
+        self.assertFalse([entry for entry in ignored if entry["origin"] == url])
 
 
 if __name__ == "__main__":

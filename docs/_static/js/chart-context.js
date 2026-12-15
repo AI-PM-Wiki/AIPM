@@ -116,7 +116,11 @@
   /** 正文里的图,按文档顺序。渲染中的 mermaid(还是 pre)不算 —— 它马上会变成
      宿主,那时再挂。`div` 限定把 `<pre class="mermaid">` 排除在外。 */
   function chartElements() {
-    return Array.prototype.slice.call(contentRoot().querySelectorAll("div.mermaid, img"));
+    var root = contentRoot();
+    if (root.querySelector("[data-aipm-account]")) return [];
+    return Array.from(root.querySelectorAll("div.mermaid, img")).filter(function (el) {
+      return !el.closest("[data-aipm-no-chart], .aipm-anno__avatar, .aipm-anno__account");
+    });
   }
 
   /** 第几张图(从 1 数起,与用户数下来的一致)。取不到内容时那句说明靠它指向

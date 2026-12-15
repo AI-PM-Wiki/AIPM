@@ -1,6 +1,6 @@
 """同源旧 SW 缓存升级后的手写公开批注确认与关键资源故障。
 
-运行时批注服务子模块使用主仓库记录的提交。
+运行时统一后端子模块使用主仓库记录的提交。
 """
 import base64
 import hashlib
@@ -24,9 +24,10 @@ from service_ports import configured_port
 
 OLD_REF = "b53084cdb700f513a4767065251036254f370105"
 BASE_REF = "2e44ae006abf906fa455bd94ddfbd5f99dcfe0d8"
-SERVICE_REF = subprocess.check_output(["git", "rev-parse", "HEAD:annotation-server"], cwd=ROOT, text=True).strip()
 LEGACY_ANNO_ORIGIN = "http://127.0.0.1:" + os.environ.get("AIPM_TEST_LEGACY_ANNOTATION_PORT", "8788")
 PAGE = "/ai/rag/"
+INTERACTIVE = os.environ.get("AIPM_TEST_GITHUB_INTERACTIVE") == "1"
+AUTH_HOSTS = {"127.0.0.1", "github.com", "api.github.com", "github.githubassets.com", "avatars.githubusercontent.com"}
 
 
 class SiteHandler(http.server.SimpleHTTPRequestHandler):
@@ -53,7 +54,7 @@ class SiteHandler(http.server.SimpleHTTPRequestHandler):
         if self.server.fail_auth and urlsplit(self.path).path == "/_static/js/annotation-auth.js":
             self.send_error(503, "annotation auth unavailable")
             return
-        self.server.requests.append({"path": self.path, "stage": self.server.stage})
+        self.server.requests.append({"path": urlsplit(self.path).path, "stage": self.server.stage})
         super().do_GET()
 
     def end_headers(self):
@@ -69,9 +70,11 @@ class AnnotationCacheConsent(unittest.TestCase):
         if missing:
             raise RuntimeError("authorized GitHub OAuth configuration missing: " + ", ".join(missing))
         cls.github_id = os.environ["AIPM_REAL_GITHUB_ID"]
+        pinned = subprocess.check_output(["git", "rev-parse", "HEAD:aipm-server"], cwd=ROOT, text=True).strip()
         service_ref = subprocess.check_output(
-            ["git", "rev-parse", "HEAD"], cwd=ROOT / "annotation-server", text=True).strip()
-        assert service_ref == SERVICE_REF, f"annotation service revision: {service_ref}"
+            ["git", "rev-parse", "HEAD"], cwd=ROOT / "aipm-server", text=True).strip()
+        if service_ref != pinned:
+            raise AssertionError(f"aipm-server commit {service_ref} != {pinned}")
         evidence = WORK / "annotation-cache-consent"
         evidence.mkdir(parents=True, exist_ok=True)
         cls.work = Path(tempfile.mkdtemp(prefix="run-", dir=evidence))
@@ -107,7 +110,7 @@ class AnnotationCacheConsent(unittest.TestCase):
                    SEARCH_INDEX_URL=cls.base + "/search/search_index.json", TMPDIR=str(cls.work))
         cls.service_log = (cls.work / "service.log").open("w")
         cls.addClassCleanup(cls.service_log.close)
-        cls.service = subprocess.Popen(["node", "dist/server.js"], cwd=ROOT / "annotation-server",
+        cls.service = subprocess.Popen(["node", str(ROOT / "aipm-server" / "main.ts")], cwd=cls.work,
                                        env=env, stdout=cls.service_log, stderr=subprocess.STDOUT)
         cls.addClassCleanup(cls.service.wait, timeout=15)
         cls.addClassCleanup(cls.service.terminate)
@@ -123,6 +126,12 @@ class AnnotationCacheConsent(unittest.TestCase):
             raise AssertionError("annotation service unavailable")
         cls.pw = sync_playwright().start()
         cls.addClassCleanup(cls.pw.stop)
+
+    def browser_context(self, browser):
+        context = browser.new_context()
+        config = json.dumps({"annotation": self.backend})
+        context.add_init_script(f"if (location.origin === {json.dumps(self.base)}) window.__aipmLocalApi = {config};")
+        return context
 
     def snapshot(self, page, entries, stage):
         browser = page.evaluate("""async () => {
@@ -169,6 +178,7 @@ class AnnotationCacheConsent(unittest.TestCase):
         return result
 
     def assert_oauth_identity(self, page, responses, stage):
+        page.wait_for_function("() => !!window.__aipmAnnoAuth?.user()", timeout=300000 if INTERACTIVE else 30000)
         exchanges = [response for response in responses
                      if response.request.method == "POST" and
                      urlsplit(response.url).path == "/api/auth/session" and response.status == 200]
@@ -195,14 +205,14 @@ class AnnotationCacheConsent(unittest.TestCase):
         }, ensure_ascii=False, indent=2), encoding="utf-8")
 
     def test_old_sw_and_cached_scripts_require_fresh_confirmation(self):
-        browser = self.pw.chromium.launch()
+        browser = self.pw.chromium.launch(headless=not INTERACTIVE)
         try:
             for label, target, fail_auth in (("baseline", self.baseline, False),
                                              ("failure", self.candidate, True),
                                              ("candidate", self.candidate, False)):
-                context = browser.new_context()
+                context = self.browser_context(browser)
                 context.route("**/*", lambda route: route.continue_() if
-                              urlsplit(route.request.url).hostname in {"127.0.0.1", "github.com", "api.github.com"} else route.abort())
+                              urlsplit(route.request.url).hostname in AUTH_HOSTS else route.abort())
                 context.route(LEGACY_ANNO_ORIGIN + "/**", lambda route:
                               route.continue_(url=self.backend + urlsplit(route.request.url).path +
                                               ("?" + urlsplit(route.request.url).query
@@ -210,10 +220,10 @@ class AnnotationCacheConsent(unittest.TestCase):
                 page = context.new_page()
                 entries = {"requests": [], "responses": [], "statuses": []}
                 page.on("request", lambda req: entries["requests"].append({"method": req.method,
-                        "url": req.url, "postData": req.post_data}))
+                        "url": urlsplit(req.url).path}))
                 page.on("response", lambda res: (entries["responses"].append(res),
                         entries["statuses"].append({"method": res.request.method,
-                                                     "url": res.url, "status": res.status})))
+                                                     "url": urlsplit(res.url).path, "status": res.status})))
                 self.site.root = self.old
                 self.site.stage = "old"
                 self.site.fail_auth = False
@@ -241,7 +251,7 @@ class AnnotationCacheConsent(unittest.TestCase):
                 page.reload(wait_until="domcontentloaded")
                 if fail_auth:
                     page.wait_for_function("() => document.readyState === 'complete'")
-                    self.assertEqual(page.locator(".aipm-anno__newbtn").count(), 0)
+                    self.assertEqual(page.locator(".aipm-anno-entry, .aipm-anno__publish").count(), 0)
                     failed = self.snapshot(page, entries, "failure-upgrade")
                     self.assertEqual(failed["annotationCount"], old["annotationCount"])
                     self.assertEqual(failed["operationCount"], old["operationCount"])
@@ -253,31 +263,36 @@ class AnnotationCacheConsent(unittest.TestCase):
                 page.get_by_role("button", name="打开批注面板").click()
                 if page.locator(".aipm-anno__title").inner_text().strip() == "批注":
                     page.locator(".aipm-anno__title").click()
-                page.wait_for_selector(".aipm-anno__newbtn")
-                page.locator(".aipm-anno__newbtn").click()
+                if label == "baseline":
+                    page.locator(".aipm-anno__newbtn").click()
+                else:
+                    page.locator(".aipm-anno__publish textarea").click()
                 page.locator(".aipm-anno__input--comment").fill("升级缓存对照：请求体核查样本")
                 page.locator(".aipm-anno__visbtn").click()
                 page.locator('.aipm-anno__vislist [data-vis="public"]').click()
-                page.wait_for_function("() => !!window.__aipmAnnoAuth?.user()")
+                if label == "candidate":
+                    page.get_by_role("button", name="登录后发布", exact=True).click()
                 self.assert_oauth_identity(page, entries["responses"], label)
                 if label == "candidate":
                     page.wait_for_selector(".aipm-anno__login-consent")
                 current = self.snapshot(page, entries, label + "-unconfirmed")
                 self.assertEqual(current["resources"][0]["sha256"], hashlib.sha256(
                     (target / "ai" / "rag" / "index.html").read_bytes()).hexdigest())
-                script_versions = {parse_qs(urlsplit(src).query).get("v", [None])[0]
-                                   for src in current["browser"]["scripts"]}
-                self.assertEqual(len(script_versions), 1)
+                self.assertTrue(current["browser"]["scripts"])
                 for resource in current["resources"][1:]:
                     filename = urlsplit(resource["url"]).path.rsplit("/", 1)[-1]
                     source = self.old if label == "baseline" else self.candidate
                     expected = hashlib.sha256((source / "_static" / "js" / filename).read_bytes()).hexdigest()
                     self.assertEqual(resource["sha256"], expected)
                     self.assertTrue(resource["fromServiceWorker"])
+                    version = parse_qs(urlsplit(resource["url"]).query).get("v")
                     if label == "candidate":
+                        self.assertEqual(version, [expected[:8]])
                         self.assertEqual(resource["firstExecutionSha256"], expected)
                         self.assertEqual(resource["integrity"],
                                          "sha256-" + base64.b64encode(bytes.fromhex(expected)).decode())
+                    else:
+                        self.assertEqual(version, ["37"])
                 writes = [r for r in current["requests"] if r["method"] == "POST" and
                           r["url"].endswith("/api/annotations")]
                 self.assertEqual(len(writes), 1 if label == "baseline" else 0)
@@ -304,13 +319,13 @@ class AnnotationCacheConsent(unittest.TestCase):
 
 
     def test_mixed_panel_bytes_are_rejected_before_execution(self):
-        browser = self.pw.chromium.launch()
+        browser = self.pw.chromium.launch(headless=not INTERACTIVE)
         old_panel = (self.old / "_static/js/annotation.js").read_bytes()
         try:
             for label, target in (("frozen", self.frozen), ("protected", self.candidate)):
-                context = browser.new_context()
+                context = self.browser_context(browser)
                 context.route("**/*", lambda route: route.continue_() if
-                              urlsplit(route.request.url).hostname in {"127.0.0.1", "github.com", "api.github.com"} else route.abort())
+                              urlsplit(route.request.url).hostname in AUTH_HOSTS else route.abort())
                 context.route(LEGACY_ANNO_ORIGIN + "/**", lambda route:
                               route.continue_(url=self.backend + urlsplit(route.request.url).path +
                                               ("?" + urlsplit(route.request.url).query
@@ -339,7 +354,6 @@ class AnnotationCacheConsent(unittest.TestCase):
                 page.locator(".aipm-anno__input--comment").fill("混合版本复现：旧面板字节")
                 page.locator(".aipm-anno__visbtn").click()
                 page.locator('.aipm-anno__vislist [data-vis="public"]').click()
-                page.wait_for_function("() => !!window.__aipmAnnoAuth?.user()")
                 self.assert_oauth_identity(page, oauth_responses, "mixed-" + label)
                 page.wait_for_function("() => !!window.__aipmAnnoStore?.peekDraft()?.identity")
                 draft = page.evaluate("window.__aipmAnnoStore.peekDraft()")
@@ -371,7 +385,7 @@ class AnnotationCacheConsent(unittest.TestCase):
                           "controller": page.evaluate("navigator.serviceWorker.controller?.scriptURL"),
                           "cacheKeys": page.evaluate("""async () => (await (await caches.open('aipm-static-v2')).keys()).map(key => key.url)""")}
                 if label == "protected":
-                    self.assertEqual(page.locator(".aipm-anno__newbtn").count(), 0)
+                    self.assertEqual(page.locator(".aipm-anno-entry, .aipm-anno__publish").count(), 0)
                     self.assertTrue(page.get_by_role("alert").filter(has_text="完整性校验").is_visible())
                 writes = [request for request in requests if request.method == "POST" and
                           urlsplit(request.url).path == "/api/annotations"]
@@ -404,7 +418,7 @@ class AnnotationCacheConsent(unittest.TestCase):
         payload = b"export const unexpected = true;\n"
         try:
             for name in modules:
-                context = browser.new_context()
+                context = self.browser_context(browser)
                 context.route("**/*", lambda route: route.continue_() if
                               urlsplit(route.request.url).hostname in {"127.0.0.1", "github.com", "api.github.com"} else route.abort())
                 path = "/_static/js/" + name
@@ -459,7 +473,7 @@ class AnnotationCacheConsent(unittest.TestCase):
                 self.assertFalse(record["annotationPosts"])
                 context.close()
             self.site.faults = {}
-            context = browser.new_context()
+            context = self.browser_context(browser)
             context.route("**/*", lambda route: route.continue_() if
                           urlsplit(route.request.url).hostname in {"127.0.0.1", "github.com", "api.github.com"} else route.abort())
             page = context.new_page()
@@ -485,7 +499,7 @@ class AnnotationCacheConsent(unittest.TestCase):
             for name in paths:
                 for label, payload in (("missing", None),
                                        ("mixed", (self.old / "_static/js" / name).read_bytes())):
-                    context = browser.new_context()
+                    context = self.browser_context(browser)
                     context.route("**/*", lambda route: route.continue_() if
                                   urlsplit(route.request.url).hostname in {"127.0.0.1", "github.com", "api.github.com"} else route.abort())
                     context.route(LEGACY_ANNO_ORIGIN + "/**", lambda route:
@@ -521,7 +535,7 @@ class AnnotationCacheConsent(unittest.TestCase):
                               "posts": [request.post_data for request in requests if request.method == "POST" and
                                         urlsplit(request.url).path == "/api/annotations"],
                               "banner": page.get_by_role("alert").inner_text(),
-                              "panelButtons": page.locator(".aipm-anno__newbtn").count()}
+                              "panelButtons": page.locator(".aipm-anno-entry, .aipm-anno__publish").count()}
                     (self.work / f"classic-{label}-{name}.json").write_text(
                         json.dumps(record, ensure_ascii=False, indent=2))
                     self.assertTrue(record["serverRequests"], record)
@@ -540,7 +554,7 @@ class AnnotationCacheConsent(unittest.TestCase):
                    "annotation-confirm-view.js")
         try:
             for name in modules:
-                context = browser.new_context()
+                context = self.browser_context(browser)
                 context.route("**/*", lambda route: route.continue_() if
                               urlsplit(route.request.url).hostname in {"127.0.0.1", "github.com", "api.github.com"} else route.abort())
                 path = "/_static/js/" + name

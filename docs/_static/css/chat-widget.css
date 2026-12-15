@@ -781,38 +781,63 @@ html.aipm-chat-mode--sheet .aipm-chat__empty {
   50%      { opacity: 1; }
 }
 
-/* 来源链接 chips(气泡下方) */
+/* 回答中的原文链接与检索清单分别展示。 */
 .aipm-chat__sources {
-  display: flex;
-  flex-wrap: wrap;
-  gap: .35rem;
-  margin-top: .5rem;
+  margin-top: .35rem;
+  color: var(--md-default-fg-color--light);
+  font-size: .68rem;
 }
-.aipm-chat__chip {
-  display: inline-flex;
-  align-items: center;
-  max-width: 100%;
-  padding: .18rem .55rem;
-  font-size: .75rem;
-  border-radius: 999px;
+.aipm-chat__sources summary {
+  padding: .3rem 0;
+  cursor: pointer;
+  user-select: none;
+}
+.aipm-chat__sources summary:hover,
+.aipm-chat__sources summary:focus-visible {
+  color: var(--md-accent-fg-color);
+}
+.aipm-chat__sources > details > div {
+  max-height: min(14rem, 34dvh);
+  overflow: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  border-left: 2px solid var(--md-default-fg-color--lightest);
+  padding-inline: .5rem .2rem;
+  margin-bottom: .4rem;
+}
+.aipm-chat__sources strong {
+  display: block;
+  padding: .25rem 0;
+  font-size: .62rem;
+  font-weight: 500;
+}
+.aipm-chat__sources a {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  padding-block: .3rem;
   color: var(--md-typeset-a-color);
-  background: var(--md-accent-fg-color--transparent);
-  border: 1px solid var(--md-accent-fg-color--transparent);
-  text-decoration: none;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  transition: border-color .12s ease;
+  line-height: 1.45;
 }
-.aipm-chat__chip:hover {
-  border-color: var(--md-accent-fg-color);
+.aipm-chat__sources small {
+  font-size: .62rem;
+  color: var(--md-default-fg-color--light);
+}
+.aipm-chat__sources a span {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+}
+.aipm-chat__sources a:hover span {
+  text-decoration: underline;
 }
 
 /* done 一行的用量 */
 .aipm-chat__meta {
   margin-top: .4rem;
   font-size: .6875rem;
-  color: var(--md-default-fg-color--lighter);
+  color: var(--md-default-fg-color--light);
+  overflow-wrap: anywhere;
 }
 
 /* AI 回答气泡下方常驻操作行:复制 / 重新生成(不随 hover 显隐) */
@@ -940,7 +965,7 @@ html.aipm-chat-mode--sheet .aipm-chat__empty {
 .aipm-chat__composer {
   flex: none;
   display: flex;
-  flex-direction: column;
+  flex-wrap: wrap;
   margin: .5rem .75rem .8rem;
   border: 1px solid var(--md-default-fg-color--lightest);
   border-radius: .9rem;
@@ -964,6 +989,7 @@ html.aipm-chat-mode--sheet .aipm-chat__composer {
 
 /* 待发送附件 chips(可移除,内嵌卡片顶部) */
 .aipm-chat__attachbar {
+  width: 100%;
   display: flex;
   flex-wrap: wrap;
   gap: .35rem;
@@ -976,6 +1002,7 @@ html.aipm-chat-mode--sheet .aipm-chat__composer {
    与附件 chips 同一套几何,差别在它装的是**正在读的内容**而不是待发的文件 ——
    左边那格写清来源(选中文字 / 批注 · 公开),右边那格是被引的原文。 */
 .aipm-chat__ctxbar {
+  width: 100%;
   display: flex;
   flex-wrap: wrap;
   gap: .25rem;
@@ -1147,8 +1174,85 @@ html.aipm-chat-mode--sheet .aipm-chat__composer {
   color: var(--md-default-fg-color--lighter);
 }
 
-/* 卡片底部图标行:左回形针、右圆形发送 */
+.aipm-chat__options {
+  display: flex;
+  align-items: center;
+  gap: .24rem;
+  min-width: 0;
+  flex: 1 1 0;
+  padding: .25rem 0 .55rem .5rem;
+}
+.aipm-chat__model {
+  min-width: 0;
+  max-width: 100%;
+}
+.aipm-chat__model select {
+  width: 100%;
+  min-width: 0;
+  text-overflow: ellipsis;
+}
+.aipm-chat__web {
+  position: relative;
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  color: var(--md-default-fg-color--light);
+  border-radius: .45rem;
+}
+.aipm-chat__web select {
+  appearance: none;
+  margin: 0;
+  border: 0;
+  border-radius: inherit;
+  padding: 0 .9rem 0 1.25rem;
+  height: 1.7rem;
+  cursor: pointer;
+  font: inherit;
+  font-size: .65rem;
+  color: inherit;
+  background: transparent;
+}
+.aipm-chat__web select option {
+  background: var(--md-default-bg-color);
+  color: var(--md-default-fg-color);
+}
+.aipm-chat__web svg {
+  position: absolute;
+  left: .26rem;
+  width: .82rem;
+  height: .82rem;
+  stroke: currentColor;
+  stroke-width: 1.75;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  fill: none;
+  pointer-events: none;
+}
+.aipm-chat__web svg:last-child {
+  left: auto;
+  right: .15rem;
+  width: .65rem;
+}
+.aipm-chat__web:hover,
+.aipm-chat__web[data-mode="always"] {
+  color: var(--md-accent-fg-color);
+  background: var(--md-accent-fg-color--transparent);
+}
+.aipm-chat__web select:focus-visible {
+  outline: 2px solid var(--md-accent-fg-color);
+  outline-offset: 1px;
+}
+html.aipm-chat-mode--sheet .aipm-chat[data-snap="peek"] .aipm-chat__options,
+html.aipm-chat-mode--sheet .aipm-chat[data-snap="half"] .aipm-chat__options,
+html.aipm-chat-mode--sheet .aipm-chat.is-peek-measure .aipm-chat__options {
+  order: -1;
+  flex-basis: 100%;
+  padding: 0 .4rem;
+}
+
 .aipm-chat__inputrow {
+  flex: none;
+  gap: .1rem;
   display: flex;
   align-items: center;
   justify-content: space-between;

@@ -5,7 +5,7 @@ import unittest
 
 from playwright.sync_api import sync_playwright
 
-from check_agent_annotation import PAGE, TOOL, _Stack, _js
+from check_agent_annotation import PAGE, TOOL, VISIBILITY_LABEL, _Stack, _js, select_article_quote
 from harness import Browser, assert_no_page_errors
 
 
@@ -32,7 +32,7 @@ class AgentConfirmationAcceptance(unittest.TestCase):
         )
         self.page.reload(wait_until="domcontentloaded")
         self.page.wait_for_function(
-            "() => window.__aipmIntegrityReady === true || window.__aipmIntegrityFailed === true",
+            "() => (window.__aipmIntegrityReady === true && !!window.__aipmChat) || window.__aipmIntegrityFailed === true",
             timeout=10000,
         )
         state = self.page.evaluate("""() => ({ ready: window.__aipmIntegrityReady,
@@ -46,48 +46,40 @@ class AgentConfirmationAcceptance(unittest.TestCase):
         self.page.wait_for_selector(".aipm-chat__input", state="visible")
 
     def propose(self, visibility: str, body: str, paragraph_index: int = 0) -> None:
-        anchor = self.page.evaluate(
-            """(paragraphIndex) => {
-                const p = document.querySelectorAll('.md-content__inner p')[paragraphIndex];
-                if (!p) throw new Error("missing paragraph index " + paragraphIndex);
-                const walker = document.createTreeWalker(p, NodeFilter.SHOW_TEXT);
-                let node;
-                while ((node = walker.nextNode()) && node.textContent.trim().length === 0) {}
-                if (!node) throw new Error("paragraph has no selectable text at index " + paragraphIndex);
-                const text = node.textContent;
-                const start = 4;
-                const end = Math.min(text.length, start + 18);
-                const range = document.createRange();
-                range.setStart(node, start);
-                range.setEnd(node, end);
-                const selection = window.getSelection();
-                selection.removeAllRanges();
-                selection.addRange(range);
-                document.dispatchEvent(new Event('selectionchange'));
-                return { quote: text.slice(start, end), prefix: text.slice(Math.max(0, start - 8), start),
-                    suffix: text.slice(end, end + 8) };
-            }""",
-            paragraph_index,
-        )
+        anchor = select_article_quote(self.page, paragraph_index)
         self.page.click(".aipm-anno__tb-ask")
         self.page.wait_for_selector(".aipm-chat__ctx-chip", state="visible")
         self.stack.model.set_script([
             {"tools": [{"name": TOOL, "input": {**anchor, "visibility": visibility, "body": body}}]},
             {"text": "请在确认卡片核对这条建议。"},
         ])
-        self.page.fill(".aipm-chat__input", "请结合所选内容提出一条批注建议。" + self.stack.model.instruction)
+        self.page.fill(".aipm-chat__input", "请对选区提出一条批注建议，严格使用指定的引文和可见范围。" +
+                       self.stack.model.instruction)
         self.stack.model.instruction = ""
         self.page.click(".aipm-chat__send")
         self.page.wait_for_function(
             "() => !document.querySelector('.aipm-chat__send').classList.contains('is-stop')"
         )
-        self.page.locator(".aipm-chat__proposal").last.wait_for(state="visible")
+        card = self.page.locator(".aipm-chat__proposal").last
+        card.wait_for(state="visible")
+        self.assertEqual(self.browser.chat_bodies[-1]["context"][0]["quote"], anchor["quote"])
+        target = card.frame_locator('iframe[title="批注预览"]').locator("#target")
+        target.wait_for(state="visible")
+        self.assertEqual(target.text_content(), anchor["quote"])
+        self.expected_quote = anchor["quote"]
+        choices = card.get_by_role("combobox", name="批注可见范围")
+        choices.select_option(visibility)
+        self.assertEqual(choices.input_value(), visibility)
 
     def open_confirmation(self):
         card = self.page.locator(".aipm-chat__proposal").last
+        selected = card.get_by_role("combobox", name="批注可见范围").input_value()
         card.get_by_role("button", name="采纳", exact=True).click()
         frame = card.frame_locator('iframe[title="受保护内容"]')
         frame.locator("#agree").wait_for(state="visible")
+        frame.locator("#target").wait_for(state="visible")
+        self.assertEqual(frame.locator("#target").text_content(), self.expected_quote)
+        self.assertEqual(frame.locator("#visibility").inner_text(), VISIBILITY_LABEL[selected])
         return frame
 
     def accepted(self, frame, visibility: str) -> None:
@@ -102,8 +94,7 @@ class AgentConfirmationAcceptance(unittest.TestCase):
                 if r["method"] == "POST" and r["path"] == "/api/annotation-permits"]
 
     def assert_clean_page(self):
-        assert_no_page_errors(self, self.browser,
-                              expected_load_failures=(self.stack.api.base + "/api/highlight/suggest",))
+        assert_no_page_errors(self, self.browser)
 
     def test_local_confirmation_stays_on_device(self):
         self.propose("local", "只保存在本机的建议")
@@ -178,6 +169,7 @@ class AgentConfirmationAcceptance(unittest.TestCase):
                 self.assertTrue(writes[0]["permit"])
                 self.assertEqual(writes[0]["status"], 201)
                 self.assertEqual(writes[0]["body"]["visibility"], visibility)
+                self.assertEqual(writes[0]["body"]["target"]["selectors"][0]["exact"], self.expected_quote)
                 self.assertEqual(permits[0]["body"], writes[0]["body"])
         self.assert_clean_page()
 

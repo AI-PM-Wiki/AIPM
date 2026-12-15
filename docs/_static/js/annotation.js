@@ -30,13 +30,9 @@
     —— 不写 MutationObserver 重建逻辑;
   - 锚定按 W3C Web Annotation 存三类 selector(TextQuote / TextPosition / Range),
     定位失败时在卡片上显示「未定位」;
-  - 列表每次 render 整体重建,所以**编辑器由 render 现场产出**,它落在列表里该在
-    的位置上,而不是钉在面板底部 —— 写的时候看到的排版就是发出去之后的排版;
-  - 两套卡片,两套编辑器:批注锚在正文某一段上,所以它有引文、色点、画法,空正文
-    就等于「只划线不写字」;**评论不锚正文**,所以卡片是另一套(头像 + GitHub 登录 ID +
-    发布时间),新评论的编辑卡就长在「写一条评论」那颗按钮的位置上,正文不能为空。
-    回复框、回复区、底部操作链三者两套卡片共用 —— 那几件事两边长得一样;
-  - 更多菜单提供回复、编辑和删除，删除需要再次确认。
+  - 发表整页评论的输入框位于列表上方，排序时保留光标和草稿。
+  - 划词批注、编辑和回复在列表中就地展开。批注可以只划线，评论和回复必须包含正文。
+  - 评论正文下方提供点赞和回复。编辑及删除位于更多菜单，删除需要再次确认。
   - 未登录能做的:读公开批注、写「仅本机」批注、用智能高亮。
   - 助手的建议经独立确认控制器处理,本文件只处理批注面板手写操作。
 */
@@ -46,7 +42,7 @@
   var store = window.__aipmAnnoStore;
   var auth = window.__aipmAnnoAuth;
   var panels = window.__aipmPanels;
-  if (store?.assetVersion !== 46 || auth?.assetVersion !== 46) {
+  if (store?.assetVersion !== 47 || auth?.assetVersion !== 47) {
     throw new Error('annotation asset version mismatch');
   }
 
@@ -66,13 +62,9 @@
   var SWIPE_V = 0.45;
   var CLOSE_RATIO = 0.6;
   var SHEET_MIN_H = 56;
-  /** 服务端每请求块数上限(与 HIGHLIGHT_MAX_BLOCKS 对齐);超出部分不下发。
-      取值:2026-09 实测全站 601 页,最长的一页 654 块,按两倍留冗余。 */
+  /** 每批请求的传输限制。长文分批发送。 */
   var MAX_BLOCKS = 1308;
-  /** 单块送去判分的字符上限:过长会把预算花在一条上,截断即可(锚定仍用整块)。 */
-  var MAX_BLOCK_CHARS = 1000;
-  /** 送去判分的总字符闸,与服务端 HIGHLIGHT_MAX_CHARS(60000)对齐并留余量。
-      没有它,块数上限一抬,字符密的页面就会撞服务端 400 too_many_chars。 */
+  var MAX_BLOCK_CHARS = 8000;
   var MAX_BLOCK_TOTAL_CHARS = 55000;
   var BLOCK_SELECTOR = "p, li, blockquote, td, th, dd, dt";
   var sentences = new Intl.Segmenter("zh", { granularity: "sentence" });
@@ -311,7 +303,7 @@
   }
 
   /** 在给定范围内按 quote 找最贴合的一段(prefix/suffix 命中优先)。 */
-  function findByQuote(nodes, quote) {
+  function findByQuote(nodes, quote, unique) {
     var full = nodes
       .map(function (n) {
         return n.nodeValue;
@@ -322,6 +314,7 @@
     var from = 0;
     var best = -1;
     var bestScore = -1;
+    var ambiguous = false;
     while (true) {
       var at = full.indexOf(exact, from);
       if (at === -1) break;
@@ -331,11 +324,14 @@
       if (score > bestScore) {
         bestScore = score;
         best = at;
+        ambiguous = false;
+      } else if (score === bestScore) {
+        ambiguous = true;
       }
-      if (bestScore === 4) break;
+      if (!unique && bestScore === 4) break;
       from = at + 1;
     }
-    if (best === -1) return null;
+    if (best === -1 || (unique && ambiguous)) return null;
     return rangeFromOffsets(nodes, best, best + exact.length);
   }
 
@@ -548,16 +544,26 @@
       return '<option value="' + v.id + '">' + v.label + '</option>';
     }).join("") +
     '</select>' + ICON.chevron + '</label>' +
+    '<span class="aipm-anno__smart-tools">' +
     '<button type="button" class="aipm-anno__group-smart">' + ICON.spark + '智能批注</button>' +
+    '<button type="button" class="aipm-anno__smart-options" title="智能高亮设置" aria-label="智能高亮设置" ' +
+    'aria-expanded="false" aria-controls="aipm-highlight-settings">' +
+    '<svg viewBox="0 0 20 20" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round">' +
+    '<path d="M3 6h6m4 0h4M3 14h2m4 0h8"/><circle cx="11" cy="6" r="2"/><circle cx="7" cy="14" r="2"/></svg>' +
+    '</button></span>' +
     '<button type="button" class="aipm-anno__all-passages" hidden>查看全篇</button>' +
     '</div>' +
-    '<div class="aipm-anno__acct" hidden>' +
+    '<div id="aipm-highlight-settings" role="group" aria-label="智能高亮设置" hidden></div>' +
+    '<nav id="aipm-account-menu" class="aipm-anno__acct rr-block" aria-label="账号菜单" hidden>' +
     '<span class="aipm-anno__acct-name"></span>' +
+    '<a href="/account/#profile">用户中心</a>' +
+    '<a href="/account/#history">阅读记录</a>' +
+    '<a href="/account/#saved">我的收藏</a>' +
+    '<a href="/account/#ai">AI 设置</a>' +
+    '<a href="/account/#admin" hidden>站点管理</a>' +
     '<button type="button" class="aipm-anno__logout">退出登录</button>' +
-    "</div>" +
+    "</nav>" +
     '<div class="aipm-anno__smartbar" hidden></div>' +
-    /* 列表是面板里唯一的滚动区,编辑卡也长在里面 —— 新建/编辑/回复三种编辑器都由
-       render() 按当前状态现场产出,不再有固定在底部的编辑条。 */
     '<div class="aipm-anno__list" role="log" aria-live="polite"></div>';
   document.body.appendChild(panel);
 
@@ -602,8 +608,9 @@
     }, 2400);
   }
 
-  /* 只留静态外壳上的引用。编辑卡的节点每次 render 现建现取,不进这张表 ——
-     它们随列表一起被重建,存下来必然过期。 */
+  var commentBox = null;
+  var editorDraft = null;
+  var editorPage = null;
   var els = {
     panel: panel,
     scrim: scrim,
@@ -616,15 +623,33 @@
     filters: panel.querySelector(".aipm-anno__filters"),
     filter: panel.querySelector(".aipm-anno__filter select"),
     smart: panel.querySelector(".aipm-anno__group-smart"),
+    smartOptions: panel.querySelector(".aipm-anno__smart-options"),
+    smartSettings: panel.querySelector("#aipm-highlight-settings"),
     allPassages: panel.querySelector(".aipm-anno__all-passages"),
     account: panel.querySelector(".aipm-anno__account"),
     acct: panel.querySelector(".aipm-anno__acct"),
     acctName: panel.querySelector(".aipm-anno__acct-name"),
+    siteAdmin: panel.querySelector('a[href="/account/#admin"]'),
     close: panel.querySelector(".aipm-anno__close"),
     smartbar: panel.querySelector(".aipm-anno__smartbar"),
     list: panel.querySelector(".aipm-anno__list"),
     logout: panel.querySelector(".aipm-anno__logout")
   };
+  window.AipmAI.mountHighlight(els.smartSettings);
+  function showSmartSettings(open) {
+    els.smartSettings.hidden = !open;
+    els.smartOptions.setAttribute("aria-expanded", String(open));
+  }
+  els.smartOptions.addEventListener("click", function () {
+    showSmartSettings(els.smartSettings.hidden);
+    if (!els.smartSettings.hidden && mode === "sheet" && snap === "peek") setSnap("expanded", false);
+  });
+  els.smartSettings.addEventListener("keydown", function (event) {
+    if (event.key !== "Escape") return;
+    event.stopPropagation();
+    showSmartSettings(false);
+    els.smartOptions.focus();
+  });
   /* 通知条右端那颗「关掉它」。它**不进 panel.innerHTML** —— 通知的正文是用
      textContent 整段重写的,写在壳子里的节点下一次就被抹掉了。所以它是一个常驻
      节点:每次重画(setSmartbar / renderSuggestions)再 appendChild 回来。
@@ -694,6 +719,7 @@
        动画每帧都被「切到 peek、再切回来」重置一次过渡时钟:高度只能一帧蹭一点,
        240ms 的过渡永远走不完(实测每帧 currentTime 都回到 ~17ms)。 */
     var c =
+      (panelMode === "comments" && commentBox && commentBox.form) ||
       els.composer ||
       els.list.querySelector(".aipm-anno__item") ||
       els.list.querySelector(".aipm-anno__comment") ||
@@ -732,6 +758,7 @@
   function applyMetrics() {
     refreshPeek();
     var m = metrics();
+    panel.classList.toggle("is-short", mode === "sheet" && m.expanded < 325);
     var sbw = panels ? panels.scrollbarWidth() : 0;
     var gutter = els.list.offsetWidth - els.list.clientWidth;
     var key = m.peek + "/" + m.half + "/" + m.expanded + "/" + sbw + "/" + gutter;
@@ -816,7 +843,7 @@
     var next = computeMode();
     var changed = next !== mode;
     mode = next;
-    if (changed && open && mode === "sheet") snap = "peek";
+    if (changed && open && mode === "sheet") snap = initialSnap();
     if (mode === "sheet" && deleteConfirmation) snap = "expanded";
     if (mode === "sheet") panel.setAttribute("data-snap", snap);
     else panel.removeAttribute("data-snap");
@@ -844,13 +871,14 @@
     clearDragHeight();
     clearTimeout(snapTimer);
     panel.classList.remove("is-compact", "is-snapping");
-    if (mode === "sheet") snap = "peek";
+    if (mode === "sheet") snap = initialSnap();
     applyMetrics();
     syncChrome();
     if (mode === "sheet") {
       setSnap(snap);
       panel.focus({ preventScroll: true });
     }
+    if (!cache[pagePath()]) render();
     ensureAnnotationsLoaded();
   }
 
@@ -859,6 +887,7 @@
     passage = null;
     closeDeleteConfirmation(false);
     open = false;
+    panel.style.bottom = "";
     /* 先撤跟手写下那层 inline opacity 再 syncChrome:否则它会压过 data-level,
        遮罩要顶到 clearDragHeight 那一拍才跳变,而不是跟着面板一起淡出。 */
     els.scrim.classList.remove("is-dragging");
@@ -866,7 +895,7 @@
     syncChrome();
     hideToolbar();
     closePop();
-    els.acct.hidden = true;
+    closeAccount();
     entry.focus();
     void openedAt;
   }
@@ -980,15 +1009,18 @@
   }
 
   function smartVisible() {
+    if (location.pathname === "/account/" || document.querySelector("[data-aipm-account]")) return false;
     return document.documentElement.dataset.autoSmart === "on" || manualSmartPage === pagePath();
   }
 
   function annotationVisible(anno) {
-    return anno.origin !== "smart" || smartVisible();
+    return !store.generatedSmart(anno) ||
+      (!!anno.smartAnchor && anno.smartOwner === currentSmartOwner() && smartVisible());
   }
 
   /** 面板列表里出现的条目:改为公开或私有之后的本机记录由服务端那份代表。 */
   function listed(anno) {
+    if (store.generatedSmart(anno) && !resolved[anno.id]) return false;
     return annotationVisible(anno) && !isShadow(anno);
   }
 
@@ -1008,6 +1040,7 @@
     var pending = uncertainDraft();
     if (pending) return pending.visibility;
     if (editorDraft && editorDraft.kind === "edit") return editorDraft.visibility;
+    if (editorDraft?.page && editorDraft.visibility) return editorDraft.visibility;
     if (!auth || !auth.isLoggedIn()) return "local";
     if (activeVis === "private") return "private";
     if (activeVis === "local") return "local";
@@ -1054,6 +1087,12 @@
       editorDraft.requestId === draft.requestId ? draft : null;
   }
 
+  function unsentPageComment(saved, draft) {
+    return draft?.page && draft.kind === "create" && saved?.scope === "page" &&
+      saved.resumeKind === "create" && saved.page === pagePath() && saved.identity === null &&
+      saved.requestId === draft.requestId && resumableManualDraft(saved);
+  }
+
   function clearMatchingDraft(draft) {
     var current = store.peekDraft();
     if (resumableManualDraft(current) && current.page === draft.page &&
@@ -1079,6 +1118,14 @@
      ================================================================ */
 
   function ensureAnnotationsLoaded() {
+    if (document.querySelector("[data-aipm-account]")) {
+      if (open) closePanel();
+      publicList = [];
+      privateList = [];
+      localList = [];
+      invalidate();
+      return Promise.resolve();
+    }
     var page = pagePath();
     if (currentPage === page && cache[page]) {
       render();
@@ -1122,6 +1169,7 @@
       applyAll();
       render();
       maybeRestoreDraft();
+      openFromAccount(page);
     });
   }
 
@@ -1141,6 +1189,7 @@
 
   /** 同一处文字优先绘制当前筛选范围内自己的批注。 */
   function markPriority(anno) {
+    if (store.generatedSmart(anno)) return 4;
     var hidden = filters.annotations !== "all" && filters.annotations !== groupOf(anno);
     return (hidden ? 2 : 0) + (isReaderMark(anno) ? 1 : 0);
   }
@@ -1151,12 +1200,21 @@
     orphanIds = {};
     positions = new Map();
     var all = publicList.concat(privateList).concat(localList).filter(annotationVisible);
+    var smartBlocks;
     all.sort(function (a, b) { return markPriority(a) - markPriority(b); });
     for (var i = 0; i < all.length; i++) {
       var anno = all[i];
       if (isShadow(anno)) continue;
       if (isPageComment(anno)) continue;
-      var range = resolveRange((anno.target && anno.target.selectors) || []);
+      var range;
+      if (anno.smartAnchor && store.generatedSmart(anno)) {
+        smartBlocks ||= new Map(extractBlocks(true).map(function (b) { return [b.id, b]; }));
+        var fragment = locateFragment(smartBlocks.get(anno.smartAnchor.id), anno.smartAnchor);
+        if (!fragment) continue;
+        range = fragment.range;
+      } else {
+        range = resolveRange((anno.target && anno.target.selectors) || []);
+      }
       if (range === null) {
         orphanIds[anno.id] = true;
         continue;
@@ -1363,9 +1421,12 @@
       empty.append(login, " 后查看私有" + kind + "。");
     } else if (panelMode === "annotations" && filter === "all") {
       empty.textContent = "选中正文，点击「写批注」添加笔记。";
+    } else if (filter === "all") {
+      empty.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true">' +
+        '<path d="M7 17H6a3 3 0 0 1-3-3V7a3 3 0 0 1 3-3h12a3 3 0 0 1 3 3v7a3 3 0 0 1-3 3h-6l-5 4z" />' +
+        '<path d="M7.5 9h9m-9 4H13" stroke-linecap="round" /></svg>还没有评论，来聊聊这篇文章吧';
     } else {
-      var scope = filter === "all" ? "" : visOptionOf(filter).label;
-      empty.textContent = "暂无" + scope + kind + "。";
+      empty.textContent = "暂无" + visOptionOf(filter).label + kind + "。";
     }
     return empty;
   }
@@ -1403,8 +1464,6 @@
 
   function render() {
     closeDeleteConfirmation(false);
-    /* 列表整体重建,上一轮物化出来的编辑卡已经随之消失 —— 先把 els 里那组
-       指针清掉,免得后面读到已经脱开的节点。 */
     unmountEditor();
     closePop();
     syncGroupVisibility();
@@ -1412,6 +1471,8 @@
     els.filter.disabled = !!editorDraft && editorDraft.kind !== "create";
     els.allPassages.hidden = !passage;
     els.smart.hidden = !!passage || panelMode === "comments";
+    els.smart.parentElement.hidden = els.smart.hidden;
+    if (els.smart.hidden) showSmartSettings(false);
     els.titleLabel.textContent = passage ? "本句批注" : panelMode === "comments" ? "评论" : "批注";
     var items = publicList.concat(privateList).concat(localList)
       .filter(listed).filter(inMode).filter(matchesFilter).filter(inPassage);
@@ -1426,11 +1487,12 @@
     }
 
     var inComments = panelMode === "comments";
+    syncCommentBox();
     items.sort(inComments ? commentComparator(store.prefs().commentSort) : byPosition);
     var pending = !inComments && editorDraft && editorDraft.kind === "create"
       ? materializeEditor() : null;
     var draftRank = pending ? draftKey() : null;
-    if (!items.length && !editorDraft) els.list.appendChild(emptyState());
+    if (!items.length && !pending) els.list.appendChild(emptyState());
     items.forEach(function (anno) {
       if (pending && (orphanIds[anno.id] || draftRank <= positionKey(anno))) {
         els.list.appendChild(pending);
@@ -1439,29 +1501,7 @@
       els.list.appendChild(inComments ? renderCommentItem(anno) : renderItem(anno, !!orphanIds[anno.id]));
     });
     if (pending) els.list.appendChild(pending);
-
-    /* 评论入口与新建编辑器共用列表末尾的位置。 */
-    if (panelMode === "comments") {
-      var composer = editorDraft !== null && editorDraft.page === true ? materializeEditor() : null;
-      if (composer !== null) {
-        els.list.appendChild(composer);
-      } else if (editorDraft === null) {
-        var newbtn = document.createElement("button");
-        newbtn.type = "button";
-        newbtn.className = "aipm-anno__newbtn";
-        newbtn.setAttribute("data-action", "new-comment");
-        newbtn.innerHTML = ICON.edit + "<span>写一条评论</span>";
-        newbtn.addEventListener("click", function () {
-          startPageComment();
-        });
-        els.list.appendChild(newbtn);
-      }
-    }
-
-    /* 手机上 peek 的高度按「一张卡」算,而卡片是这里刚建出来的 —— 重建完顺手
-       重算一次,否则 peek 会停在上一轮的数值上。refreshPeek 内部对 data-snap 的
-       存取在同一个任务里完成,浏览器只画一帧,不会闪。 */
-    if (mode === "sheet") applyMetrics();
+    if (open) applyMetrics();
   }
 
   /* 外观、可见范围和更多操作共用浮层定位。 */
@@ -1478,6 +1518,7 @@
 
   function showCardPopover(wrap, trigger, pop, alignEnd) {
     var mounted = pop.parentNode === wrap;
+    var container = els.list.contains(trigger) ? els.list : panel;
     var gap = trigger.closest(".aipm-anno__actions") ? 10 : 4;
     function dismiss() {
       closePop();
@@ -1485,19 +1526,23 @@
     }
     function position() {
       var anchor = trigger.getBoundingClientRect();
-      var bounds = els.list.getBoundingClientRect();
-      if (anchor.bottom <= bounds.top || anchor.top >= bounds.bottom) {
+      var bounds = container.getBoundingClientRect();
+      var viewport = window.visualViewport;
+      var top = viewport?.offsetTop || 0;
+      var bottom = top + (viewport?.height || window.innerHeight);
+      if (anchor.bottom <= Math.max(bounds.top, top) || anchor.top >= Math.min(bounds.bottom, bottom)) {
         dismiss();
         return;
       }
       var left = Math.max(0, bounds.left) + 8;
       var right = Math.min(window.innerWidth, bounds.right) - 8;
+      pop.style.maxHeight = Math.max(0, bottom - top - 16) + "px";
       var rect = pop.getBoundingClientRect();
       var x = alignEnd ? anchor.right - rect.width : anchor.left;
       var below = anchor.bottom + gap;
-      var y = below + rect.height <= window.innerHeight - 8 ? below : anchor.top - rect.height - gap;
+      var y = below + rect.height <= bottom - 8 ? below : anchor.top - rect.height - gap;
       pop.style.left = Math.max(left, Math.min(x, right - rect.width)) + "px";
-      pop.style.top = Math.max(8, y) + "px";
+      pop.style.top = Math.max(top + 8, y) + "px";
     }
     function onFocusOut(e) {
       if (!wrap.contains(e.relatedTarget)) closePop();
@@ -1512,11 +1557,12 @@
     if (mounted) pop.hidden = false;
     else wrap.appendChild(pop);
     trigger.setAttribute("aria-expanded", "true");
-    openPop = { wrap: wrap, node: pop, trigger: trigger, cleanup: function () {
+    openPop = { wrap: wrap, node: pop, trigger: trigger, position: position, cleanup: function () {
       wrap.removeEventListener("focusout", onFocusOut);
       pop.removeEventListener("keydown", onKeyDown);
       panel.removeEventListener("transitionend", onTransitionEnd);
       els.list.removeEventListener("scroll", position);
+      window.visualViewport?.removeEventListener("resize", position);
       window.removeEventListener("resize", dismiss);
       if (mounted) {
         pop.hidePopover();
@@ -1528,6 +1574,7 @@
     panel.addEventListener("transitionend", onTransitionEnd);
     wrap.addEventListener("focusout", onFocusOut);
     els.list.addEventListener("scroll", position, { passive: true });
+    window.visualViewport?.addEventListener("resize", position, { passive: true });
     window.addEventListener("resize", dismiss);
     position();
     return dismiss;
@@ -1948,6 +1995,7 @@
     var acts = document.createElement("div");
     acts.className = "aipm-anno__item-actions";
     acts.appendChild(likeButton(anno));
+    if (isPageComment(anno)) acts.appendChild(cardReplyButton(anno));
     acts.appendChild(headTools(anno));
     return acts;
   }
@@ -1971,24 +2019,19 @@
     return b;
   }
 
-  /** 回复菜单项根据当前会话提供回复或登录入口。 */
+  /** 评论直接显示回复操作，批注通过菜单回复。 */
   function cardReplyButton(anno) {
-    var frag = document.createDocumentFragment();
-    if (canReply(anno)) {
-      frag.appendChild(
-        iconButton(ICON.reply, "回复", "reply", function () {
-          startReply(anno);
-        })
-      );
-    } else {
-      // 未登录看别人的批注:回复要在服务端落库,得先登录
-      frag.appendChild(
-        iconButton(ICON.reply, "登录后回复", "reply-login", function () {
-          if (auth) auth.loginForDraft(draftForLogin());
-        })
-      );
+    var allowed = canReply(anno);
+    var button = iconButton(ICON.reply, allowed ? "回复" : "登录后回复",
+      allowed ? "reply" : "reply-login", function () {
+        if (allowed) startReply(anno);
+        else auth.loginForDraft(draftForLogin());
+      });
+    if (isPageComment(anno)) {
+      button.classList.add("aipm-anno__direct-reply");
+      button.append("回复");
     }
-    return frag;
+    return button;
   }
 
   /** 作者的编辑与删除菜单项。编辑直接打开当前卡片的编辑器。 */
@@ -2017,7 +2060,7 @@
     return actionMenu("aipm-anno__headtools", isPageComment(anno) ? "评论选项" : "批注选项", function () {
       var tools = document.createDocumentFragment();
       tools.appendChild(askButton(anno));
-      tools.appendChild(cardReplyButton(anno));
+      if (!isPageComment(anno)) tools.appendChild(cardReplyButton(anno));
       tools.appendChild(cardTools(anno));
       return tools;
     });
@@ -2072,7 +2115,7 @@
     return wrap;
   }
 
-  /** 评论卡依次展示作者与操作、正文、讨论和回复编辑器。 */
+  /** 评论按作者、正文、互动操作和回复排列。 */
   function renderCommentItem(anno) {
     /* 编辑就在原位置进行:轮到这条时直接把卡片换成编辑态,而不是另起一张。 */
     if (editorDraft && editorDraft.kind === "edit" && editorDraft.annoId === anno.id) {
@@ -2094,6 +2137,16 @@
       wrap.appendChild(body);
     }
 
+    var actions = itemActions(anno);
+    if (anno.createdAt) {
+      var time = document.createElement("time");
+      time.className = "aipm-anno__ctime";
+      time.dateTime = anno.createdAt;
+      time.title = absTime(anno.createdAt);
+      time.textContent = relTime(anno.createdAt);
+      actions.prepend(time);
+    }
+    wrap.appendChild(actions);
     var box = repliesBox(anno, { cardFold: true });
     if (box) wrap.appendChild(box);
     appendReplyEditor(wrap, anno);
@@ -2523,6 +2576,7 @@
      ================================================================ */
 
   function selectionInContent() {
+    if (document.querySelector("[data-aipm-account]")) return null;
     var sel = window.getSelection();
     if (!sel || sel.isCollapsed || sel.rangeCount === 0) return null;
     var range = sel.getRangeAt(0);
@@ -2732,22 +2786,7 @@
     }
   });
 
-  /* ================================================================
-     编辑卡
-     ----------------------------------------------------------------
-     新建 / 编辑 / 回复 三种编辑器共用一套控件,并且都长在列表里 —— render()
-     每次整体重建列表,所以编辑器只能由它现场产出,不能像从前那样在面板底部放
-     一个常驻表单(一重建就被清掉)。
-
-     els 里那组 composer/draft/input/... 是「当前编辑卡」的指针,由 mountEditor()
-     在每次重建时刷新,没有编辑器时一律为 null。这样其余读 els.* 的地方(提示、
-     草稿、OAuth 回来后恢复)不必跟着改成参数传递。
-     ================================================================ */
-
-  /* 编辑器的唯一真相是 editorDraft({kind, annoId, quote, body, page, draftId})。 */
-
-  /* 新建卡的假 id:它不是任何一条真批注,但仍然要参与排序(落点就是刚选中那段
-     文字的位置,见 draftKey)。 */
+  /* 整页评论框独立于列表，只有当前编辑中的表单会绑定到 els。 */
   var DRAFT_ID = "__draft__";
 
   function mountEditor(nodes) {
@@ -2843,29 +2882,29 @@
     return (author && author.login) || "匿名";
   }
 
-  var GITHUB_LOGIN = /^[A-Za-z0-9-]{1,39}$/;
-
-  /** 有 GitHub 身份的作者使用登录 ID 原有大小写构造主页地址。 */
+  /** 本人进入用户中心，其他作者按数字 ID 查看本篇的公开互动。 */
   function profileUrl(author) {
-    if (!author || !(author.githubId > 0) || !GITHUB_LOGIN.test(author.login || "")) return null;
-    return "https://github.com/" + author.login;
+    var id = author?.githubId;
+    if (!Number.isSafeInteger(id) || id <= 0) return null;
+    if (auth.isLoggedIn() && auth.user()?.githubId === id) return "/account/#profile";
+    return "/account/#user/" + id + pagePath();
   }
 
-  /** 头像或名字的外壳:作者有 GitHub 账号时是在新标签页打开主页的链接。 */
-  function authorNode(author, tag, className) {
-    var url = profileUrl(author);
+  function authorNode(author, tag, className, url = profileUrl(author)) {
     var node = document.createElement(url ? "a" : tag);
     node.className = className;
     if (url) {
       node.href = url;
-      node.target = "_blank";
-      node.rel = "noopener noreferrer";
-      node.title = loginOf(author) + " 的 GitHub 主页";
+      node.title = url === "/account/#profile" ? "进入我的用户中心" : "查看 " + loginOf(author) + " 的公开主页";
+      node.rel = "noopener";
+      node.addEventListener("click", function () {
+        if (editorDraft?.body?.trim() || commentBox?.input.value.trim()) node.target = "_blank";
+        else node.removeAttribute("target");
+      });
     }
     return node;
   }
 
-  /** 作者名。有 GitHub 账号时点击进入主页。 */
   function nameOf(author, className) {
     var name = authorNode(author, "b", className);
     name.textContent = loginOf(author);
@@ -2930,10 +2969,10 @@
     return absTime(iso).slice(0, 10);
   }
 
-  /** GitHub 头像或登录名首字母链接到主页。本机作者使用人像图标。 */
-  function avatarOf(author) {
+  /** 作者头像和用户名使用同一站内入口。 */
+  function avatarOf(author, url) {
     var login = loginOf(author);
-    var wrap = authorNode(author, "span", "aipm-anno__cavatar");
+    var wrap = authorNode(author, "span", "aipm-anno__cavatar", url);
     if (wrap.title) wrap.setAttribute("aria-label", wrap.title);
     var fallback = function () {
       wrap.textContent = initialOf(login);
@@ -2941,7 +2980,8 @@
     };
     if (author && author.avatarUrl) {
       var img = document.createElement("img");
-      img.src = author.avatarUrl;
+      img.dataset.aipmNoChart = "";
+      img.setAttribute("data-mermaid-zoom-ready", "");
       img.alt = "";
       img.loading = "lazy";
       // GitHub 头像走的是第三方域,被墙 / 限流时别在顶栏留一块空白
@@ -2950,6 +2990,7 @@
         if (img.parentNode) img.parentNode.removeChild(img);
         fallback();
       });
+      img.src = author.avatarUrl;
       wrap.appendChild(img);
     } else if (login === "本机" && !profileUrl(author)) {
       wrap.classList.add("is-icon");
@@ -2980,26 +3021,16 @@
     var head = document.createElement("div");
     head.className = "aipm-anno__chead";
     var author = displayAuthor(anno.author);
-    var acts = itemActions(anno);
+    head.appendChild(avatarOf(author));
     var who = document.createElement("span");
     who.className = "aipm-anno__cwho";
+    head.appendChild(who);
     if (isLocal(anno) && (!author || (!author.githubId && author.login === "本机"))) {
       who.appendChild(visChip(anno, true));
     } else {
-      head.appendChild(avatarOf(author));
       who.appendChild(nameOf(author, "aipm-anno__cname"));
-      acts.prepend(visChip(anno));
+      head.appendChild(visChip(anno));
     }
-    var iso = anno.createdAt;
-    if (iso) {
-      var t = document.createElement("time");
-      t.className = "aipm-anno__ctime";
-      t.dateTime = iso;
-      t.textContent = relTime(iso);
-      t.title = absTime(iso);
-      who.appendChild(t);
-    }
-    head.append(who, acts);
     return head;
   }
 
@@ -3079,7 +3110,7 @@
     input.className = "aipm-anno__input";
     if (comment) input.classList.add("aipm-anno__input--comment");
     input.rows = 2;
-    input.setAttribute("aria-label", comment ? "评论正文" : "批注正文");
+    input.setAttribute("aria-label", comment ? (opts.kind === "edit" ? "编辑评论正文" : "评论正文") : "批注正文");
     input.placeholder = comment ? "写下你的评论…" : "写下批注（可留空）…";
     input.value = opts.body || "";
     input.addEventListener("input", function () {
@@ -3118,13 +3149,13 @@
     var save = document.createElement("button");
     save.type = "submit";
     save.className = "aipm-anno__save";
-    save.textContent = comment && opts.kind === "create" ? "发表" : "保存";
+    save.textContent = comment && opts.kind === "create" ? "发布" : "保存";
     actions.appendChild(save);
     card.appendChild(actions);
 
     return {
       form: form, card: card, marker: marker, ink: ink,
-      input: input, hint: hint, cancel: cancel, save: save,
+      input: input, hint: hint, actions: actions, cancel: cancel, save: save,
       visbtn: vis.btn, vislist: vis.list
     };
   }
@@ -3133,11 +3164,12 @@
   function wireEditor(nodes) {
     nodes.form.addEventListener("submit", function (e) {
       e.preventDefault();
-      if (busy) return;
+      if (busy || els.composer !== nodes.form) return;
       submitEditor();
     });
     nodes.cancel.addEventListener("click", function () {
-      closeEditor();
+      if (nodes === commentBox) collapseComment();
+      else closeEditor();
     });
     if (!nodes.visbtn) return;
     nodes.visbtn.addEventListener("click", function () {
@@ -3157,10 +3189,15 @@
       if (!b) return;
       var vis = b.getAttribute("data-vis");
       /* 先记下这次选择,登录往返的草稿才带得上它。 */
-      if (editorDraft.kind === "edit") editorDraft.visibility = vis;
-      else activeVis = vis;
+      if (editorDraft.kind === "edit" || editorDraft.page) editorDraft.visibility = vis;
+      if (editorDraft.kind !== "edit") activeVis = vis;
       closePop();
       if ((vis === "public" || vis === "private") && !(auth && auth.isLoggedIn())) {
+        if (nodes === commentBox) {
+          syncComposer();
+          nodes.input.focus();
+          return;
+        }
         if (auth) auth.loginForDraft(draftForLogin());
         return;
       }
@@ -3174,6 +3211,7 @@
   /** 划词之后落在「批注」列表里 —— 在「评论」视图里划的词也一样。 */
   function showInAnnotations() {
     passage = null;
+    if (editorDraft?.page && editorDraft.kind === "create") editorDraft = null;
     if (panelMode !== "comments") return;
     panelMode = "annotations";
     syncMode();
@@ -3360,10 +3398,128 @@
     });
   }
 
-  /** 全页评论:不需要选区,整条针对这一页。 */
-  function startPageComment() {
+  function resetCommentBox() {
+    if (!commentBox) return;
+    var old = commentBox;
+    commentBox = null;
+    if (editorDraft === old.draft) {
+      editorDraft = null;
+      unmountEditor();
+    }
+    old.form.remove();
+  }
+
+  function collapseComment() {
+    if (!commentBox || editorDraft !== commentBox.draft || busy || uncertainDraft()) return;
+    var box = commentBox;
+    if (openPop && box.form.contains(openPop.trigger)) closePop();
+    var restoreFocus = box.form.contains(document.activeElement);
+    editorDraft = null;
+    unmountEditor();
+    if (!box.input.value.trim() && !box.draft.requestId) {
+      box.input.value = box.draft.body = "";
+    }
+    syncCommentBox();
+    openPop?.position();
+    if (restoreFocus) box.form.focus({ preventScroll: true });
+  }
+
+  function startPageComment(box) {
+    if (box !== commentBox || editorDraft === box.draft) return;
+    if (busy || restoringDraft || editorDraft) {
+      els.input?.focus();
+      return;
+    }
+    var stored = store.peekDraft();
+    if (stored && (!resumableManualDraft(stored) || (stored.resultUnknown && stored.page === pagePath()))) {
+      box.input.blur();
+      maybeRestoreDraft();
+      return;
+    }
+    closePop();
+    hideToolbar();
     composerSelection = null;
-    beginEditor({ kind: "create", page: true });
+    editorDraft = box.draft;
+    if (!editorDraft.visibility) editorDraft.visibility = defaultVisibility();
+    if (mode === "sheet") setSnap("expanded", false);
+    syncCommentBox();
+  }
+
+  function buildCommentBox(draft) {
+    var box = buildEditor(draft, true);
+    box.draft = draft;
+    box.form.classList.add("aipm-anno__publish", "rr-block");
+    box.form.tabIndex = -1;
+    box.form.setAttribute("aria-label", "发表评论");
+    box.cancel.textContent = "收起";
+    box.input.setAttribute("aria-keyshortcuts", "Control+Enter Meta+Enter");
+    box.input.addEventListener("focus", function () { startPageComment(box); });
+    box.input.addEventListener("input", function () {
+      box.save.disabled = busy || !box.input.value.trim();
+    });
+    box.form.addEventListener("keydown", function (event) {
+      if (event.isComposing || event.keyCode === 229 || editorDraft !== draft) return;
+      if (event.key === "Escape") {
+        event.preventDefault();
+        event.stopPropagation();
+        if (busy || uncertainDraft()) box.input.blur();
+        else collapseComment();
+      } else if (event.target === box.input && event.key === "Enter" && (event.ctrlKey || event.metaKey)) {
+        event.preventDefault();
+        if (!box.save.disabled) box.form.requestSubmit(box.save);
+      }
+    });
+    box.form.addEventListener("focusout", function (event) {
+      if (box.form.contains(event.relatedTarget)) return;
+      requestAnimationFrame(function () {
+        if (box === commentBox && !box.input.value.trim() && !box.form.contains(document.activeElement) &&
+            !box.form.matches(":active") && !box.draft.requestId) collapseComment();
+      });
+    });
+    wireEditor(box);
+    return box;
+  }
+
+  function syncCommentBox() {
+    if (panelMode !== "comments") {
+      commentBox?.form.remove();
+      return;
+    }
+    var active = editorDraft?.kind === "create" && editorDraft.page === true;
+    var saved = store.peekDraft();
+    if (saved && saved.page === pagePath() && !resumableManualDraft(saved)) {
+      resetCommentBox();
+      return;
+    }
+    if (active && commentBox && commentBox.draft !== editorDraft) resetCommentBox();
+    if (!commentBox) {
+      var draft = active ? editorDraft : { kind: "create", page: true, body: "", annoId: null };
+      commentBox = buildCommentBox(draft);
+    }
+    var box = commentBox;
+    var me = meAuthor();
+    var identity = JSON.stringify([me.githubId, me.login, me.avatarUrl]);
+    if (box.identity !== identity) {
+      box.form.querySelector(".aipm-anno__cavatar")?.remove();
+      box.form.prepend(avatarOf(me, "/account/#profile"));
+      box.identity = identity;
+    }
+    if (!box.form.isConnected) panel.insertBefore(box.form, els.list);
+    box.form.dataset.expanded = String(active);
+    box.input.rows = active ? 3 : 1;
+    if (active) {
+      box.form.dataset.editor = "comment";
+      if (!box.actions.isConnected) box.card.append(box.hint, box.actions);
+      mountEditor(box);
+      box.save.disabled = busy || !box.input.value.trim();
+    } else {
+      box.form.removeAttribute("data-editor");
+      box.hint.remove();
+      box.actions.remove();
+      box.input.disabled = !!editorDraft || busy;
+      box.input.placeholder = editorDraft ? "请先完成当前" + (editorDraft.kind === "reply" ? "回复" : "编辑") : "写下你的评论…";
+      box.input.scrollTop = box.input.scrollLeft = 0;
+    }
   }
 
   function startEdit(anno) {
@@ -3387,6 +3543,7 @@
   }
 
   function beginEditor(opts) {
+    if (busy || restoringDraft) return;
     var stored = store.peekDraft();
     if (stored && !resumableManualDraft(stored)) {
       maybeRestoreDraft();
@@ -3410,9 +3567,7 @@
       activeStyle = target ? styleOf(target) : activeStyle;
     }
     hideToolbar();
-    if (panels) panels.claim("annotation");
-    else openPanel();
-    // 移动端:划词之后是要写字的,抽屉停在 peek 那一条上没法写 —— 直接展开到第三段。
+    revealPanel();
     if (mode === "sheet") setSnap("expanded", false);
     if (kind === "edit" || kind === "reply") {
       closePop();
@@ -3432,18 +3587,27 @@
     if (els.input) els.input.focus();
   }
 
-  /** 编辑器还没被 render() 物化之前的暂存态。 */
-  var editorDraft = null;
-
-  function closeEditor() {
+  function closeEditor(savedId) {
     if (uncertainDraft()) {
       setHint("写入结果未知,请保持原内容及可见范围重试。");
       return;
     }
+    var publishing = editorDraft === commentBox?.draft;
+    if (publishing) resetCommentBox();
     editorDraft = null;
     composerSelection = null;
     unmountEditor();
     render();
+    if (publishing && open && savedId) {
+      var saved = els.list.querySelector('[data-anno-id="' + CSS.escape(savedId) + '"]');
+      if (saved) {
+        saved.tabIndex = -1;
+        saved.focus({ preventScroll: true });
+        saved.scrollIntoView({ block: "nearest", behavior: "instant" });
+        saved.classList.add("is-flash");
+        setTimeout(function () { saved.classList.remove("is-flash"); }, 900);
+      }
+    }
   }
 
   /** 同步引文预览和操作栏，保留输入内容与光标位置。 */
@@ -3461,6 +3625,11 @@
     }
     var vis = defaultVisibility();
     var option = visOptionOf(vis);
+    if (els.composer === commentBox?.form && !busy) {
+      var needsLogin = vis !== "local" && (!auth.isLoggedIn() || unsentPageComment(store.peekDraft(), editorDraft));
+      els.save.textContent = pending ? "查询结果" : needsLogin ? "登录后发布" : "发布";
+      els.save.title = pending ? "查询原请求结果" : option.hint + " · Ctrl / ⌘ + Enter";
+    }
     els.visbtn.querySelector(".aipm-anno__visicon").innerHTML = option.icon;
     els.visbtn.querySelector(".aipm-anno__vislabel").textContent = option.label;
     els.visbtn.setAttribute("aria-label", "可见范围：" + option.label);
@@ -3468,9 +3637,9 @@
       els.visbtn.classList.toggle("is-" + v.id, v.id === vis);
     });
     if (vis === "local") els.composer.classList.add("rr-block");
-    els.visbtn.disabled = pending;
-    els.input.readOnly = pending;
-    els.cancel.disabled = pending;
+    els.visbtn.disabled = pending || busy;
+    els.input.readOnly = pending || busy;
+    els.cancel.disabled = pending || busy;
     els.vislist.querySelectorAll("button[data-vis]").forEach(function (button) {
       button.disabled = pending;
       button.classList.toggle("is-active", button.dataset.vis === vis);
@@ -3487,7 +3656,15 @@
     els.account.title = me ? me.login + "(已登录)" : "用 GitHub 登录";
     els.account.setAttribute("aria-label", me ? "账号:" + me.login : "用 GitHub 登录");
     els.acctName.textContent = me ? me.login : "";
+    els.siteAdmin.hidden = !auth?.isAdmin();
+    if (me) {
+      els.account.setAttribute("aria-controls", els.acct.id);
+      els.account.setAttribute("aria-expanded", String(!els.acct.hidden));
+    }
     if (!me) {
+      closeAccount();
+      els.account.removeAttribute("aria-controls");
+      els.account.removeAttribute("aria-expanded");
       els.account.innerHTML = ICON.login;
       els.account.classList.remove("has-avatar");
       return;
@@ -3541,8 +3718,14 @@
   function setBusy(v) {
     if (els.composer) els.composer.setAttribute("aria-busy", String(v));
     busy = v;
+    if (commentBox && commentBox.form !== els.composer) commentBox.input.disabled = v || !!editorDraft;
     if (!els.save) return;
-    els.save.disabled = v;
+    var publishing = els.composer === commentBox?.form;
+    els.save.disabled = v || (publishing && !els.input.value.trim());
+    if (publishing) {
+      var locked = v || !!uncertainDraft();
+      els.input.readOnly = els.visbtn.disabled = els.cancel.disabled = locked;
+    }
     if (v) {
       if (!els.save.hasAttribute("data-label")) {
         els.save.setAttribute("data-label", els.save.textContent);
@@ -3550,7 +3733,8 @@
       els.save.textContent = "处理中…";
       return;
     }
-    els.save.textContent = els.save.getAttribute("data-label") || "保存";
+    els.save.textContent = els.save.getAttribute("data-label") || (publishing ? "发布" : "保存");
+    els.save.removeAttribute("data-label");
   }
 
   /**
@@ -3564,8 +3748,9 @@
   function submitEditor() {
     if (editorDraft === null || busy || restoringDraft) return;
     var storedDraft = store.peekDraft();
+    var resumeComment = unsentPageComment(storedDraft, editorDraft);
     if (storedDraft && storedDraft.identity === null &&
-        editorDraft.requestId === storedDraft.requestId) {
+        editorDraft.requestId === storedDraft.requestId && !resumeComment) {
       setHint("请在登录返回后的确认界面查看账号和请求，再决定是否提交。");
       return;
     }
@@ -3656,6 +3841,10 @@
     var isPage = editorDraft.page === true;
     var visibility = defaultVisibility();
     var selectors = composerSelection ? composerSelection.selectors : [];
+    if (isPage && visibility !== "local" && (!auth.isLoggedIn() || resumeComment)) {
+      auth.loginForDraft(draftForLogin());
+      return;
+    }
     if (!isPage && selectors.length === 0) {
       setHint("先在正文里选中一段话,或者把标题切到「评论」对整页说话。");
       return;
@@ -3669,7 +3858,7 @@
             var savedDraft = store.peekDraft();
             if (savedDraft && editorDraft && savedDraft.page === pagePath() &&
                 savedDraft.requestId === editorDraft.requestId) clearMatchingDraft(savedDraft);
-            closeEditor();
+            closeEditor(result.id);
           }
         });
       return;
@@ -3716,7 +3905,7 @@
       setBusy(false);
       if (result.ok) {
         clearMatchingDraft(draft);
-        if (editorDraft && editorDraft.requestId === draft.requestId) closeEditor();
+        if (editorDraft && editorDraft.requestId === draft.requestId) closeEditor(result.id);
         return;
       }
       var current = store.peekDraft();
@@ -3827,6 +4016,7 @@
       var anno = {
         id: store.uid(),
         page: page,
+        title: pageTitle(),
         visibility: "local",
         color: annoColor,
         style: annoStyle,
@@ -4051,6 +4241,7 @@
     }
     var record = {
       author: displayAuthor(anno.author),
+      title: pageTitle(),
       body: anno.body || "",
       color: anno.color || store.DEFAULT_COLOR,
       style: styleOf(anno),
@@ -4107,12 +4298,12 @@
      智能高亮
      ================================================================ */
   var suggestCache = {};
+  var smartAccount = currentSmartOwner();
+  var smartSelection;
+  var attemptedAuto = null;
   var cooldownUntil = 0;
-  /* 当前判分来源：自动生成、管理员重新生成，或者手动判分。 */
   var smartInFlight = null;
-  /* 自动判分在飞的时候用户点的那一下重新生成:排在这里,等手上那一笔收尾再发
-     (见 drainPendingRefresh)。存的是他点的时候看的是哪一页。 */
-  var pendingRefresh = null;
+  var pendingSmart = null;
   /* 条子当前说的是哪一页。instant 导航只换内容容器,面板与条子都留在原地 ——
      不记这一笔,换页后条子会继续挂上一页的回执(用户验收意见:「通知不会随着
      页面切换而切换」)。 */
@@ -4121,34 +4312,23 @@
      自己关掉的**不能再自作主张弹回来 —— 这两件事都表现为「条子不见了」,得分开记。 */
   var smartbarDismissed = null;
 
-  /**
-   * 抽本页的候选块。
-   *
-   * `includeMarked` 为真时连已经划过高亮的块也一并返回 —— 换页回来重建建议条时
-   * 要按块 id 把 Range 重绑到当前 DOM 上(见 withLiveBlocks),落过高亮的块若被
-   * 跳过,它在建议里就「不存在」,一条已落过一半的页面会被显示成「本页没有值得
-   * 高亮的地方」。判分那一整条路(自动、✨、重新生成)同样带着它:判完的结论要
-   * 写回服务端那一页的缓存格,缺了已高亮的那几块就是一份缺段的整页结果(见
-   * smartHighlight)。不带它的只剩 autoSmart 那一道闸 —— 那是在问「这一页还有
-   * 没有没划过的地方要判」。
-   */
-  function extractBlocks(includeMarked) {
+  function currentSmartOwner() {
+    return auth.user()?.githubId ?? null;
+  }
+
+  /** 块编号只依赖正文顺序，同一块中可以选择多个独立片段。 */
+  function extractBlocks(live) {
     var root = contentRoot();
+    if (location.pathname === "/account/" || document.querySelector("[data-aipm-account]")) return [];
     var nodes = root.querySelectorAll(BLOCK_SELECTOR);
     var out = [];
     var seq = 0;
-    var totalChars = 0;
-    for (var i = 0; i < nodes.length && out.length < MAX_BLOCKS; i++) {
+    for (var i = 0; i < nodes.length; i++) {
       var el = nodes[i];
       if (el.closest(".aipm-anno, .aipm-chat, .md-nav, nav, .md-sidebar")) continue;
       // 只取叶子块:含子块时交给子块,避免同一段文字被判两次
       if (el.querySelector(BLOCK_SELECTOR)) continue;
-      // 块 id 取「文档里的位置序号」而不是「入选块的序号」:已高亮的块会被下面跳过,
-      // 若用入选项计数,同一页在不同客户端(批注多少不同)就会算出不同的 id↔段落
-      // 映射,而服务端同页缓存是按页面内容哈希共享的 —— 那样 id 会错配到别的段落。
-      // 位置序号只依赖 DOM 顺序,各客户端一致。
       var id = "b" + seq++;
-      if (!includeMarked && el.querySelector("mark.aipm-anno-mark")) continue;
       /* 页脚那一段(「发现错误?想一起完善?…本页面的全部内容在…协议下提供」,
          partials/comments.html)是主题模板文字,不是页面正文 —— 站内正文索引按
          page.content 建,里面没有它,送去判分只会被服务端按「不属于该页」退掉。
@@ -4157,54 +4337,132 @@
       if (el.closest(".page-copyright")) continue;
       var text = (el.textContent || "").replace(/\s+/g, " ").trim();
       if (!text) continue;
-      var clipped = text.length > MAX_BLOCK_CHARS ? text.slice(0, MAX_BLOCK_CHARS) : text;
-      // 到顶就停(而不是跳过该块继续找短的):块的 id 是位置序号,继续找会让
-      // 「哪些块被送出去」依赖文本长短,反而更难解释。停在整页靠前的位置更可预期。
-      if (totalChars + clipped.length > MAX_BLOCK_TOTAL_CHARS) break;
-      totalChars += clipped.length;
-      var range = document.createRange();
-      range.selectNodeContents(el);
-      out.push({ id: id, text: clipped, range: range });
+      var offset = 0;
+      while (offset < text.length) {
+        var end = Math.min(text.length, offset + MAX_BLOCK_CHARS);
+        if (end < text.length) {
+          var boundary = sentences.segment(text).containing(end - 1);
+          if (boundary.index > offset) end = boundary.index;
+          else if (/^[\uDC00-\uDFFF]$/.test(text[end])) end--;
+        }
+        var block = { id: offset ? id + "_" + offset : id, text: text.slice(offset, end) };
+        if (live) {
+          block.element = el;
+          block.offset = offset;
+        }
+        out.push(block);
+        offset = end;
+      }
     }
     return out;
   }
 
-  /** 记录当前判分请求；null 表示请求结束。 */
-  function setSmartBusy(kind) {
-    smartInFlight = kind;
+  async function requestSmartBatches(blocks, options, revision) {
+    var combined;
+    var index = 0;
+    while (index < blocks.length) {
+      var start = index;
+      var size = 0;
+      while (index < blocks.length && index - start < MAX_BLOCKS &&
+             size + blocks[index].text.length <= MAX_BLOCK_TOTAL_CHARS) {
+        size += blocks[index++].text.length;
+      }
+      if (smartRevision !== revision) return null;
+      options.body.blocks = blocks.slice(start, index);
+      var result = await store.request("/api/highlight/suggest", options);
+      if (!result.ok) return result;
+      if (!Array.isArray(result.body?.suggestions) || !result.body.suggestions.every(validFragment) ||
+          !Array.isArray(result.body.degraded) || !result.body.degraded.every(d => typeof d?.reason === "string")) {
+        return { ok: false, status: 502, body: { message: "服务未返回有效的原文片段。" } };
+      }
+      if (!combined) combined = result;
+      else {
+        combined.body.suggestions = combined.body.suggestions.concat(result.body.suggestions);
+        combined.body.degraded = combined.body.degraded.concat(result.body.degraded);
+        combined.body.cached = !!(combined.body.cached && result.body.cached);
+        if (result.body.model) combined.body.model = result.body.model;
+      }
+    }
+    return combined;
   }
 
-  /**
-   * 判这一页的正文。
-   *
-   * 默认先读缓存:页内已有的那份结果(本次会话点过一次)直接摆回来,服务端那层
-   * 同页缓存也照样命中 —— 一次判分的结果不该因为第二次点而被重算一遍。
-   *
-   * `opts.refresh` 由管理员的智能批注操作传入，重新判分并更新服务端缓存。
-   *
-   * `opts.auto` 是进页面时自己跑的那一条(见 autoSmart):不动界面、失败不出声、
-   * 拿到的建议直接写成「仅本机」高亮。
-   */
-  function smartHighlight(opts) {
+  function completeSuggestions(payload) {
+    return payload.degraded.every(item => Object.hasOwn(DELIBERATE_SKIP, item.reason.split(":")[0]));
+  }
+
+  /** 个人模型的完整引文只在当前标签页复用，切换密度无需重复付费。 */
+  async function requestSmartQuotes(blocks, options, revision, config) {
+    if (!config.personal) return requestSmartBatches(blocks, options, revision);
+    var key = JSON.stringify(["quote-v6", config.modelFingerprint, options.body.page, config.contentDigest]);
+    var previous = JSON.parse(sessionStorage.getItem("aipm-ai-quotes"));
+    var response;
+    if (!options.body.refresh && previous?.key === key) {
+      response = { ok: true, status: 200, body: { ...previous.body, cached: true } };
+    } else {
+      if (previous?.key === key) sessionStorage.removeItem("aipm-ai-quotes");
+      options.body.density = "detailed";
+      response = await requestSmartBatches(blocks, options, revision);
+      if (!response?.ok || smartConfig(true)?.modelFingerprint !== config.modelFingerprint) return response;
+      if (completeSuggestions(response.body)) {
+        sessionStorage.setItem("aipm-ai-quotes", JSON.stringify({ key, body: response.body }));
+      }
+    }
+    var minimum = { sparse: 3, balanced: 2, detailed: 1 }[config.density];
+    response.body.suggestions = response.body.suggestions.filter(item => item.importance >= minimum);
+    return response;
+  }
+
+  function highlightSettings() {
+    var options = window.AipmAI.request("highlight");
+    return {
+      headers: options.headers,
+      personal: options.personal,
+      modelFingerprint: options.fingerprint,
+      density: options.density
+    };
+  }
+
+  function smartConfig(auto) {
+    try {
+      return highlightSettings();
+    } catch (err) {
+      if (!auto) setSmartbar(err.message, "warn");
+      return null;
+    }
+  }
+
+  function checkSmartCache(page, config) {
+    if (suggestCache[page]?.fingerprint !== config.fingerprint) delete suggestCache[page];
+  }
+
+  /** 同一次访问只自动尝试一次。读者手动请求时可以重试，管理员可以重新生成。 */
+  async function smartHighlight(opts) {
+    if (!smartVisible()) return;
     var refresh = !!(opts && opts.refresh);
     var auto = !!(opts && opts.auto);
+    var page = pagePath();
+    var revision = smartRevision;
     if (!auto) {
-      /* 智能批注的请求状态与建议显示在面板通知区。 */
-      /* 回执落在面板里的智能高亮条上,面板关着的话点了等于没反应 —— 先把它叫出来。
-         移动端还得多一步:抽屉停在 peek 那一条上时,智能高亮条是被 .is-compact
-         压成 opacity:0 的,得展开到第三段才看得见(与写批注那条路一致)。 */
       revealPanel();
-      /* 选区也一并撤掉:这一条判的是整页正文,跟用户手上选中的那一段无关,而它接下来
-         要往正文里插一整批 <mark> —— DOM 一动,浏览器再报一次 selectionchange,选区
-         还在正文里的话,刚收起的悬浮窗又会被摆回面板前面(见 clearSelection)。 */
       clearSelection();
       if (mode === "sheet") setSnap("expanded", false);
     }
     if (smartInFlight !== null) {
-      /* 自动判分期间的管理员重新生成请求合并为一次，等待当前请求结束。 */
-      if (!refresh || smartInFlight !== "auto") return;
-      pendingRefresh = { page: pagePath(), revision: smartRevision };
-      setSmartbar("正在重新生成…(等这一页当前的判分跑完)", "busy");
+      if (smartInFlight.revision === revision) {
+        if (auto) return;
+        if (!refresh || !smartInFlight.auto) {
+          smartInFlight.manual = true;
+          setSmartbar("正在分析这篇文章…", "busy");
+          return;
+        }
+      }
+      if (auto && pendingSmart) return;
+      pendingSmart = { page: page, revision: revision, opts: opts };
+      if (!auto) setSmartbar("正在等待上一项高亮请求完成…", "busy");
+      return;
+    }
+    if (!window.AipmAI.ready() || window.__aipmIntegrityReady !== true) {
+      if (!auto) setSmartbar("正在读取模型设置…", "busy");
       return;
     }
     var now = Date.now();
@@ -4216,151 +4474,100 @@
       );
       return;
     }
-    var page = pagePath();
-    var revision = smartRevision;
-    if (!refresh && suggestCache[page]) {
-      if (!auto) applySmart(withLiveBlocks(suggestCache[page]));
-      return;
-    }
-    /* 判分始终发送本页全部可判定内容，所有请求来源使用相同内容。
-       跳过已落过高亮的块会送出一份**子集**,而服务端那份同页缓存只有页面粒度
-       (它的 key 是页面 + 内容哈希 + judge + 色板,不含这一次送了哪些块),判完照
-       原样覆盖整页那一格:漏掉的那几段在缓存里从此没有结论,后面进这一页的人身上
-       没有标记、送来的是整页,命中的却是这份缺段的结果。已经划过的那几块照送不误
-       —— 结论回来时按块挡着,已有的那几笔不再添(见 freshSuggestions)。全部块都已
-       高亮时也要发,「点下去什么都不会发生」的按钮比一次重判更糟。 */
-    var blocks = extractBlocks(true);
+    var config = smartConfig(auto);
+    if (!config) return;
+    var blocks = extractBlocks();
     if (blocks.length === 0) {
       if (auto) return;
       setSmartbar("这一页没有可判定的正文。", "warn");
       return;
     }
-    if (!auto) {
-      setSmartbar(
-        refresh
-          ? "正在重新生成…(共 " + blocks.length + " 段)"
-          : "正在分析这一页…(共 " + blocks.length + " 段)",
-        "busy"
-      );
+    var title = pageTitle();
+    var palette = store.PALETTE.map(function (p) {
+      return { id: p.id, label: p.label, when: p.when };
+    });
+    var job = { revision: revision, auto: auto, manual: !auto };
+    smartInFlight = job;
+    function current() {
+      return pagePath() === page && smartRevision === revision && smartVisible();
     }
-    setSmartBusy(auto ? "auto" : refresh ? "refresh" : "judge");
-    store
-      .request("/api/highlight/suggest", {
+    function say(text, kind) {
+      if (job.manual && current()) setSmartbar(text, kind);
+    }
+    try {
+      config.contentDigest = await store.smartContentDigest(title, palette, blocks);
+      if (!current()) return;
+      config.fingerprint = JSON.stringify(["quote-v6", config.modelFingerprint, config.density, config.contentDigest]);
+      checkSmartCache(page, config);
+      if ((auto && !job.manual || opts?.ifNeeded) && store.smartDone(page, config.fingerprint)) {
+        if (job.manual) setSmartbar("", "");
+        return;
+      }
+      if (!refresh && suggestCache[page]) {
+        applySmart(withLiveBlocks(suggestCache[page]));
+        return;
+      }
+      if (auto && attemptedAuto === config.fingerprint && !job.manual) return;
+      attemptedAuto = config.fingerprint;
+      if (refresh) delete suggestCache[page];
+      say(refresh ? "正在重新生成高亮…" : "正在分析这篇文章…", "busy");
+      var res = await requestSmartQuotes(blocks, {
         method: "POST",
-        /* 重新生成要认人:服务端只放站长过,所以这一条得带上会话。普通判分匿名即可,
-           未登录时 token() 为 null,请求头里不带 Authorization —— 与今天一样。 */
-        token: auth && auth.token ? auth.token() : null,
+        headers: config.headers,
+        token: refresh ? auth.token() : null,
         body: {
           page: page,
-          title: pageTitle(),
-          palette: store.PALETTE.map(function (p) {
-            return { id: p.id, label: p.label, when: p.when };
-          }),
-          blocks: blocks.map(function (b) {
-            return { id: b.id, text: b.text };
-          }),
+          title: title,
+          palette: palette,
+          density: config.density,
           judge: "auto",
           refresh: refresh
         }
-      })
-      .then(function (res) {
-        setSmartBusy(null);
-        /* 自动判分在后台执行；站长手动重新生成时显示请求结果。 */
-        var say = function (text, kind) {
-          if (!auto && pagePath() === page && smartRevision === revision && smartVisible()) {
-            setSmartbar(text, kind);
-          }
-        };
-        /* 服务端那两道路闸(未登录 / 不是站长)。界面上这颗笔只对站长可点,所以走到
-           这里通常意味着会话在这中间过期了 —— 如实说一句,别把 403 念成「失败」。 */
-        if (res.status === 401 || res.status === 403) {
-          say("重新生成仅限站长使用,请重新登录后再试。", "warn");
-          return;
-        }
-        if (res.status === 429) {
-          var retry = res.headers && res.headers.get ? Number(res.headers.get("retry-after")) : 0;
-          cooldownUntil = Date.now() + (retry > 0 ? retry * 1000 : 30000);
-          say(
-            (res.body && res.body.message) || "请求过于频繁,请稍后再试。",
-            "warn"
-          );
-          return;
-        }
-        if (res.status === 503) {
-          /* 缺少判分密钥时显示配置提示，临时故障按照 Retry-After 设置冷却时间。 */
-          if (res.body && res.body.error === "highlight_not_configured") {
-            say("智能高亮未启用(服务端缺少判分密钥),批注功能不受影响。", "warn");
-            return;
-          }
-          var retry503 =
-            res.headers && res.headers.get ? Number(res.headers.get("retry-after")) : 0;
-          cooldownUntil = Date.now() + (retry503 > 0 ? retry503 * 1000 : 30000);
-          say(
-            (res.body && res.body.message) || "智能高亮暂时不可用,请稍后再试。",
-            "warn"
-          );
-          return;
-        }
-        if (!res.ok) {
-          // status 0 = 请求根本没发出去(断网/被拦截),别把 0 当状态码念给用户听
-          if (res.status === 0) {
-            say("网络异常,连不上智能高亮服务,请检查网络后重试。", "warn");
-            return;
-          }
-          say("智能高亮失败:" + ((res.body && res.body.message) || res.status), "warn");
-          return;
-        }
+      }, revision, config);
+      if (!res) return;
+      var selected = smartConfig(true);
+      if (selected?.modelFingerprint !== config.modelFingerprint || selected.density !== config.density) return;
+      if (res.ok) {
         res.body.blocks = blocks;
-        suggestCache[page] = res.body;
-        /* 判完时人可能已经换到别的页了。结果留在缓存里(回到那一页时按块 id 重绑即可),
-           绝不能往手上这一页的 DOM 上画 —— 块 id 是位置序号,两页的 b0 是两段文字。
-           这一页还没人管过的话,在这里补一次自动判分。 */
-        if (pagePath() !== page) {
-          autoSmart();
-          return;
-        }
-        if (smartVisible()) applySmart(withLiveBlocks(res.body), { refreshed: refresh });
-      })
-      /* 排队等着的那一笔重新生成在**这一笔收尾之后**才发:两笔串起来,旧那一份结果
-         先落地、新的后落地 —— 并着发才会有旧结论盖在新的上面。失败也照样放行:
-         store.request 把网络不可达收成 status 0,不会 reject。 */
-      .then(drainPendingRefresh);
+        res.body.fingerprint = config.fingerprint;
+        if (completeSuggestions(res.body)) suggestCache[page] = res.body;
+        if (!current() || pendingSmart?.opts?.refresh) return;
+        if (auto && !job.manual && store.smartDone(page, config.fingerprint)) return;
+        applySmart(withLiveBlocks(res.body), { refreshed: refresh });
+        return;
+      }
+      if (!current()) return;
+      if (res.status === 503 && res.body && res.body.error === "highlight_not_configured") {
+        say("站点尚未设置高亮模型，批注功能不受影响。", "warn");
+        return;
+      }
+      if (res.status === 429 || res.status === 503) {
+        var retry = Number(res.headers?.get("retry-after"));
+        cooldownUntil = Date.now() + (retry > 0 ? retry * 1000 : 30000);
+      }
+      say(res.body?.message || (res.status === 0 ? "无法连接高亮服务，请检查网络。" : "智能高亮失败，请重试。"), "warn");
+    } catch (error) {
+      if (error.name !== "QuotaExceededError") throw error;
+      say("当前标签页的存储空间不足，无法保存个人模型的引文。", "warn");
+    } finally {
+      smartInFlight = null;
+      drainPendingSmart();
+    }
   }
 
-  /**
-   * 排队等着的那一笔重新生成:手上那一笔判分收尾之后接着发。
-   *
-   * 排的是哪一页就冲哪一页发。等的过程里人可能已经翻到别的页 —— 那一页的重新生成
-   * 不是他此刻点的,替他花掉一次判分是错的;新页自己那条自动判分照常跑。
-   */
-  function drainPendingRefresh() {
-    var pending = pendingRefresh;
-    pendingRefresh = null;
+  function drainPendingSmart() {
+    var pending = pendingSmart;
+    pendingSmart = null;
     if (pending === null) return;
     if (pagePath() !== pending.page || smartRevision !== pending.revision || !smartVisible()) return;
-    smartHighlight({ refresh: true });
+    smartHighlight(pending.opts);
   }
 
   /** 根据站点设置自动获取当前页面的建议，保留已经处理过的页面状态。 */
   function autoSmart() {
+    if (!smartVisible()) return;
     if (document.documentElement.dataset.autoSmart !== "on") return;
-    if (smartInFlight !== null) return;
-    if (Date.now() < cooldownUntil) return;
-    var page = pagePath();
-    if (store.smartDone(page)) return;
-    if (suggestCache[page]) {
-      applySmart(withLiveBlocks(suggestCache[page]));
-      return;
-    }
-    /* 已有智能批注的页面保留用户选择，并记录自动处理状态。 */
-    if (smartAnnos().length > 0) {
-      store.markSmartDone(page);
-      return;
-    }
-    /* 这一页的每一块都已经有高亮了(手写的、别人公开的、本机剩下的):判一遍
-       也添不上什么,不必花这笔钱。这里问的是「还有没有没划过的地方」,所以不带
-       已高亮的块 —— 与送出去的那一份(整页,见 smartHighlight)是两个问题。 */
-    if (extractBlocks().length === 0) return;
+    if (window.__aipmIntegrityReady !== true || !window.AipmAI.ready()) return;
     smartHighlight({ auto: true });
   }
 
@@ -4388,69 +4595,99 @@
 
   function sourceLabel(source) {
     if (source === "jev") return "Jev";
-    if (source === "llm") return "备用模型";
+    if (source === "llm") return "语言模型";
     return "规则";
   }
 
-  /** 显示服务端返回的模型名称，DeepSeek 缩写为 ds。 */
+  /** 显示实际生成建议的模型名称。 */
   function judgeLabel(payload) {
-    return payload.model ? String(payload.model).replace(/deepseek/gi, "ds") : sourceLabel(payload.judge);
+    return payload.model ? String(payload.model) : sourceLabel(payload.judge);
   }
 
-  /**
-   * 把 payload 里的块 Range 重绑到**当前**这份 DOM 上。
-   *
-   * payload 可能来自缓存(甚至是上一页的缓存),里面的 Range 指向早已脱离文档的
-   * 旧节点 —— 拿它去落高亮会落到虚空中。块 id 是文档里的位置序号,同页同内容时
-   * 稳定(见 extractBlocks),所以按 id 重绑即可。绑不上的块(页面改了、块被删了)
-   * 直接丢掉:宁可不给这条建议,也不要落在错段落上。
-   */
+  /** 仅复用编号和正文都一致的内容。 */
   function withLiveBlocks(payload) {
-    var live = {};
-    extractBlocks(true).forEach(function (b) {
-      live[b.id] = b.range;
+    var live = extractBlocks(true);
+    var current = live.length === payload.blocks.length && live.every(function (b, index) {
+      return b.id === payload.blocks[index].id && b.text === payload.blocks[index].text;
     });
-    var blocks = [];
-    (payload.blocks || []).forEach(function (b) {
-      if (live[b.id]) blocks.push({ id: b.id, text: b.text, range: live[b.id] });
-    });
-    var out = {};
-    for (var k in payload) {
-      if (Object.prototype.hasOwnProperty.call(payload, k)) out[k] = payload[k];
-    }
-    out.blocks = blocks;
-    return out;
+    return Object.assign({}, payload, { blocks: current ? live : [], stale: !current });
   }
 
-  /** 本页由智能高亮落下的「仅本机」批注(带 origin 标记,刷新后仍认得出)。 */
   function smartAnnos() {
-    return store.localList(pagePath()).filter(function (a) {
-      return a && a.visibility === "local" && a.origin === "smart";
-    });
+    return store.localList(pagePath()).filter(anno => store.generatedSmart(anno) && annotationVisible(anno));
   }
 
-  /**
-   * 块内是否已有高亮。用它挡住重复落库 —— 之前 extractBlocks 里那句
-   * `el.closest("mark...")` 是往上找,块不可能在 mark 里,从未命中过,于是
-   * 已高亮的段落会被反复送去判分、再次点击就重复落库。
-   */
-  function blockMarked(block) {
-    if (!block || !block.range) return true;
-    var el = block.range.startContainer;
-    if (el && el.nodeType !== 1) el = el.parentNode;
-    return !!(el && el.querySelector && el.querySelector("mark.aipm-anno-mark"));
+  function validFragment(s) {
+    return s && typeof s.id === "string" && typeof s.quote === "string" &&
+      s.quote.trim().length > 0 && s.quote === s.quote.trim() &&
+      typeof s.prefix === "string" && typeof s.suffix === "string";
   }
 
-  /** 还没有落过高亮的那部分建议(已高亮的不再重复出现)。 */
+  /** 用规范化的前后文唯一定位，再还原 DOM 中的空白和跨节点范围。 */
+  function locateFragment(block, s) {
+    if (!block || !validFragment(s) || block.text === s.quote) return null;
+    var at = -1;
+    for (var i = block.text.indexOf(s.quote); i >= 0; i = block.text.indexOf(s.quote, i + 1)) {
+      var after = i + s.quote.length;
+      if (s.prefix ? !block.text.slice(0, i).endsWith(s.prefix) : i !== 0) continue;
+      if (s.suffix ? !block.text.startsWith(s.suffix, after) : after !== block.text.length) continue;
+      if (at >= 0) return null;
+      at = i;
+    }
+    if (at < 0) return null;
+    at += block.offset;
+    var nodes = collectTextNodes(block.element);
+    var text = nodes.map(function (node) { return node.nodeValue; }).join("");
+    var normalized = 0;
+    var start;
+    var end;
+    var limit = at + s.quote.length;
+    for (var run of text.matchAll(/\S+/g)) {
+      var next = normalized + run[0].length;
+      if (at >= normalized && at < next) start = run.index + at - normalized;
+      if (limit > normalized && limit <= next) {
+        end = run.index + limit - normalized;
+        break;
+      }
+      normalized = next + 1;
+    }
+    if (start === undefined || end === undefined) return null;
+    var range = rangeFromOffsets(nodes, start, end);
+    if (!range || range.toString().replace(/\s+/g, " ") !== s.quote) return null;
+    var key = JSON.stringify([s.id, s.quote, s.prefix, s.suffix]);
+    var anchor = { id: s.id, quote: s.quote, prefix: s.prefix, suffix: s.suffix, key: key };
+    return { anchor: anchor, range: range, start: start, end: end, color: s.color };
+  }
+
   function freshSuggestions(payload) {
-    var byId = {};
-    (payload.blocks || []).forEach(function (b) {
-      byId[b.id] = b;
+    var byId = new Map(payload.blocks.map(function (b) { return [b.id, b]; }));
+    var excluded = store.smartExclusions(pagePath());
+    var replacing = new Set(smartAnnos().map(function (a) { return a.id; }));
+    var occupied = new Map();
+    var selected = new Set();
+    var fresh = [];
+    payload.suggestions.forEach(function (s) {
+      var block = byId.get(s.id);
+      var fragment = locateFragment(block, s);
+      if (!fragment || excluded.has(fragment.anchor.key) || selected.has(s.quote)) return;
+      var spans = occupied.get(s.id) || [];
+      if (spans.some(function (span) {
+        return span.start < fragment.end && fragment.start < span.end;
+      })) return;
+      var offset = 0;
+      for (var node of collectTextNodes(block.element)) {
+        if (offset >= fragment.end) break;
+        offset += node.length;
+        if (offset <= fragment.start) continue;
+        var mark = node.parentElement.closest("mark.aipm-anno-mark");
+        if (mark && !replacing.has(mark.dataset.annoId)) return;
+      }
+      spans.push(fragment);
+      selected.add(s.quote);
+      occupied.set(s.id, spans);
+      fresh.push(fragment);
     });
-    return (payload.suggestions || []).filter(function (s) {
-      var block = byId[s.id];
-      return block && !blockMarked(block);
-    });
+    return fresh;
   }
 
   /** 服务端 degraded 的理由 → 人话。未知理由按「服务暂时不可用」兜底(宁可多说)。 */
@@ -4458,7 +4695,6 @@
     not_in_page: "不属于本页正文",
     no_answer: "服务没给这一段结论",
     budget_exhausted: "今日预算已用完",
-    over_page_limit: "超出每页建议上限",
     not_worth: "不值得高亮",
     below_threshold: "不值得高亮",
     too_short: "过短",
@@ -4480,8 +4716,7 @@
     navigation: 1,
     duplicate: 1,
     not_worth: 1,
-    below_threshold: 1,
-    over_page_limit: 1
+    below_threshold: 1
   };
 
   function reasonLabel(reason) {
@@ -4507,7 +4742,7 @@
     els.smartbar.appendChild(head);
 
     var applied = smartAnnos();
-    var fresh = freshSuggestions(payload);
+    var fresh = applied.length ? [] : freshSuggestions(payload);
     var btn = document.createElement("button");
     btn.type = "button";
     btn.className = "aipm-anno__smart-toggle";
@@ -4525,8 +4760,8 @@
     } else {
       btn.disabled = true;
       btn.textContent = (payload.suggestions || []).length
-        ? "本页已全部高亮"
-        : "本页没有值得高亮的地方";
+        ? "没有可添加的片段"
+        : "当前密度没有合适片段";
     }
     els.smartbar.appendChild(btn);
 
@@ -4541,11 +4776,6 @@
       els.smartbar.appendChild(stale);
     }
 
-    /* 「N 段未判定」只在**真出了问题**时才说。过短、纯符号、代码块、导航目录、
-       与本页其他段落重复、「不值得高亮」、超出每页上限 —— 这些都是刻意不给建议的
-       段落,数量还随页面结构浮动(首页随手一判就有十来个)。把它们计成一个
-       「10 段未判定」摆出来,只会让人以为功能坏了(用户验收意见:「10 段未判定
-       又是什么鬼」)。真正的失败才提示,原因摊在 tooltip 里。 */
     var misses = {};
     var missTotal = 0;
     (payload.degraded || []).forEach(function (d) {
@@ -4558,7 +4788,7 @@
     if (missCodes.length > 0) {
       var note = document.createElement("span");
       note.className = "aipm-anno__smart-note";
-      note.textContent = missTotal + " 段没能判定";
+      note.textContent = missTotal + " 段没能判定，可重新点击智能批注";
       note.title =
         "这些段落没拿到结论:" +
         missCodes
@@ -4572,59 +4802,51 @@
     els.smartbar.appendChild(smartClose);
   }
 
-  /**
-   * 全开:一次性把余下的建议落成「仅本机」。已高亮的块跳过,不重复落。
-   *
-   * 署名写**判分用的那个模型型号**(服务端回的 model id,jev-1.13.0 / deepseek-flash…):
-   * 这些批注说的是模型的判断,署名要指出是哪一次判断给的。
-   */
   function applySmart(payload, opts) {
     if (!smartVisible()) return;
-    var byId = {};
-    (payload.blocks || []).forEach(function (b) {
-      byId[b.id] = b;
-    });
-    var fresh = freshSuggestions(payload);
     var page = pagePath();
+    payload = withLiveBlocks(payload);
+    if (payload.stale) {
+      delete suggestCache[page];
+      setSmartbar("正文已更新，请重新生成。", "warn");
+      return;
+    }
     var now = new Date().toISOString();
     var who = judgeLabel(payload);
-    var added = 0;
-    fresh.forEach(function (s) {
-      var block = byId[s.id];
-      if (!block || !block.range || blockMarked(block)) return;
-      try {
-        store.localAdd({
-          id: store.uid(),
-          page: page,
-          visibility: "local",
-          color: s.color || store.DEFAULT_COLOR,
-          body: "",
-          origin: "smart",
-          author: { githubId: 0, login: who },
-          target: { selectors: computeSelectors(block.range) },
-          replies: [],
-          createdAt: now,
-          updatedAt: now
-        });
-        added++;
-      } catch (err) {
-        setHint(err.message);
-      }
+    var records = freshSuggestions(payload).map(function (s) {
+      return {
+        id: store.uid(),
+        page: page,
+        visibility: "local",
+        color: s.color || store.DEFAULT_COLOR,
+        body: "",
+        origin: "smart",
+        smartOwner: currentSmartOwner(),
+        smartAnchor: s.anchor,
+        author: { githubId: 0, login: who },
+        target: { selectors: computeSelectors(s.range) },
+        replies: [],
+        createdAt: now,
+        updatedAt: now
+      };
     });
-    /* 这一页的自动判分就此用掉(见 autoSmart):往后增加、改色、删除都归用户,
-       自动那条不再插手。 */
-    store.markSmartDone(page);
+    try {
+      store.replaceSmart(page, records);
+      if (completeSuggestions(payload)) store.markSmartDone(page, payload.fingerprint);
+      else store.markSmartIncomplete(page);
+    } catch (err) {
+      refreshLocal();
+      setSmartbar(err.message, "warn");
+      return;
+    }
     refreshLocal();
     renderSuggestions(payload, page, opts);
   }
 
-  /** 全关:把本页由智能高亮落下的批注全部撤掉。手写的批注不受影响。 */
+  /** 用户已修改的批注保留，撤销状态独立于模型选择。 */
   function revertSmart(payload) {
-    smartAnnos().forEach(function (a) {
-      store.localRemove(a.page, a.id);
-    });
-    /* 记录当前页面的撤销操作，后续访问保持用户选择。 */
-    store.markSmartDone(pagePath());
+    store.replaceSmart(pagePath(), []);
+    store.markSmartDone(pagePath(), payload.fingerprint, true);
     refreshLocal();
     renderSuggestions(payload);
   }
@@ -4638,24 +4860,37 @@
     return panelMode === "comments" ? "切回批注(锚在正文某一段上)" : "切到评论(对整页说话)";
   }
 
-  /** 切换批注与评论列表。 */
+  /** 手机进入评论视图时，同时展示输入框和讨论。 */
+  function initialSnap() {
+    if (editorDraft) return "expanded";
+    if (panelMode !== "comments") return "peek";
+    return metrics().half < 265 ? "expanded" : "half";
+  }
+
   function togglePanelMode() {
+    if (busy || restoringDraft) return;
+    if (uncertainDraft()) {
+      setHint("请先查询当前提交结果。");
+      return;
+    }
     passage = null;
     panelMode = panelMode === "comments" ? "annotations" : "comments";
-    // 换模式等于换了一份列表,正在写的那张卡不该跨模式跟过去
     editorDraft = null;
     composerSelection = null;
     syncMode();
     render();
     els.list.scrollTop = 0;
+    if (mode === "sheet" && snap === "peek" && panelMode === "comments") setSnap(initialSnap());
   }
 
   /** 同步标题文字、切换提示与当前模式。 */
   function syncMode() {
     var isComments = panelMode === "comments";
+    panel.dataset.view = panelMode;
     var label = isComments ? "评论" : "批注";
     var hint = modeSwitchHint();
     els.titleLabel.textContent = label;
+    panel.setAttribute("aria-label", isComments ? "文章评论" : "网页批注");
     els.filter.setAttribute("aria-label", "筛选" + label);
     els.title.title = hint;
     els.title.setAttribute("aria-label", hint);
@@ -4679,21 +4914,35 @@
   });
 
   /* 账号按钮提供登录与账号管理入口。 */
+  function closeAccount() {
+    els.acct.hidden = true;
+    if (els.account.hasAttribute("aria-controls")) els.account.setAttribute("aria-expanded", "false");
+  }
+
   function openAccount() {
     if (auth && auth.isLoggedIn()) {
-      els.acct.hidden = !els.acct.hidden;
+      if (!els.acct.hidden) return closeAccount();
+      if (mode === "sheet") setSnap("expanded", false);
+      els.acct.hidden = false;
+      els.account.setAttribute("aria-expanded", "true");
+      els.acct.querySelector("a").focus({ preventScroll: true });
       return;
     }
     if (auth) auth.loginForDraft(draftForLogin());
   }
   els.account.addEventListener("click", openAccount);
+  els.acct.addEventListener("click", function (event) {
+    if (event.target.closest("a")) closePanel();
+  });
+  function closeOutsideAccount(event) {
+    if (!els.acct.hidden && !els.acct.contains(event.target) && !els.account.contains(event.target)) closeAccount();
+  }
+  document.addEventListener("pointerdown", closeOutsideAccount);
+  document.addEventListener("focusin", closeOutsideAccount);
   els.logout.addEventListener("click", function () {
     if (!auth) return;
-    els.acct.hidden = true;
-    auth.logout().then(function () {
-      invalidate();
-      return ensureAnnotationsLoaded();
-    });
+    closeAccount();
+    auth.logout();
   });
 
   /* 点在别处:收起可见范围菜单与卡片上的浮层。这些都是附在卡片上的小浮层,
@@ -4710,19 +4959,26 @@
   function draftForLogin() {
     var current = store.peekDraft();
     if (current && !resumableManualDraft(current)) return null;
+    var paused = panelMode === "comments" && !editorDraft && commentBox?.input.value.trim();
+    var draft = paused ? commentBox.draft : editorDraft;
     if (current && current.page === pagePath() && current.sendState === "unsent") {
+      if (unsentPageComment(current, draft) && draft.body.trim()) {
+        return Object.assign({}, current, { body: draft.body, visibility: draft.visibility });
+      }
       return current;
     }
-    if (editorDraft === null && composerSelection === null && pendingSelection === null) {
+    if (editorDraft?.page && !editorDraft.body.trim()) return null;
+    if (!paused && editorDraft === null && composerSelection === null && pendingSelection === null) {
       return null;
     }
-    var locked =
+    var pageComment = !!paused || isCommentDraft();
+    var locked = pageComment ? null :
       composerSelection !== null
         ? composerSelection
         : pendingSelection !== null
           ? { selectors: pendingSelection.selectors, quote: pendingSelection.quote }
           : null;
-    var editing = editorDraft && editorDraft.kind === "edit";
+    var editing = draft && draft.kind === "edit";
     return {
       source: "manual-v1",
       site: location.origin,
@@ -4735,17 +4991,13 @@
       page: pagePath(),
       color: activeColor,
       style: activeStyle,
-      body: els.input ? els.input.value : "",
-      /* 编辑中的那条原样带上用户选的可见范围(含仅本机);新建的草稿登录回来是要发往
-         服务端的,只在公开与私有之间取。 */
-      visibility: editing ? editorDraft.visibility : activeVis === "private" ? "private" : "public",
+      body: paused ? commentBox.input.value : els.input ? els.input.value : "",
+      visibility: editing || pageComment ? draft.visibility : activeVis === "private" ? "private" : "public",
       /* 正在编辑/回复哪一条:登录回来后要接着编那一条,不能当成新建 ——
          当成新建的话,草稿里没有选区,用户回来只会撞上「先在正文里选中一段话」。 */
       resumeKind: editorDraft ? editorDraft.kind : "create",
       resumeId: editorDraft ? editorDraft.annoId : null,
-      /* 全页评论与划词批注的恢复路径不同(前者没有选区,得回到「写一条评论」那颗
-         按钮的位置上),往返一趟不能把这件事忘掉。 */
-      scope: isCommentDraft() ? "page" : null,
+      scope: pageComment ? "page" : null,
       selectors: locked === null ? null : locked.selectors,
       quote: locked === null ? "" : locked.quote
     };
@@ -4833,7 +5085,7 @@
         setBusy(false);
         if (result.ok) {
           clearMatchingDraft(current);
-          if (editorDraft && editorDraft.requestId === current.requestId) closeEditor();
+          if (editorDraft && editorDraft.requestId === current.requestId) closeEditor(result.id);
           flash("已写入：" + visOptionOf(current.visibility).label, "success");
           return;
         }
@@ -4902,9 +5154,9 @@
       placeholder: "",
       quote: draft.quote || "",
       body: draft.body || "",
-      visibility: resumeKind === "edit" ? draft.visibility : null,
+      visibility: resumeKind === "edit" || draft.scope === "page" ? draft.visibility : null,
       requestId: draft.requestId,
-      page: draft.scope === "page",
+      page: draft.scope === "page" && resumeKind === "create",
       draftId: DRAFT_ID
     };
     composerSelection = draft.selectors
@@ -4917,6 +5169,7 @@
     if (els.input) els.input.focus();
     if (draft.identity === null) {
       var ticket = auth && auth.takeDraftLogin(draft);
+      if (unsentPageComment(draft, editorDraft) && draft.visibility === "local") return;
       if (ticket && auth.isLoggedIn() &&
           (draft.selectors || draft.scope === "page") && editorDraft.kind === "create") {
         showLoginConsent(draft, ticket);
@@ -5049,13 +5302,18 @@
     paint(performance.now());
   }
 
-  function jumpToQuote(proposal) {
-    if (proposal.page !== pagePath()) return false;
+  function proposalRange(proposal) {
+    if (proposal.page !== pagePath() || document.querySelector("[data-aipm-account]")) return null;
     if (typeof proposal.quote !== 'string' || !proposal.quote.trim() ||
         (proposal.prefix !== undefined && typeof proposal.prefix !== 'string') ||
-        (proposal.suffix !== undefined && typeof proposal.suffix !== 'string')) return false;
-    var range = resolveRange([{ type: 'TextQuoteSelector', exact: proposal.quote,
-      prefix: proposal.prefix, suffix: proposal.suffix }]);
+        (proposal.suffix !== undefined && typeof proposal.suffix !== 'string')) return null;
+    return findByQuote(collectTextNodes(contentRoot()), {
+      exact: proposal.quote, prefix: proposal.prefix, suffix: proposal.suffix
+    }, true);
+  }
+
+  function jumpToQuote(proposal) {
+    var range = proposalRange(proposal);
     if (!range) return false;
     var ranges = [];
     collectTextNodes(contentRoot()).forEach(function (node) {
@@ -5076,7 +5334,10 @@
     return true;
   }
 
-  window.__aipmAnno = Object.freeze({ jumpToQuote: jumpToQuote });
+  window.__aipmAnno = Object.freeze({
+    jumpToQuote: jumpToQuote,
+    canLocateQuote: function (proposal) { return proposalRange(proposal) !== null; }
+  });
 
   function jumpToPassage(anno) {
     var target = passageAnchor(anno);
@@ -5097,6 +5358,43 @@
       fragments = [target];
     }
     flashPassage(fragments);
+  }
+
+  function openFromAccount(page) {
+    var key = "aipm-open-annotation";
+    var saved = sessionStorage.getItem(key);
+    if (!saved) return;
+    var target = JSON.parse(saved);
+    if (target.page !== page || target.expiresAt < Date.now()) {
+      sessionStorage.removeItem(key);
+      return;
+    }
+    var anno = annoById(target.id);
+    if (!anno) return;
+    sessionStorage.removeItem(key);
+    requestAnimationFrame(function () {
+      if (pagePath() !== page || !annoById(anno.id) || editorDraft) return;
+      if (!isPageComment(anno) && !target.replyId) {
+        jumpToPassage(anno);
+        return;
+      }
+      passage = null;
+      panelMode = isPageComment(anno) ? "comments" : "annotations";
+      if (target.replyId) openReplyTarget(anno, target.replyId);
+      syncMode();
+      if (panels) panels.claim("annotation");
+      else openPanel();
+      if (mode === "sheet") setSnap("expanded", false);
+      render();
+      var item = els.list.querySelector('[data-anno-id="' + CSS.escape(anno.id) + '"]');
+      if (item) {
+        var reply = target.replyId && item.querySelector('[data-reply-id="' + CSS.escape(target.replyId) + '"]');
+        if (reply) return jumpToReply(reply);
+        item.scrollIntoView({ block: "center" });
+        item.classList.add("is-flash");
+        setTimeout(function () { item.classList.remove("is-flash"); }, 900);
+      }
+    });
   }
 
   /** 从引文元素找回它那条批注,再跳。 */
@@ -5206,6 +5504,11 @@
     }
     if (!open) return;
     if (escape) {
+      if (!els.acct.hidden) {
+        closeAccount();
+        els.account.focus({ preventScroll: true });
+        return;
+      }
       if (document.activeElement && panel.contains(document.activeElement) &&
           document.activeElement.tagName === "TEXTAREA") {
         document.activeElement.blur();
@@ -5216,7 +5519,7 @@
     }
     /* 色板快捷键 1–5:只在面板开着、且没在输入框里打字时生效 */
     if (document.activeElement === els.input) return;
-    if (/^[1-5]$/.test(e.key) && !uncertainDraft()) {
+    if (panelMode === "annotations" && /^[1-5]$/.test(e.key) && !uncertainDraft()) {
       var idx = Number(e.key) - 1;
       if (idx < store.PALETTE.length) {
         activeColor = store.PALETTE[idx].id;
@@ -5265,12 +5568,30 @@
     }
   }
 
+  function resetSmartQueue() {
+    smartRevision++;
+    pendingSmart = null;
+    attemptedAuto = null;
+  }
+
   function onPageChange() {
+    var page = pagePath();
+    if (editorPage !== page) {
+      closePop();
+      closeLoginConsent();
+      resetCommentBox();
+      unmountEditor();
+      editorDraft = composerSelection = null;
+      editorPage = page;
+      publicList = privateList = localList = [];
+      els.list.replaceChildren();
+      els.list.scrollTop = 0;
+      activeVis = null;
+    }
     filters = { annotations: "all", comments: "all" };
     passage = null;
     manualSmartPage = null;
-    smartRevision++;
-    pendingRefresh = null;
+    resetSmartQueue();
     mountEntry();
     hideToolbar();
     syncSmartbar();
@@ -5284,11 +5605,45 @@
 
   window.addEventListener("aipm:auto-smart-change", function () {
     manualSmartPage = null;
-    smartRevision++;
-    pendingRefresh = null;
+    resetSmartQueue();
     refreshLocal();
     syncSmartbar();
     autoSmart();
+  });
+
+  function waitingForSmartSettings() {
+    return manualSmartPage === pagePath() && !els.smartbar.hidden &&
+      els.smartbar.dataset.kind === "busy" && !smartInFlight;
+  }
+
+  function resumeSmart() {
+    if (waitingForSmartSettings()) {
+      smartHighlight({ refresh: auth.isAdmin() });
+    } else autoSmart();
+  }
+
+  window.addEventListener("aipm-integrity-change", resumeSmart);
+  window.addEventListener("aipm-ai-catalog", resumeSmart);
+  window.addEventListener("aipm-ai-change", function (event) {
+    if (!["highlight", "all"].includes(event.detail?.feature)) return;
+    var account = currentSmartOwner();
+    var config = smartConfig(true);
+    var selection = JSON.stringify([account, config?.modelFingerprint, config?.density]);
+    if (smartSelection === selection) return;
+    smartSelection = selection;
+    if (account !== smartAccount) {
+      smartAccount = account;
+      manualSmartPage = null;
+      if (!document.querySelector("[data-aipm-account]")) refreshLocal();
+    }
+    var waiting = waitingForSmartSettings();
+    resetSmartQueue();
+    suggestCache = {};
+    cooldownUntil = 0;
+    setSmartbar("", "");
+    if (waiting) smartHighlight({ refresh: auth.isAdmin() });
+    else if (manualSmartPage === pagePath()) smartHighlight({ ifNeeded: true });
+    else autoSmart();
   });
 
   window.addEventListener("pageshow", function (event) {
@@ -5299,6 +5654,7 @@
     document$.subscribe(onPageChange);
   } else {
     mountEntry();
+    editorPage = pagePath();
   }
 
   /* 正文一滚,工具条就该收 —— 它是 position: fixed 的,锚点(被划的那段话)却跟着
@@ -5330,20 +5686,35 @@
        坐标就跟它要标的那句话对不上了 —— 与滚动同一条道理,一并收掉。 */
     hideToolbar();
     applyMode();
+    syncKeyboard();
   };
+  function syncKeyboard() {
+    var viewport = window.visualViewport;
+    if (mode !== "sheet" || !viewport || !open) {
+      panel.style.bottom = "";
+      return;
+    }
+    var covered = Math.round(window.innerHeight - viewport.height - viewport.offsetTop);
+    panel.style.bottom = covered > 120 ? covered + "px" : "";
+    if (covered > 120 && snap !== "expanded" && panel.contains(document.activeElement)) {
+      setSnap("expanded", false);
+    }
+    applyMetrics();
+  }
+  window.visualViewport?.addEventListener("resize", syncKeyboard, { passive: true });
+  window.visualViewport?.addEventListener("scroll", syncKeyboard, { passive: true });
   window.addEventListener("resize", onViewportChange, { passive: true });
   window.addEventListener("orientationchange", onViewportChange, { passive: true });
   MQ_DOCK.addEventListener("change", onViewportChange);
   MQ_SHEET.addEventListener("change", onViewportChange);
   if (window.ResizeObserver) {
     new ResizeObserver(function () {
-      if (mode !== "sheet") return;
       /* 动画期间列表每帧都在变高变矮,这个回调于是每帧来一次;此时量出来的 peek
          没有任何新信息,却要在动画中间强制一次布局。等吸附落定再对一次账
          (见 markSnapping 的收尾),中间这些直接跳过。 */
       if (panel.classList.contains("is-dragging")) return;
       if (panel.classList.contains("is-snapping")) return;
-      applyMetrics();
+      if (open) applyMetrics();
     }).observe(els.list);
   }
 
@@ -5355,13 +5726,29 @@
   window.addEventListener("aipm-integrity-change", syncLocalAuthor);
 
   if (auth) {
+    var accountToken;
     auth.ready().then(function () {
+      accountToken = auth.token();
       syncLocalAuthor();
       syncComposer();
       if (auth.isLoggedIn()) invalidate();
       ensureAnnotationsLoaded();
     });
     auth.onChange(function () {
+      if (accountToken !== undefined && accountToken !== auth.token()) {
+        accountToken = auth.token();
+        resetCommentBox();
+        unmountEditor();
+        editorDraft = composerSelection = null;
+        activeVis = null;
+        privateList = [];
+        publicList = [];
+        invalidate();
+        if (!document.querySelector("[data-aipm-account]")) {
+          refreshLocal();
+          ensureAnnotationsLoaded();
+        }
+      }
       syncLocalAuthor();
       if (pendingLoginConsent && !auth.sameStoredSession(
         pendingLoginConsent.ticket.token, pendingLoginConsent.ticket.githubId

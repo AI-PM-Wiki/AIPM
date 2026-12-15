@@ -3,7 +3,7 @@ import { createRequire } from 'node:module';
 import { readFileSync } from 'node:fs';
 import { isDeepStrictEqual } from 'node:util';
 
-const require = createRequire(new URL('../annotation-server/package.json', import.meta.url));
+const require = createRequire(new URL('../aipm-server/annotation-server/package.json', import.meta.url));
 const ts = require('typescript');
 const presentation = new Set([
   'annotationByline', 'authorNode', 'avatarOf', 'commentHead', 'displayAuthor', 'initialOf',

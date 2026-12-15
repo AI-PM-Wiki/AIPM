@@ -72,14 +72,15 @@
   const localHost = location.hostname === "localhost" || location.hostname === "127.0.0.1";
   const API_BASE = localHost && window.__aipmLocalApi?.agent
     ? window.__aipmLocalApi.agent
-    : localHost ? "http://127.0.0.1:8787" : "https://docs-agent.nvc.ac";
+    : window.__aipmAnnoStore.ANNO_API_BASE;
   if (localHost && window.__aipmLocalApi?.agent) {
     const endpoint = new URL(API_BASE);
     if (endpoint.protocol !== "http:" || endpoint.hostname !== "127.0.0.1" ||
         endpoint.pathname !== "/" || endpoint.search || endpoint.hash ||
         endpoint.username || endpoint.password) throw new Error("invalid local Agent endpoint");
   }
-  const HISTORY_KEY = "aipm-chat-history";
+  const auth = window.__aipmAnnoAuth;
+  const HISTORY_PREFIX = "aipm-chat-history:";
   const HISTORY_MAX = 20;              // localStorage 条数上限
   const HISTORY_SEND = 8;              // 每次请求携带的最近历史条数
   const ATTACH_MAX = 4;                // 附件个数上限(纯 UI)
@@ -117,14 +118,15 @@
   }
 
   const [{ createAgentEntry }, { createConfirmationView }] = await Promise.all([
-    import('./annotation-agent-entry.js?v=46'),
-    import('./annotation-confirm-view.js?v=46')
+    import('./annotation-agent-entry.js?v=47'),
+    import('./annotation-confirm-view.js?v=47')
   ]).catch((error) => {
     window.__aipmIntegrityFailed = true;
     window.__aipmIntegrityReady = false;
     window.dispatchEvent(new Event('aipm-integrity-change'));
     throw error;
   });
+  await auth.ready();
   const proposalEntry = createAgentEntry();
 
   /* ================================================================
@@ -198,6 +200,19 @@
       '<div class="aipm-chat__ctxbar" hidden></div>' +
       '<div class="aipm-chat__attachbar" hidden></div>' +
       '<textarea class="aipm-chat__input" rows="1" placeholder="提出问题…" aria-label="提问"></textarea>' +
+      '<div class="aipm-chat__options" role="group" aria-label="助手设置">' +
+        '<div class="aipm-chat__model"></div>' +
+        '<label class="aipm-chat__web">' +
+          '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/>' +
+            '<ellipse cx="12" cy="12" rx="4" ry="9"/><path d="M3 12h18"/></svg>' +
+          '<select aria-label="联网搜索">' +
+            '<option value="auto">自动联网</option>' +
+            '<option value="always">始终联网</option>' +
+            '<option value="off">仅站内</option>' +
+          '</select>' +
+          '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>' +
+        '</label>' +
+      '</div>' +
       '<div class="aipm-chat__inputrow">' +
         '<button type="button" class="aipm-chat__attach" title="添加附件(最多 ' + ATTACH_MAX + ' 个)" aria-label="添加附件">' + CLIP_ICON + "</button>" +
         '<button type="submit" class="aipm-chat__send" title="发送" aria-label="发送" disabled>' + SEND_ICON + "</button>" +
@@ -221,6 +236,24 @@
   els.attach = panel.querySelector(".aipm-chat__attach");
   els.file = panel.querySelector(".aipm-chat__file");
   els.grip = panel.querySelector(".aipm-chat__grip");
+
+  const ai = window.AipmAI;
+  const web = panel.querySelector(".aipm-chat__web");
+  const webMode = web.querySelector("select");
+  const webHints = {
+    auto: "助手根据问题决定是否查询外部资料",
+    always: "每次回答都检索外部资料",
+    off: "使用站内文档和本次对话，不检索外部资料",
+  };
+  const updateWebMode = () => {
+    webMode.value = ai.getSearch();
+    web.dataset.mode = webMode.value;
+    web.title = webHints[webMode.value];
+  };
+  ai.mount(panel.querySelector(".aipm-chat__model"), "assistant");
+  updateWebMode();
+  webMode.addEventListener("change", () => ai.setSearch(webMode.value));
+  window.addEventListener("aipm-ai-change", updateWebMode);
 
   /* ================================================================
      Markdown-lite(先 escapeHtml 再转义,防 XSS;系统提示词已约束
@@ -246,7 +279,7 @@
     });
     text = text.replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>");
     text = text.replace(LINK_RE, (m, t, u) =>
-      `<a href="${u}" target="_blank" rel="noopener">${t}</a>`);
+      `<a href="${u}" target="_blank" rel="noopener noreferrer">${t}</a>`);
     text = text.replace(/\x00(\d+)\x00/g, (m, i) => `<code>${codes[+i]}</code>`);
     return text;
   };
@@ -311,6 +344,23 @@
      会话状态与持久化
      ================================================================ */
   const history = [];       // [{role, content}] 内存态,与 localStorage 同步
+  let conversation = null;
+  function currentConversation() {
+    const token = auth.token();
+    const id = auth.user()?.githubId;
+    if (token === null && !auth.user() && localStorage.getItem('aipm-anno-auth') === null) {
+      return { key: HISTORY_PREFIX + 'guest', token: null };
+    }
+    if (!token || !Number.isSafeInteger(id) || id <= 0 || !auth.isVerified() ||
+        !auth.sameStoredSession(token, id)) return null;
+    return { key: HISTORY_PREFIX + id, token };
+  }
+
+  function conversationActive() {
+    const current = currentConversation();
+    return current !== null && conversation?.key === current.key && current.token === conversation.token;
+  }
+
   const summaryViews = new WeakMap();
   let streaming = null;     // { ac: AbortController }
   let turnSeq = 0;          // turn 级令牌:runTurn 捕获自增值;清空/新 turn 使在飞 turn 失效
@@ -321,9 +371,10 @@
      写不下就**只去掉图像内容**再写一次 —— 聊过什么留着,那一轮「重新生成」时
      图重发不了,但这段对话还在。两次都写不下就与加图像之前一样:这一次不存。 */
   const persist = () => {
+    if (!conversationActive()) return false;
     const tail = () => history.slice(-HISTORY_MAX);
     try {
-      localStorage.setItem(HISTORY_KEY, JSON.stringify(tail()));
+      localStorage.setItem(conversation.key, JSON.stringify(tail()));
       return true;
     } catch (e) { /* 多半是配额满了,去掉图像再试一次 */ }
     try {
@@ -336,22 +387,28 @@
             })
           : m
       );
-      localStorage.setItem(HISTORY_KEY, JSON.stringify(lean));
+      localStorage.setItem(conversation.key, JSON.stringify(lean));
       return true;
     } catch (e) { return false; }
   };
 
   const restore = () => {
+    if (!conversationActive()) return;
     try {
-      const raw = localStorage.getItem(HISTORY_KEY);
+      const raw = localStorage.getItem(conversation.key);
       if (!raw) return;
       const arr = JSON.parse(raw);
       if (!Array.isArray(arr)) return;
       for (const m of arr.slice(-HISTORY_MAX))
         if (m && (m.role === "user" || m.role === "assistant") && typeof m.content === "string") {
           const rec = { role: m.role, content: m.content };
+          if (m.role === 'assistant') {
+            if (typeof m.model === 'string') rec.model = m.model.slice(0, 160);
+            if (Array.isArray(m.sources)) rec.sources = mergeSources([], m.sources);
+          }
           if (m.role === 'assistant' && window.__aipmSummary.isSummary(m.summary)) {
             rec.summary = m.summary;
+            if (typeof m.summaryFingerprint === 'string') rec.summaryFingerprint = m.summaryFingerprint;
             rec.summaryView = m.summaryView === 'reading' ? 'reading' : 'mindmap';
           }
           /* 语境随用户消息一起恢复:重新生成那一轮时要按原样重发,
@@ -518,31 +575,104 @@
     return { wrap, bubble, md, sources, meta, actions, copy, regen };
   };
 
-  const renderSources = (ctx) => {
-    ctx.sources.style.display = "none";
-    ctx.sources.textContent = "";
-    for (const r of ctx.sourceList) {
-      const a = document.createElement("a");
-      a.className = "aipm-chat__chip";
-      a.href = r.url;
-      a.target = "_blank";
-      a.rel = "noopener";
-      a.title = r.url;
-      a.textContent = r.title || r.url;
-      ctx.sources.appendChild(a);
-    }
-    if (ctx.sourceList.length) ctx.sources.style.display = "";
+  const sourceRecord = (source) => {
+    if (typeof source?.url !== 'string' || !URL.canParse(source.url)) return null;
+    const url = new URL(source.url);
+    if (url.username || url.password) return null;
+    const internal = url.origin === location.origin || url.origin === 'https://aipm.ac';
+    if (url.protocol !== 'https:' && !(localHost && internal && url.protocol === 'http:')) return null;
+    const title = typeof source.title === 'string' ? source.title.trim().slice(0, 300) : '';
+    const kind = source.kind === 'web' || !internal ? 'web' : 'wiki';
+    return { url: url.href, title: title || url.hostname, kind, read: kind === 'wiki' && source.read === true };
   };
 
-  const fmtUsage = (data) => {
+  const mergeSources = (existing, incoming) => {
+    const pages = new Map();
+    for (const item of [...existing, ...incoming]) {
+      const source = sourceRecord(item);
+      if (!source) continue;
+      const url = new URL(source.url);
+      url.hash = '';
+      const current = pages.get(url.href);
+      if (!current || (source.read && !current.read)) pages.set(url.href, source);
+    }
+    return [...pages.values()];
+  };
+
+  const sourceLink = (r) => {
+    const a = document.createElement('a');
+    a.href = r.url;
+    a.target = '_blank';
+    a.rel = 'noopener noreferrer';
+    a.title = r.title + '\n' + r.url;
+    const title = document.createElement('span');
+    title.textContent = r.title;
+    a.append(title);
+    if (r.kind === 'web') {
+      const host = document.createElement('small');
+      host.textContent = new URL(r.url).hostname;
+      a.append(host);
+    }
+    return a;
+  };
+
+  const renderSources = (ctx) => {
+    const { sources, sourceList } = ctx;
+    sources.style.display = ctx.webStatus || sourceList.length ? '' : 'none';
+    let status = sources.querySelector('[role="status"]');
+    if (ctx.webStatus) {
+      status ??= document.createElement('span');
+      status.className = 'aipm-chat__search-status';
+      status.setAttribute('role', 'status');
+      status.textContent = ctx.webStatus;
+      sources.prepend(status);
+    } else status?.remove();
+    if (!sourceList.length) return;
+
+    const read = sourceList.filter(source => source.read);
+    const webResults = sourceList.filter(source => source.kind === 'web');
+    const candidates = sourceList.filter(source => source.kind === 'wiki' && !source.read);
+    const labels = [];
+    if (read.length) labels.push('查阅站内 ' + read.length + ' 篇');
+    if (webResults.length) labels.push('检索网页 ' + webResults.length + ' 条');
+    if (!labels.length) labels.push('站内检索结果 ' + candidates.length + ' 篇');
+    let details = sources.querySelector('details');
+    if (!details) {
+      details = document.createElement('details');
+      details.append(document.createElement('summary'), document.createElement('div'));
+      sources.append(details);
+    }
+    details.firstElementChild.textContent = labels.join(' · ');
+    const list = details.lastElementChild;
+    const showCandidates = list.querySelector('details')?.open === true;
+    list.replaceChildren();
+    for (const [label, group] of [['已查阅的站内文章', read], ['网页搜索结果', webResults], ['站内候选文章', candidates]]) {
+      if (!group.length) continue;
+      const nested = group === candidates && Boolean(read.length || webResults.length);
+      const section = document.createElement(nested ? 'details' : 'div');
+      if (nested) section.open = showCandidates;
+      if (nested || labels.length > 1) {
+        const heading = document.createElement(nested ? 'summary' : 'strong');
+        heading.textContent = nested ? label + '（' + group.length + '）' : label;
+        section.append(heading);
+      }
+      section.append(...group.map(sourceLink));
+      list.append(section);
+    }
+  };
+
+  const fmtUsage = (data, model) => {
     const parts = [];
+    if (model) parts.push(model);
     if (data.durationMs != null) parts.push(`耗时 ${(data.durationMs / 1000).toFixed(1)} 秒`);
     const usage = data.usage || {};
-    const inTok = usage.input_tokens ?? usage.prompt_tokens;
+    const inTok = usage.input_tokens == null ? usage.prompt_tokens :
+      usage.input_tokens + (usage.cache_read_input_tokens ?? 0) + (usage.cache_creation_input_tokens ?? 0);
     const outTok = usage.output_tokens ?? usage.completion_tokens;
-    if (inTok != null || outTok != null)
-      parts.push(`输入 ${(inTok ?? 0).toLocaleString()} / 输出 ${(outTok ?? 0).toLocaleString()} 词元`);
-    if (data.costUsd != null) parts.push(`成本 $${Number(data.costUsd).toFixed(4)}`);
+    const tokens = [];
+    if (Number.isSafeInteger(inTok) && inTok >= 0) tokens.push('输入 ' + inTok.toLocaleString());
+    if (Number.isSafeInteger(outTok) && outTok >= 0) tokens.push('输出 ' + outTok.toLocaleString());
+    if (tokens.length) parts.push(tokens.join(' / ') + ' Token');
     if (data.numTurns != null) parts.push(`${data.numTurns} 轮`);
     return parts.join(" · ");
   };
@@ -565,6 +695,7 @@
     index_unavailable: "文章索引暂不可用,请稍后重试",
     image_unsupported: "当前模型不接受图像输入,去掉对话框上方的图片语境后再问一次",
     summary_stale: "文章总结已更新，请重新打开 AI 总结后继续讨论。",
+    web_search_failed: "联网搜索暂不可用，请稍后重试或选择仅站内。",
     internal: "服务内部错误,请稍后重试",
     http_400: "请求格式有误,请重试",
     http_403: "无权访问问答服务",
@@ -973,7 +1104,7 @@
 
   /* 重新生成:截断该回答之后的历史,重发其上方那条用户消息、页面与语境。 */
   const regenerate = (aiWrap) => {
-    if (streaming) return;
+    if (streaming || !aiWrap.isConnected || !conversationActive()) return;
     let prev = aiWrap.previousElementSibling;
     while (prev && !prev.classList.contains("aipm-chat__msg--user"))
       prev = prev.previousElementSibling;
@@ -1010,6 +1141,8 @@
       throw new Error('proposal request identity unavailable');
     }
     const protectedCard = document.createElement('div');
+    const owner = conversation;
+    const activeCard = () => owner === conversation && protectedCard.isConnected && conversationActive();
     protectedCard.className = 'aipm-chat__proposal';
     const previewHost = document.createElement('div');
     previewHost.className = 'aipm-chat__proposal-preview';
@@ -1052,7 +1185,7 @@
     }
     choices.value = selectedVisibility;
     choices.addEventListener('change', () => {
-      if (open.disabled || choiceLocked) {
+      if (!activeCard() || open.disabled || choiceLocked) {
         choices.value = selectedVisibility;
         return;
       }
@@ -1071,7 +1204,12 @@
     protectedCard.append(footer, notice);
     wrap.appendChild(protectedCard);
     open.addEventListener('click', async (event) => {
-      if (!event.isTrusted || open.disabled) return;
+      if (!event.isTrusted || open.disabled || !activeCard()) return;
+      if (proposal.page !== location.pathname) {
+        notice.textContent = '这条建议不在当前页面，请返回原文后采纳。';
+        protectedCard.dataset.state = 'warning';
+        return;
+      }
       selectedVisibility = choices.value;
       proposalEntry.chooseVisibility(proposal, selectedVisibility, { lock: true });
       choiceLocked = true;
@@ -1098,7 +1236,12 @@
           login.type = 'button';
           login.textContent = '登录后手动恢复';
           login.addEventListener('click', (action) => {
-            if (action.isTrusted) entry.loginDraft(chosenProposal);
+            if (!action.isTrusted || !activeCard()) return;
+            if (chosenProposal.page !== location.pathname) {
+              notice.textContent = '这条建议不在当前页面，请返回原文后登录。';
+              return;
+            }
+            entry.loginDraft(chosenProposal);
           });
           protectedCard.append(login);
           notice.textContent = '登录回跳后，请在历史建议卡中手动确认。';
@@ -1121,7 +1264,7 @@
      ================================================================ */
   /* 发送按钮可用性:非流式且无文本且无附件时禁用 */
   const updateSendState = () => {
-    els.send.disabled = !streaming && !els.input.value.trim() && !attachments.length;
+    els.send.disabled = !conversation || (!streaming && !els.input.value.trim() && !attachments.length);
   };
 
   const setStreamingUI = (on) => {
@@ -1136,9 +1279,11 @@
   /* 一轮问答:用户消息已入 history(由 postUser / regenerate 负责),
      这里只负责 AI 气泡与流式接收。context 是这一轮随行的语境条目。 */
   const runTurn = async (message, context, page) => {
+    if (!conversationActive()) return;
+    const owner = conversation;
     const myTurn = ++turnSeq;             // 捕获本 turn 令牌:清空/新 turn 后本 turn 失效
     const t = addAiBubble();
-    const ctx = { acc: "", sources: t.sources, sourceList: [], sourceSeen: new Set(), requestId: null, proposals: [], summary: null };
+    const ctx = { acc: "", sources: t.sources, sourceList: [], requestId: null, proposals: [], summary: null };
     let finished = false;                 // 收尾只执行一次(done/error/流自然结束)
     setThinking(t.md);
     setStreamingUI(true);
@@ -1157,7 +1302,6 @@
     };
     if (typeof page === "string") body.page = page;
     const summaryTurn = history.findLast(turn => turn.summary?.page === page);
-    if (summaryTurn) body.summaryRevision = summaryTurn.summary.revision;
     /* 显式语境为空时省略 context；本轮页面单独发送。 */
     const wire = CTX && context && context.length ? CTX.toPayload(context) : [];
     if (wire.length) body.context = wire;
@@ -1167,7 +1311,7 @@
        否则清空后发送按钮仍卡在"停止生成" */
     let retained = null;
     const retainProposalTurn = (content, terminal, errorCode) => {
-      if (myTurn !== turnSeq) return;
+      if (myTurn !== turnSeq || owner !== conversation || !conversationActive()) return;
       if (!retained) {
         retained = { role: 'assistant' };
         history.push(retained);
@@ -1175,45 +1319,68 @@
       }
       Object.assign(retained, { content, terminal, errorCode,
         summary: ctx.summary || undefined,
+        summaryFingerprint: ctx.summary ? ctx.summaryFingerprint : undefined,
+        model: ctx.model,
+        sources: ctx.sourceList.length ? ctx.sourceList : undefined,
         proposals: ctx.proposals.length ? ctx.proposals : undefined });
       persist();
     };
     const finish = (assistantText, errorCode = 'network') => {
       if (finished) return;
       finished = true;
-      const stale = myTurn !== turnSeq;
-      if (!stale && (assistantText || ctx.proposals.length || ctx.summary)) {
+      if (myTurn !== turnSeq || owner !== conversation || !conversationActive()) return;
+      if (ctx.searching) {
+        ctx.webStatus = "联网搜索未完成。";
+        renderSources(ctx);
+      }
+      if (assistantText || ctx.proposals.length || ctx.summary) {
         retainProposalTurn(assistantText ?? ctx.acc, assistantText === null ? 'error' : 'done',
           assistantText === null ? errorCode : undefined);
       }
       setStreamingUI(false);
       updateSendState();
-      if (!stale) showActions(t, assistantText || ctx.acc || "");
-      if (!stale)
-        track("assistant_message_stream_end", Object.assign(env(), {
-          ok: !!assistantText,
-          chars: (assistantText || ctx.acc || "").length,
-          sources: ctx.sourceList.length,
-        }));
+      showActions(t, assistantText || ctx.acc || "");
+      track("assistant_message_stream_end", Object.assign(env(), {
+        ok: !!assistantText,
+        chars: (assistantText || ctx.acc || "").length,
+        sources: ctx.sourceList.length,
+      }));
     };
 
+    let headers;
+    try {
+      const assistant = ai.request('assistant');
+      headers = { "Content-Type": "application/json", ...assistant.headers };
+      const summaries = ai.request('summary', { optional: true });
+      const continuing = summaries && summaryTurn?.summaryFingerprint === summaries.fingerprint;
+      const askingForSummary = /总结|摘要|精读|概括|思维导图|脑图|内容提要|summari[sz]e|summary|mind ?map/iu.test(message);
+      if (continuing) body.summaryRevision = summaryTurn.summary.revision;
+      if (summaries && (!summaries.personal || continuing || askingForSummary)) {
+        Object.assign(headers, summaries.headers);
+        ctx.summaryFingerprint = summaries.fingerprint;
+      } else body.allowSummary = false;
+      body.webMode = assistant.search;
+    } catch (error) {
+      t.bubble.classList.add('is-error');
+      t.md.textContent = error.message;
+      finish(null, 'model_config');
+      return;
+    }
     try {
       const acceptance = await refreshLocalAcceptance(requestSignal);
+      if (myTurn !== turnSeq || owner !== conversation || !conversationActive()) return;
       if (acceptance && (acceptance.halted || (acceptance.limit !== null && acceptance.sent >= acceptance.limit))) {
         t.bubble.classList.add('is-error');
         t.md.textContent = acceptance.halted ? '本机验收模型连接已停止，请联系环境维护者检查。' : ERROR_TEXT.acceptance_limit;
         finish(null, 'acceptance_limit');
         return;
       }
-      const headers = { "Content-Type": "application/json" };
-      const annotationAuth = window.__aipmAnnoAuth;
-      const annotationToken = annotationAuth && typeof annotationAuth.token === "function"
-        ? annotationAuth.token() : null;
-      const annotationIdentity = annotationAuth?.user?.()?.githubId ?? null;
+      const annotationToken = owner.token;
       if (typeof annotationToken === "string" && annotationToken.length > 0)
         headers["X-AIPM-Annotation-Token"] = annotationToken;
       const res = await fetch(API_BASE + "/api/chat", {
         method: "POST",
+        redirect: "error",
         headers,
         body: JSON.stringify(body),
         signal: requestSignal,
@@ -1237,19 +1404,24 @@
       const reader = res.body.getReader();
       const decoder = new TextDecoder();
       const feed = parseSse((event, data) => {
-        if (myTurn !== turnSeq || finished) return;
+        if (myTurn !== turnSeq || finished || owner !== conversation || !conversationActive()) return;
         switch (event) {
           case "ready":
             ctx.requestId = data.requestId || null;
+            if (typeof data.model === 'string') ctx.model = data.model.slice(0, 160);
             break;
           case "sources":
-            for (const r of (data.results || [])) {
-              if (r && r.url && !ctx.sourceSeen.has(r.url)) {
-                ctx.sourceSeen.add(r.url);
-                ctx.sourceList.push({ title: r.title || r.url, url: r.url });
-              }
+            if (data.kind === 'web') {
+              ctx.searching = data.state === 'searching';
+              ctx.webStatus = ctx.searching ? '正在查询外部资料…'
+                : data.state === 'error' ? '联网搜索失败，本次检索没有返回资料。'
+                : data.results?.length ? '' : '本次检索未找到相关网页。';
             }
+            ctx.sourceList = mergeSources(ctx.sourceList, (data.results || []).map(item => ({
+              ...item, kind: data.kind, read: data.state === 'read',
+            })));
             renderSources(ctx);
+            scrollBottom(false);
             break;
           case "summary":
             if (requestSignal.aborted || !window.__aipmSummary.isSummary(data.summary) ||
@@ -1267,13 +1439,9 @@
           case "proposal":
             /* 一条待确认的批注建议。形状过不了的直接不渲染 —— 采纳那一步在批注
                面板里还会再校验一遍,两边各自成立。 */
-            if (isProposalShaped(data) && !ctx.proposals.some((p) => p.id === data.id)) {
-              if ((annotationAuth?.user?.()?.githubId ?? null) !== annotationIdentity ||
-                  (annotationAuth?.token?.() ?? null) !== annotationToken) {
-                throw new Error('proposal identity changed');
-              }
+            if (isProposalShaped(data) && data.page === page && !ctx.proposals.some((p) => p.id === data.id)) {
               data.requestId = crypto.randomUUID();
-              proposalEntry.rememberProposal(data);
+              proposalEntry.rememberProposal(data, page);
               ctx.proposals.push(data);
               retainProposalTurn(ctx.acc, 'pending');
               addProposalCard(t.wrap, data);
@@ -1288,8 +1456,7 @@
             break;
           case "done":
             t.md.innerHTML = ctx.acc ? mdLite(ctx.acc) : "";
-            if (data.usage || data.costUsd != null || data.durationMs != null || data.numTurns != null)
-              t.meta.textContent = fmtUsage(data);
+            t.meta.textContent = fmtUsage(data, ctx.model);
             finish(ctx.acc);
             if (hasLocalAcceptanceStatus()) void refreshLocalAcceptance();
             break;
@@ -1339,6 +1506,7 @@
 
   /* 用户消息入 history + 渲染气泡(语境按条列出,附件以 [附件] 文本附注进消息体) */
   const postUser = (text, files, context) => {
+    if (!conversationActive()) return;
     let sent = text;
     if (files && files.length) {
       const note = files.map((f) => `${f.name}(${f.size != null ? fmtSize(f.size) : "?"})`).join(", ");
@@ -1355,7 +1523,7 @@
   };
 
   const submit = () => {
-    if (streaming) return;
+    if (streaming || !conversationActive()) return;
     pruneCtxForPage();
     const text = els.input.value.trim();
     if (!text && !attachments.length) return;
@@ -1381,6 +1549,7 @@
   };
 
   const addFiles = (list) => {
+    if (!conversationActive()) return;
     for (const f of list || []) {
       if (!f || !f.name) continue;
       if (attachments.some((a) => a.name === f.name && a.size === f.size)) continue;
@@ -1416,9 +1585,15 @@
     updateSendState();
   };
 
-  els.attach.addEventListener("click", () => els.file.click());
+  let attachmentOwner = null;
+  els.attach.addEventListener("click", () => {
+    if (!conversationActive()) return;
+    attachmentOwner = conversation;
+    els.file.click();
+  });
   els.file.addEventListener("change", () => {
-    addFiles(els.file.files);
+    if (attachmentOwner === conversation) addFiles(els.file.files);
+    attachmentOwner = null;
     els.file.value = "";
   });
   els.composer.addEventListener("dragover", (e) => {
@@ -1520,7 +1695,7 @@
    * 语境不参与发送按钮的可用性:提问必须有文字,光有语境发不出去。
    */
   const attachContext = (item) => {
-    if (CTX === null) return { ok: false, code: "unavailable" };
+    if (CTX === null || !conversationActive()) return { ok: false, code: "unavailable" };
     const res = CTX.upsert(pendingCtx, item);
     if (!res.ok) return res;
     pendingCtx = res.items;
@@ -1769,13 +1944,21 @@
     closePanel("backdrop");
   });
 
-  els.clear.addEventListener("click", () => {
-    if (streaming) streaming.ac.abort();          // 中止在飞请求:其 finish() 随即复位流式状态,清空后立即可用
-    turnSeq++;                            // 在飞 turn 失效:其 finish()/写回成为 no-op
+  function clearConversation() {
+    turnSeq++;
+    streaming?.ac.abort();
+    setStreamingUI(false);
+    for (const record of history) summaryViews.get(record)?.dispose();
     history.length = 0;
-    persist();
-    els.msgs.textContent = "";
+    els.msgs.querySelectorAll('.aipm-chat__proposal iframe').forEach(frame => frame.remove());
+    els.msgs.replaceChildren();
     addDisclaimer();
+    updateSendState();
+  }
+  els.clear.addEventListener("click", () => {
+    if (!conversationActive()) return;
+    clearConversation();
+    persist();
     ensureEmpty();
   });
 
@@ -1836,9 +2019,7 @@
   /* ================================================================
      启动:恢复历史、渲染、初始形态
      ================================================================ */
-  addDisclaimer();
-  restore();
-  if (history.length) {
+  function renderHistory() {
     history.forEach((m, i) => {
       if (m.role === "user") {
         // 附件形态不持久化:恢复时按存入 history 的完整文本展示
@@ -1847,6 +2028,8 @@
       } else {
         const t = addAiBubble();
         if (!m.summary || m.terminal) t.md.innerHTML = mdLite(m.content);
+        if (m.model) t.meta.textContent = m.model;
+        if (m.sources?.length) renderSources({ sources: t.sources, sourceList: m.sources });
         if (m.summary) renderSummary(t, m);
         if (m.terminal === 'error' || m.terminal === 'pending') {
           t.bubble.classList.add('is-error');
@@ -1859,10 +2042,48 @@
         showActions(t, m.content);
       }
     });
-  } else {
-    ensureEmpty();
+    const draft = proposalEntry.restoreLoginDraft();
+    if (isProposalShaped(draft) &&
+        !history.some(turn => turn.proposals?.some(p => p.requestId === draft.requestId))) {
+      const t = addAiBubble();
+      t.md.textContent = '登录前选择的草稿，请核对后手动确认。';
+      addProposalCard(t.wrap, draft, true);
+    } else if (!history.length) ensureEmpty();
   }
-  updateSendState();
+
+  function syncConversation() {
+    const next = currentConversation();
+    if (conversation && next?.key === conversation.key && next.token === conversation.token) return;
+    conversation = next;
+    clearConversation();
+    pendingCtx = [];
+    expandedCtx.clear();
+    attachments = [];
+    attachmentOwner = null;
+    els.input.value = "";
+    els.file.value = "";
+    els.composer.classList.remove('is-dragover', 'is-multiline');
+    els.input.style.height = '';
+    renderCtx();
+    renderAttach();
+    els.composer.inert = !next;
+    els.clear.disabled = !next;
+    if (next) {
+      restore();
+      renderHistory();
+    } else {
+      const status = document.createElement('p');
+      status.setAttribute('role', 'status');
+      status.textContent = '账号尚未通过验证，暂时无法查看或发送对话。';
+      els.msgs.append(status);
+    }
+  }
+  auth.onChange(syncConversation);
+  window.addEventListener('storage', event => {
+    if (event.key === 'aipm-anno-auth' || event.key === null) syncConversation();
+  });
+  window.addEventListener('pageshow', syncConversation);
+  syncConversation();
   applyMode();
   if (hasLocalAcceptanceStatus()) void refreshLocalAcceptance();
 
@@ -1899,6 +2120,7 @@
   }
 
   function renderSummary(turn, record) {
+    const owner = conversation;
     summaryViews.get(record)?.dispose();
     const host = document.createElement('div');
     host.className = 'aipm-chat__summary';
@@ -1906,8 +2128,13 @@
     turn.md.after(host);
     const view = window.__aipmSummary.createView({
       host, navigate: navigateSummary, view: record.summaryView,
-      onViewChange: selected => { record.summaryView = selected; persist(); },
+      onViewChange: selected => {
+        if (owner !== conversation || !host.isConnected) return;
+        record.summaryView = selected;
+        persist();
+      },
       continueChat: (summary, selection) => {
+        if (owner !== conversation || !host.isConnected) return;
         const result = window.__aipmChat.openSummary(summary, selection);
         if (!result.ok) view.setError(result.message);
       },
@@ -1918,6 +2145,7 @@
 
   window.__aipmChat = {
     openSummary: (summary, selection = { view: 'mindmap' }) => {
+      if (!conversationActive()) return { ok: false, message: '请在账号验证完成后继续讨论。' };
       if (!window.__aipmSummary.isSummary(summary) || summary.page !== location.pathname) {
         return { ok: false, message: '总结对应的文章已经变化，请重新打开总结。' };
       }
@@ -1942,7 +2170,9 @@
         renderCtx();
       }
       const content = window.__aipmSummary.contextText(summary);
-      let record = history.findLast(turn => turn.summary?.revision === summary.revision && turn.summary.page === summary.page);
+      const summaryFingerprint = ai.request('summary', { optional: true })?.fingerprint;
+      let record = history.findLast(turn => turn.summary?.revision === summary.revision &&
+        turn.summary.page === summary.page && turn.summaryFingerprint === summaryFingerprint);
       if (!record) {
         clearEmpty();
         const message = '一起阅读《' + summary.title + '》的 AI 总结。';
@@ -1951,7 +2181,7 @@
         history.push({ role: 'user', content: message, page: summary.page });
         const t = addAiBubble();
         t.wrap.setAttribute('data-hidx', history.length);
-        record = { role: 'assistant', content, summary, summaryView: selection.view };
+        record = { role: 'assistant', content, summary, summaryFingerprint, summaryView: selection.view };
         history.push(record);
         renderSummary(t, record);
         showActions(t, content);

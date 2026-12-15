@@ -62,6 +62,15 @@ class SiteNavigationCase(unittest.TestCase):
         self.assertEqual(context["site_navigation"]["sites"][0]["name"], "产品")
         self.assertEqual(context["site_navigation"]["sites"][0]["url"], "product-manager/")
 
+    def test_account_resolves_article_titles_across_spaces(self):
+        context = self.page_context(self.navigation(), "account/index.md")
+        titles = context["article_titles"]
+        self.assertEqual(titles["/ai/rag/"], "RAG 基础")
+        self.assertEqual(titles["/pm/requirements/"], "需求分析")
+        self.assertEqual(titles["/"], "简介")
+        self.assertNotIn("/account/", titles)
+        self.assertNotIn("article_titles", self.page_context(self.navigation(), "ai/rag.md"))
+
 
 if __name__ == "__main__":
     unittest.main()

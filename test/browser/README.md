@@ -12,12 +12,12 @@ uv run --frozen --group browser python scripts/release_check.py dev --plan
 uv run --frozen --group browser python scripts/release_check.py dev
 ```
 
-站点构建需要 `mkdocs-material`。按清单初始化需要的服务，服务使用 Node.js 22 或更高版本。比较 `annotation.js` 需要 `annotation-server` 或仓库根目录安装的 TypeScript。批注界面与点赞用例还需要 `ego-browser`。准备全部依赖时执行以下命令。
+站点构建需要 `mkdocs-material`。登录、批注、智能高亮、问答和总结使用统一的 `aipm-server` 子模块，运行环境使用 Node.js 24.12+ 或 26。现有浏览器用例通过根目录的 `agent-server` 和 `annotation-server` 符号链接访问其中的功能模块。比较 `annotation.js` 需要 `aipm-server/annotation-server` 或仓库根目录安装的 TypeScript。批注界面与点赞用例还需要 `ego-browser`。准备全部依赖时执行以下命令。
 
 ```bash
 git submodule update --init --recursive --jobs 3
-npm --prefix agent-server ci
-npm --prefix annotation-server ci
+npm --prefix aipm-server run setup
+npm --prefix aipm-server run typecheck
 uv sync --frozen --group browser
 uv run --frozen --group browser playwright install chromium
 ```
@@ -30,6 +30,20 @@ uv run --frozen --group browser --env-file ~/.config/ai-pm-wiki/test.env python 
 uv run --frozen --group browser --env-file ~/.config/ai-pm-wiki/test.env python scripts/release_check.py main
 ```
 
+### 统一后端界面验收
+
+发布检查的 `check_ai_platform` 模块运行独立的统一服务，验证普通会话的管理权限、访客权限、个人模型连接、密钥隔离、密度切换与撤销、快速摘要、精读、思维导图、拓展阅读和联网回答。使用真实模型和外部检索，会消耗配额。
+
+`test_account_menu_and_private_notes` 与 `test_local_selection_and_nested_replies` 验证用户中心的选区批注、整篇评论、回复归类和原文定位，覆盖本机划线、私有评论、回复对象、单条删除、保留后续回复与刷新。响应式布局用例还会检查手机导航的行列、站内栏目切换和屏幕边界。
+
+要检查持续运行的预览站点，可用 `uv run mkdocs serve --livereload --dev-addr 127.0.0.1:8036` 启动站点，并按照 [统一后端说明](../../aipm-server/README.md) 启动预览服务。个人服务用例会把授权模型凭据填入隔离的 Chromium 标签页，只能在受信任的本机预览上运行。
+
+```bash
+mkdir -p meta/runtime
+TMPDIR="$PWD/meta/runtime" uv run --frozen --group browser python test/browser/platform_acceptance.py
+TMPDIR="$PWD/meta/runtime" uv run --frozen --group browser --env-file ~/.config/ai-pm-wiki/test.env python test/browser/platform_personal.py
+```
+
 ### 选择范围
 
 脚本从 `origin/dev` 或 `origin/main` 与当前提交的共同祖先计算完整差异。重命名同时检查原路径和新路径，多个改动取并集。站点改动保留空白、构建、字符、上游引用、导航和站内链接检查。只修改仓库说明时执行空白与上游引用检查，单元测试文件单独改动时执行相关单元测试。
@@ -39,6 +53,8 @@ uv run --frozen --group browser --env-file ~/.config/ai-pm-wiki/test.env python 
 | 普通正文或插图 | 根据用例直接引用的页面、书籍、公式、导航等选择。普通正文无需浏览器 |
 | 批注卡片样式、署名、短引文 | 批注界面、点赞、手写草稿、智能批注及相关设置和搜索交互 |
 | 批注登录、存储、许可或服务 | 扩展到涉及的登录、缓存、Agent 确认和真实服务检查 |
+| `aipm-server` 版本更新 | 同时检查批注、登录、智能高亮、助手、图表及移动端，执行统一后端类型检查 |
+| 用户中心、管理页面及 AI 设置 | 对应的账号、批注和阅读交互，AI 设置还覆盖助手与模型调用 |
 | 仅修改 `mkdocs.yml` 的 `nav` | 文章导航、站点切换、书籍导航、阅读设置、搜索和智能批注 |
 | 主题、共享构建、测试运行器或无法识别的路径 | 全部浏览器检查 |
 
@@ -81,6 +97,8 @@ TMPDIR=meta/r uv run python3 test/browser/run.py --group oauth --report meta/bro
 
 真实 GitHub OAuth 用例需要 `AIPM_REAL_GITHUB_CLIENT_ID`、`AIPM_REAL_GITHUB_CLIENT_SECRET` 和 `AIPM_REAL_GITHUB_ID`，并需要对应账号完成浏览器授权。批注服务的开发登录接口只用于隔离服务的许可与持久化检查；该结果不覆盖 GitHub OAuth。
 
+设置 `AIPM_TEST_GITHUB_INTERACTIVE=1` 后，涉及登录的旧缓存用例会显示独立 Chromium 窗口，允许每次授权使用五分钟。请在 GitHub 页面完成登录和授权。用例使用隔离的浏览器上下文，按场景重新发起授权。配置 `AIPM_REAL_TEXT_ONLY_MODEL` 时请选择明确拒绝图片输入的模型，接受图片的服务无法验证拒收提示。
+
 ## 全文 AI 总结验收
 
 全文 AI 总结使用真实模型和真实索引运行。以下命令执行六个客户端的并发请求、完整文章输入检查、服务重启后的缓存复用，然后保留隔离服务供 ego-browser 继续检查：
@@ -120,6 +138,7 @@ TMPDIR="$PWD/meta/browser/summary-runtime" node --import ./agent-server/node_mod
 | --- | --- |
 | `AIPM_TEST_WORK_DIR` | 浏览器组的独立工作目录，缺省为仓库内的 `meta/browser`；同时运行多组检查时分别指定 |
 | `AIPM_TEST_AGENT_PORT` | Agent 服务 |
+| `AIPM_TEST_PLATFORM_PORT` | 统一服务 |
 | `AIPM_TEST_ANNOTATION_PORT` | 批注请求记录代理 |
 | `AIPM_TEST_MODEL_PROXY_PORT` | 模型请求记录代理 |
 | `AIPM_TEST_ANNOTATION_SERVICE_PORT` | 公共底座的真实批注服务 |
@@ -185,9 +204,16 @@ await checkLocalConfirmation({ directory: '/absolute/repo/meta/local-confirmatio
 再次点击「删除划线」将其移除。另会检查再次选中原文、为划线补充笔记和键盘操作。
 两个模式分别选择全部、公开、私有、仅本机，检查私有内容的登录入口、智能批注按钮的显示范围、
 模式切换时的独立选择与刷新后恢复全部。
-用例通过界面创建三种可见范围的评论和回复，核对筛选结果、键盘排序、卡片边框、
-至少 8 CSS 像素的卡片间距与横向溢出。随后保留数据重启服务并更新 GitHub 登录 ID，
-验证混合大小写、仅大小写变更、已有会话、历史评论、回复、主页链接与本机记录的展示。
+用例通过界面创建三种可见范围的评论和回复，核对筛选结果、键盘排序、分隔线、内容间距与横向溢出。
+评论输入框检查覆盖 1280、960、390、320 CSS 像素宽度和 320 × 260 的低高度窗口。
+检查顶部输入框、焦点、空白禁发、换行、快捷发布、滚动、收起和切换视图后的草稿保留。
+通过 `uv run python3 test/browser/run.py draft_real --group independent` 验证访客在输入前后选择可见范围、
+手机触控发布、登录中断后的草稿恢复，以及查询提交结果后刷新页面时的评论数量。
+随后保留数据重启服务并更新 GitHub 登录 ID，
+验证混合大小写、仅大小写变更、已有会话、历史评论、回复和本机记录的展示。
+点击自己的头像进入用户中心，填写评论后点击头像会在新标签页打开主页并保留草稿。
+「我的评论」和「我的回复」检查三种可见范围、按文章标题搜索、返回原回复及手机显示。需要复用当前测试的 ego-browser 空间时，可设置 `AIPM_TEST_UI_SPACE_ID`，复用时由调用方在检查结束后关闭该空间。
+退出登录后通过回复头像访问作者在本文中的公开互动，检查显示范围、窄屏布局和返回原回复时的键盘焦点。
 服务端 `unit-check`
 同时检查同名账号之间的权限隔离、内容时间与点赞保留。
 本机作者资料按记录中的 `githubId` 同步，没有账号标识的记录保留原有署名。

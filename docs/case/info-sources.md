@@ -15,6 +15,8 @@ description: 高质量信息渠道索引：中文社区、博客、Newsletter �
 | 中文问答 | 知乎 | 需登录，公开页可读 | WebFetch 公开页 |
 | 海外产品/增长一手 | X、Newsletter、博客 | X 需登录 | 登录态需用户协助 |
 | 教程与文档 | 人人都是产品经理、GitHub Docs、awesome 列表 | 公开 | WebFetch |
+| AI 助手联网检索与拓展阅读 | Hugging Face Papers、Wikipedia、Tavily | [访问方式与证据范围](#ai-联网检索) | 核对检索词、日期和原始出处 |
+| 模型目录与价格 | DeepSeek、OpenRouter、BaseLLM、models.dev、New API | [价格口径](#模型目录与价格) | 核对厂商、模型 ID、缓存与计价时段 |
 | 经典书籍精读 | 本站 [读书笔记](books/index.md) 系列 | 本仓库 `docs/case/books/`，已读原书全文 | 可直接引用；引用前核对原书章节 |
 
 ```mermaid
@@ -92,6 +94,29 @@ flowchart TD
 | Awesome-LLM | https://github.com/Hannibal046/Awesome-LLM | 大模型学习资源索引 | 公开 |
 | 大模型官方文档（OpenAI/Anthropic 等） | 见 [资源清单](resources.md) 官方文档一节 | 官方能力与定价 | 公开 |
 
+### AI 联网检索
+
+AI 助手从站内公开索引挑选与当前问题有关的词语。拓展阅读使用当前文章标题，必要时参考章节标题。英文检索会把技术名词和限定词一起翻译。例如，查询 RAG 权限过滤时，检索词同时包含 `access control` 和 `retrieval augmented generation`。搜索服务收到的是检索词，私有批注、历史对话和选区内容不会直接传给搜索服务。
+
+| 渠道 | 访问方式 | 可用资料 | 如何核对 |
+| --- | --- | --- | --- |
+| [Hugging Face Papers](https://huggingface.co/docs/hub/paper-pages.md) | 公开检索 | 论文题名、日期和摘要片段 | 打开结果中的 arXiv 链接，核对论文版本、实验条件和结论 |
+| [Wikipedia](https://en.wikipedia.org/w/api.php?action=help&modules=query%2Bextracts&format=json&helpformat=raw) | 公开检索 | 中文或英文词条的导言 | 查看词条参考文献，追溯原始研究或公告 |
+| [Tavily Search](https://docs.tavily.com/documentation/api-reference/endpoint/search.md) | 需要站点配置 API Key | 网页标题、链接与检索片段 | 优先查看作者原文、官方文档和发布日期 |
+
+站点默认并行检索论文和百科。站点配置 Tavily 后，联网请求使用通用网页搜索。检索结果包含来源、实际查询词和匹配数量。摘要片段只支持其中明确提及的内容。确认实验数字、产品版本或实施效果时，请打开原文核对。
+
+### 模型目录与价格
+
+模型服务的可用清单取自当前凭据对应的模型目录。站点的费用估算按每百万 Token 的美元单价计算，核对时要区分输入、输出、缓存读取与写入。
+
+| 来源 | 核对重点 |
+| --- | --- |
+| [DeepSeek 官方价格](https://api-docs.deepseek.com/quick_start/pricing/) | 工作日计价时段、节假日、缓存命中与未命中 |
+| [OpenRouter 模型目录](https://openrouter.ai/api/v1/models) | 完整模型 ID、每个 Token 的价格、上下文区间 |
+| [BaseLLM](https://github.com/basellm/llm-metadata) 与 [models.dev](https://models.dev/) | 厂商、地区、币种、汇率与更新时间。公开参考价格需要与实际账单核对 |
+| [New API](https://github.com/QuantumNous/new-api) | 部署服务的公开价格、计费类型、分组倍率与折扣 |
+
 ### 读书笔记（本站原创精读）
 
 本站 [读书笔记系列](books/index.md)（`docs/case/books/`）：基于原书全文的原创精读笔记，统一结构含「核心框架 / 关键概念与观点 / 与 AI 产品经理的结合点 / 局限与批判 / 可引用原文」，外文原版注明原文与中文译文。作为本站自有信息源，与上表各渠道互补：渠道解决去哪找，笔记沉淀读什么、怎么读。
@@ -111,7 +136,13 @@ flowchart TD
 
 | 日期 | 变更 | 说明 |
 | --- | --- | --- |
+| 2026-12-16 | 新增 | 模型目录、官方价格与公开参考数据的核对方法 |
+| 2026-12-16 | 新增 | AI 助手联网检索与拓展阅读的来源、访问方式和证据范围 |
 | 2026-11-16 | 新增 | Hello-Algo 作为数据结构与算法学习资源渠道 |
 | 2026-11-16 | 新增 | 蒋炎岩操作系统课程作为计算机科学学习资源渠道 |
 | 2026-08-23 | 新增 | 读书笔记作为本站新信息源（俞军/苏杰/启示录/精益创业四篇原创精读笔记） |
 | 2026-08-23 | 建页 | 初版信息源索引 |
+
+### 来源说明
+
+AI 联网检索的资料范围依据上表所列的 Hugging Face、Wikipedia 与 Tavily 官方说明。模型价格依据各厂商目录、BaseLLM 与 New API 的计价说明，查阅日期为 2026 年 12 月 16 日。外部服务的访问条件与价格以官方页面为准。

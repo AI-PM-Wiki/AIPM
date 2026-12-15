@@ -24,6 +24,7 @@ nav:
     - 产品经理黑话速查: intro/glossary.md
     - 自学路线: intro/self-study-roadmap.md
     - 产品经理岗位类别: intro/product-manager-types.md
+    - 用户中心: account/index.md
   - 产品方法论:
     - 产品方法论简介: pm/index.md
     - 思维模型:
@@ -1060,8 +1061,8 @@ hooks:
   - hooks/site_navigation.py
   - hooks/book_layout.py
   - hooks/book_footnotes.py
-  - hooks/chat_agent.py
   - hooks/annotation.py
+  - hooks/chat_agent.py
   - hooks/annotation_integrity.py
 
 extra:
@@ -1083,12 +1084,13 @@ extra:
       placeholder: true
   copyright: '<a href="https://creativecommons.org/licenses/by-sa/4.0/deed.zh">CC BY-SA 4.0</a> 和 <a href="https://github.com/zTrix/sata-license">SATA</a>'
   manifest: 'manifest.webmanifest'
+  mermaid_script: '/_static/js/vendor/mermaid-11.17.2/mermaid.min.js'
   chat_agent:
     enabled: true
-    version: 46
+    version: 47
   annotation:
     enabled: true
-    version: 46
+    version: 47
   seo_home_title: 'AI-PM · 知识库'
   og_image: 'social-card.png'
   seo_verification:

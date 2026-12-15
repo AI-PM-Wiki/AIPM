@@ -39,7 +39,7 @@ export async function checkReviewAcceptance({ directory, phase, taskSpace, space
   }
   async function mount({ visibility = 'local', body = '', proposal, historical = false } = {}) {
     return page.evaluate(async input => {
-      const { createAgentEntry } = await import('/_static/js/annotation-agent-entry.js?v=46');
+      const { createAgentEntry } = await import('/_static/js/annotation-agent-entry.js?v=' + window.__aipmAnnoStore.assetVersion);
       document.querySelector('#review-confirmation')?.remove();
       const host = document.createElement('section');
       host.id = 'review-confirmation';
@@ -56,7 +56,7 @@ export async function checkReviewAcceptance({ directory, phase, taskSpace, space
   }
   async function restore(proposal) {
     return page.evaluate(async proposal => {
-      const { createAgentEntry } = await import('/_static/js/annotation-agent-entry.js?v=46');
+      const { createAgentEntry } = await import('/_static/js/annotation-agent-entry.js?v=' + window.__aipmAnnoStore.assetVersion);
       const entry = createAgentEntry();
       const host = document.createElement('section');
       document.querySelector('.md-content__inner').prepend(host);
@@ -172,12 +172,12 @@ export async function checkReviewAcceptance({ directory, phase, taskSpace, space
       if (await page.evaluate(() => document.querySelector('.aipm-anno__title-label').textContent !== '评论')) {
         await page.press('.aipm-anno__title', 'Enter');
       }
-      await page.click('[data-action="new-comment"]');
+      await page.click('.aipm-anno__publish textarea');
       await page.fill('textarea[aria-label="评论正文"]', 'Review manual creation');
       await page.click('.aipm-anno__visbtn');
       await page.press('.aipm-anno__vislist [data-vis="private"]', 'Enter');
       await page.press('.aipm-anno__save', 'Enter');
-      await page.waitForFunction(() => !document.querySelector('.aipm-anno__composer') &&
+      await page.waitForFunction(() => document.querySelector('.aipm-anno__publish[data-expanded="false"] textarea')?.value === '' &&
         document.querySelector('.aipm-anno__list').textContent.includes('Review manual creation'));
       const after = await state();
       const annotation = after.annotations.find(record => record.body === 'Review manual creation');

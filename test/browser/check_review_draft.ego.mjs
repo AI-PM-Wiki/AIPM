@@ -15,7 +15,7 @@ export async function checkReviewDraft({ directory, taskSpace }) {
   }, config.annotation);
   const initial = await (await fetch(config.control)).json();
   const binding = await page.evaluate(async () => {
-    const { createAgentEntry } = await import('/_static/js/annotation-agent-entry.js?v=46');
+    const { createAgentEntry } = await import('/_static/js/annotation-agent-entry.js?v=' + window.__aipmAnnoStore.assetVersion);
     const entry = createAgentEntry();
     const proposal = { id: crypto.randomUUID(), requestId: crypto.randomUUID(), page: location.pathname,
       scope: 'text', quote: 'Review receipt quotation', prefix: '', suffix: '',
@@ -32,7 +32,7 @@ export async function checkReviewDraft({ directory, taskSpace }) {
   assert.deepEqual(binding, { original: true, bodyChanged: false, pageChanged: false, requestChanged: false, scopeChanged: false });
   await page.evaluate(() => window.__aipmAnnoAuth.logout());
   const proposal = await page.evaluate(async () => {
-    const { createAgentEntry } = await import('/_static/js/annotation-agent-entry.js?v=46');
+    const { createAgentEntry } = await import('/_static/js/annotation-agent-entry.js?v=' + window.__aipmAnnoStore.assetVersion);
     const text = document.querySelector('.md-content__inner p').textContent;
     const proposal = { id: crypto.randomUUID(), requestId: crypto.randomUUID(), page: location.pathname,
       scope: 'text', quote: text.slice(70, 88), prefix: text.slice(66, 70), suffix: text.slice(88, 96),
@@ -41,6 +41,9 @@ export async function checkReviewDraft({ directory, taskSpace }) {
     return proposal;
   });
   await page.waitForURL(url => url.pathname === '/api/auth/github/start', { timeout: 5000 });
+  const back = await page.evaluate(() => new URL(location.href).searchParams.get('return'));
+  assert.equal(new URL(back).origin, config.site);
+  assert.ok(new URL(back).searchParams.get('aipm_agent_draft'));
   await page.goto(config.site + '/ai/rag/');
   await page.waitForFunction(() => window.__aipmIntegrityReady === true, undefined, { timeout: 10000 });
   const saved = await page.evaluate(() => JSON.parse(localStorage.getItem('aipm-agent-login-draft-v1')));
@@ -51,12 +54,13 @@ export async function checkReviewDraft({ directory, taskSpace }) {
     if (!response.ok) throw new Error('test session failed');
     localStorage.setItem('aipm-anno-auth', JSON.stringify(await response.json()));
   }, config.annotation);
-  await page.reload();
+  await page.goto(back);
   await page.waitForFunction(() => window.__aipmIntegrityReady === true, undefined, { timeout: 10000 });
   const mounted = await page.evaluate(async () => {
     await window.__aipmAnnoAuth.ready();
-    const { createAgentEntry } = await import('/_static/js/annotation-agent-entry.js?v=46');
-    const proposal = JSON.parse(localStorage.getItem('aipm-agent-login-draft-v1')).proposal;
+    const { createAgentEntry } = await import('/_static/js/annotation-agent-entry.js?v=' + window.__aipmAnnoStore.assetVersion);
+    const id = window.__aipmAnnoAuth.user().githubId;
+    const proposal = JSON.parse(localStorage.getItem('aipm-agent-login-draft-v1:' + id)).proposal;
     const host = document.createElement('section');
     document.querySelector('.md-content__inner').prepend(host);
     createAgentEntry().mount({ proposal, historical: true, host });

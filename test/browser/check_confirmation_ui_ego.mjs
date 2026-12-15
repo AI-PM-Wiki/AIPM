@@ -366,7 +366,7 @@ export async function checkConfirmationUi({ directory, sourceDirectory, taskSpac
     await page.goto(`${config.site}/ai/rag/`);
     await page.waitForFunction(() => window.__aipmIntegrityReady === true, undefined, { timeout: 20000 });
     await page.evaluate(async () => {
-      const {createConfirmationView}=await import('/_static/js/annotation-confirm-view.js?v=46');
+      const {createConfirmationView}=await import('/_static/js/annotation-confirm-view.js?v='+window.__aipmAnnoStore.assetVersion);
       const host=document.createElement('section');
       host.className='aipm-chat__proposal';
       document.querySelector('.md-content__inner').prepend(host);

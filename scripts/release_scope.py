@@ -7,6 +7,7 @@ from pathlib import Path, PurePosixPath
 import subprocess
 
 ROOT = Path(__file__).resolve().parents[1]
+BACKEND = "aipm-server"
 PANEL = "docs/_static/js/annotation.js"
 DRAFT = "check_annotation_draft_real"
 OAUTH = "check_annotation_cache_consent"
@@ -28,10 +29,11 @@ PANEL_UI = CARDS | {
 }
 PROPOSALS = modules("check_agent_annotation", "check_agent_confirmation",
                     "check_agent_confirmation_real") | {DRAFT: "model"}
-ANNOTATIONS = PANEL_UI | PROPOSALS | modules(DRAFT, OAUTH, "check_cache_upgrade")
+ANNOTATIONS = PANEL_UI | PROPOSALS | modules(DRAFT, OAUTH, "check_cache_upgrade", "check_ai_platform")
 USES_ANNOTATION_SERVER = (CARDS.keys() | PROPOSALS.keys()
                           | {OAUTH, "check_cache_upgrade", "check_smart_annotation"})
-CHAT = PROPOSALS | modules("check_chart_flow", "check_chat_mobile", "check_cache_upgrade", OAUTH)
+CHAT = PROPOSALS | modules("check_chart_flow", "check_chat_mobile", "check_cache_upgrade", "check_ai_platform", OAUTH)
+PLATFORM = CHAT | ANNOTATIONS
 BOOK = modules("check_book_figures", "check_book_footnotes", "check_book_navigation")
 NAV = modules("check_article_navigation", "check_book_navigation", "check_site_switcher",
               "check_reading_style", "check_search", "check_smart_annotation")
@@ -44,6 +46,14 @@ RULES = {
     "docs/_static/css/annotation-login-consent.css": modules(OAUTH, DRAFT),
     "docs/_static/js/annotation-auth.js": ANNOTATIONS,
     "docs/_static/js/annotation-store.js": ANNOTATIONS,
+    "docs/_static/js/ai-settings.js": PLATFORM | HEADER,
+    "docs/_static/css/ai-settings.css": PLATFORM | HEADER,
+    "docs/_static/js/site-admin.js": ANNOTATIONS,
+    "docs/_static/css/site-admin.css": ANNOTATIONS,
+    "docs/_static/js/user-center.js": ANNOTATIONS | HEADER,
+    "docs/_static/css/user-center.css": ANNOTATIONS | HEADER,
+    "docs/_static/js/reading-library.js": ANNOTATIONS | NAV,
+    "docs/_static/css/reading-library.css": ANNOTATIONS | NAV,
     "docs/_static/js/annotation-agent-entry.js": PROPOSALS | modules(OAUTH),
     "docs/_static/js/annotation-confirm-view.js": PROPOSALS | modules(OAUTH),
     "docs/_static/js/annotation-consent-core.js": PROPOSALS | modules(OAUTH),
@@ -53,7 +63,7 @@ RULES = {
     "docs/_static/css/chat-widget.css": CHAT | HEADER,
     "docs/_static/js/context-item.js": CHAT | CARDS,
     "docs/_static/js/article-summary.js": CHAT | HEADER,
-    "docs/_static/css/article-summary.css": HEADER | modules("check_chat_mobile"),
+    "docs/_static/css/article-summary.css": HEADER | modules("check_chat_mobile", "check_ai_platform"),
     "docs/_static/js/panel-shared.js": CHAT | ANNOTATIONS | HEADER,
     "docs/_static/css/panel-shared.css": CHAT | ANNOTATIONS | HEADER,
     "docs/_static/js/chart-context.js": modules("check_chart_flow", "check_chat_mobile"),
@@ -76,16 +86,22 @@ RULES = {
     "hooks/chat_agent.py": CHAT,
     "hooks/book_footnotes.py": BOOK,
     "hooks/book_layout.py": BOOK | NAV,
-    "hooks/site_navigation.py": NAV,
+    "hooks/site_navigation.py": NAV | modules("check_annotation_ui", "check_ai_platform"),
+    "hooks/templates/account.html": ANNOTATIONS | NAV,
     "hooks/templates/partials/article-navigation.html": modules("check_article_navigation"),
+    BACKEND: PLATFORM,
     "agent-server": PROPOSALS | modules("check_chart_flow", "check_chat_mobile"),
     "annotation-server": ANNOTATIONS,
     "test/browser/annotation_service.py": ANNOTATIONS,
+    "test/browser/platform_acceptance.py": modules("check_ai_platform"),
+    "test/browser/platform_personal.py": modules("check_ai_platform"),
     "test/browser/model_provider.py": PROPOSALS | modules("check_chart_flow"),
     "test/browser/fixtures.py": modules("check_chart_flow"),
     "test/browser/data/smart-annotation-record.json": modules("check_smart_annotation"),
     "test/browser/check_action_menu_ego.mjs": modules("check_annotation_ui"),
     "test/browser/check_selection_toolbar_ego.mjs": modules("check_annotation_ui"),
+    "test/browser/check_comment_composer_ego.mjs": modules("check_annotation_ui"),
+    "test/browser/check_author_profile_ego.mjs": modules("check_annotation_ui"),
     "test/browser/check_reply_placement_ego.mjs": PANEL_UI,
     "test/browser/check_editor_menu_ego.mjs": PANEL_UI,
     "test/browser/check_editor_ui_ego.mjs": PANEL_UI,
@@ -99,6 +115,8 @@ RULES = {
 
 # These pages supply text, selectors, formulas or images to the browser fixtures.
 FIXTURES = {
+    "docs/account/index.md": ANNOTATIONS | NAV,
+    "docs/ai/evaluation.md": modules("check_ai_platform", "check_annotation_ui"),
     "docs/ai/rag.md": CHAT | ANNOTATIONS | HEADER | modules("check_static_transport"),
     "docs/ai/prompting.md": modules("check_agent_annotation"),
     "docs/ai/jargon.md": modules("check_error_filter"),

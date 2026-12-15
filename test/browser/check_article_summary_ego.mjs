@@ -25,12 +25,12 @@ export async function checkArticleSummary({ directory, taskSpace, spaceId, phase
     await page.fill('.aipm-chat__input', '根据以上总结，说明为什么引用不能替代事实核对，80字以内。');
     await page.press('.aipm-chat__input', 'Enter');
     await page.waitForFunction(() => {
-      const history = JSON.parse(localStorage.getItem('aipm-chat-history') || '[]');
+      const history = JSON.parse(localStorage.getItem('aipm-chat-history:guest') || '[]');
       return history.at(-1)?.role === 'assistant' && history.at(-1)?.terminal === 'done';
     }, undefined, { timeout: 180000 });
     const state = await (await fetch(config.control)).json();
     assert.equal(state.summaryInFollowup, true);
-    const last = await page.evaluate(() => JSON.parse(localStorage.getItem('aipm-chat-history')).at(-1));
+    const last = await page.evaluate(() => JSON.parse(localStorage.getItem('aipm-chat-history:guest')).at(-1));
     assert.ok(last.content.length > 20);
     assert.equal(last.terminal, 'done');
     const result = { completeSummaryPassedToRealModel: true, modelRequests: state.modelRequests,
@@ -61,7 +61,7 @@ export async function checkArticleSummary({ directory, taskSpace, spaceId, phase
   }
   if (phase === 'diagram-retry') {
     await page.cdp('Network.enable', {});
-    await page.cdp('Network.setBlockedURLs', { urls: ['https://unpkg.com/mermaid*'] });
+    await page.cdp('Network.setBlockedURLs', { urls: ['*/_static/js/vendor/mermaid-*/mermaid.min.js'] });
     await page.goto(config.site + '/intro/faq/');
     await page.waitForFunction(() => window.__aipmIntegrityReady && window.__aipmSummary);
     assert.equal(await page.evaluate(() => !!window.mermaid?.render), false);
@@ -101,6 +101,30 @@ export async function checkArticleSummary({ directory, taskSpace, spaceId, phase
         await page.click('button[aria-label="AI 总结"]');
       }
       await page.waitForSelector('#aipm-summary .aipm-summary__diagram svg', { state: 'attached', timeout: 30000 });
+      const briefTab = '#aipm-summary [role="tab"]:text-is("快速摘要")';
+      await page.click(briefTab);
+      const brief = await page.evaluate(() => {
+        const panel = document.querySelector('#aipm-summary');
+        const current = panel.querySelector('[role="tabpanel"]:not([hidden])');
+        return {
+          overview: current.querySelector('.aipm-summary__overview').textContent,
+          model: panel.querySelector('.aipm-summary__status').textContent,
+          modelPicker: !!panel.querySelector('select[aria-label="AI 总结模型"]'),
+          links: [...current.querySelectorAll('.aipm-summary__topics a')].map(link => link.getAttribute('href')),
+          related: current.querySelector('.aipm-summary__related button').textContent,
+          fits: panel.scrollWidth <= panel.clientWidth,
+        };
+      });
+      assert.equal(brief.overview, summary.reading.overview);
+      assert.ok(brief.model.includes(summary.model));
+      assert.ok(brief.modelPicker && brief.fits);
+      assert.equal(brief.related, '联网查找');
+      assert.ok(brief.links.length);
+      for (const href of brief.links) {
+        assert.ok(summary.reading.sections.some(item => summary.page + '#' + encodeURIComponent(item.anchor) === href));
+      }
+      await page.press(briefTab, 'ArrowRight');
+      assert.equal(await page.evaluate(() => document.querySelector('#aipm-summary [aria-selected="true"]').textContent), '思维导图');
       const mapTab = '#aipm-summary [role="tab"]:text-is("思维导图")';
       await page.click(mapTab);
       const graphIndex = summary.mindmap.branches.findIndex(branch => branch.anchor);
@@ -141,6 +165,7 @@ export async function checkArticleSummary({ directory, taskSpace, spaceId, phase
   }
   await page.cdp('Emulation.setDeviceMetricsOverride', { width: 1280, height: 900, deviceScaleFactor: 1, mobile: false });
   await page.click('button[aria-label="AI 总结"]');
+  await page.click('#aipm-summary [role="tab"]:text-is("思维导图")');
   await page.click('#aipm-summary .aipm-summary__footer button');
   await page.waitForSelector('#aipm-chat .aipm-summary-view', { state: 'visible' });
   assert.equal(await page.evaluate(() => window.__aipmPanels.active()), 'chat');
@@ -151,7 +176,7 @@ export async function checkArticleSummary({ directory, taskSpace, spaceId, phase
   await page.press('.aipm-summary__fullscreen[open] button[aria-label="退出全屏"]', 'Escape');
   await page.waitForSelector('#aipm-chat .aipm-summary__diagram svg', { state: 'attached' });
   assert.equal(await page.evaluate(() => window.__aipmPanels.active()), 'chat');
-  const stored = await page.evaluate(() => JSON.parse(localStorage.getItem('aipm-chat-history')));
+  const stored = await page.evaluate(() => JSON.parse(localStorage.getItem('aipm-chat-history:guest')));
   assert.equal(stored.at(-1).summary.revision, summary.revision);
   assert.ok(stored.at(-1).content.includes(summary.reading.overview));
   await page.reload();

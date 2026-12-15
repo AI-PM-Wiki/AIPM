@@ -1,6 +1,6 @@
 // User confirmation owns consent state; the store owns remote creation.
-import { createAnnotationRequestStatus } from './annotation-request-status.js?v=46';
-import { createConfirmationView } from './annotation-confirm-view.js?v=46';
+import { createAnnotationRequestStatus } from './annotation-request-status.js?v=47';
+import { createConfirmationView } from './annotation-confirm-view.js?v=47';
 
 const LABELS = { local: '仅本机', private: '仅自己可见', public: '公开' };
 
@@ -109,6 +109,9 @@ export function mountProposalConfirmation({ core, proposal, session, host = docu
       auth.token() === initialToken && auth.user()?.githubId === initialUser?.githubId &&
       (request.visibility === 'local' || String(auth.user()?.githubId) === identity);
   }
+  function targetExists() {
+    return request.scope === 'page' || window.__aipmAnno.canLocateQuote(request);
+  }
   function unknown() {
     const record = core.inspect({ identity, session, requestId: request.requestId });
     if (record?.status === 'executing') {
@@ -158,6 +161,10 @@ export function mountProposalConfirmation({ core, proposal, session, host = docu
       setState('页面或身份已变化，未写入。', 'error');
       return;
     }
+    if (!targetExists()) {
+      setState('引文不在本页正文里，或存在多处相同内容，未写入。', 'error');
+      return;
+    }
     let grantId;
     try {
       if (resumeExisting &&
@@ -173,7 +180,7 @@ export function mountProposalConfirmation({ core, proposal, session, host = docu
       }
       const claimedRequest = await core.claim({ identity, session, request, grantId });
       claimed = true;
-      if (!sameContext() || cancelled || !integrityReady()) throw new Error('unsent request blocked');
+      if (!sameContext() || cancelled || !integrityReady() || !targetExists()) throw new Error('unsent request blocked');
       setState('写入中…', 'loading');
       const selectors = claimedRequest.scope === 'page' ? [] : [{ type: 'TextQuoteSelector',
         exact: claimedRequest.quote, prefix: claimedRequest.prefix, suffix: claimedRequest.suffix }];
@@ -199,7 +206,7 @@ export function mountProposalConfirmation({ core, proposal, session, host = docu
         body: claimedRequest.body, color: claimedRequest.color, style: claimedRequest.style,
         visibility: claimedRequest.visibility, target };
       const response = await store.createAnnotation(payload, {
-        token: initialToken, isCurrent: () => sameContext() && !cancelled && integrityReady(),
+        token: initialToken, isCurrent: () => sameContext() && !cancelled && integrityReady() && targetExists(),
         onSend: () => { sent = true; }
       });
       if (response.outcome === 'unsent' || response.outcome === 'rejected') {

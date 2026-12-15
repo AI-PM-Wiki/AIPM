@@ -10,7 +10,7 @@ CSS/JS 追加进 extra_css / extra_javascript(带 ?v= 占位版本号),
 _static 引用的 ?v= 统一换成产物内容哈希(2026-09-22,issue #91),所以改资源不需要
 再手动 bump version。两个面板的注入方式也因此一致,日后加第三个面板不用重新决定风格。
 
-依赖顺序:三个 JS 必须按 store → auth → panel 的顺序执行(后一个在 IIFE 里直接
+依赖顺序:JS 按 store → auth → settings → panel 的顺序执行(后一个在 IIFE 里直接
 读前一个挂在 window 上的命名空间)。共享件 panel-shared.js 不在这里注入 ——
 它同时被 AI 助手面板依赖,写在 mkdocs.yml 的 extra_javascript 里,靠静态条目
 天然排在两个 hook 追加的资源之前。
@@ -23,9 +23,19 @@ _static 引用的 ?v= 统一换成产物内容哈希(2026-09-22,issue #91),所�
 JS_PATHS = [
     "_static/js/annotation-store.js",
     "_static/js/annotation-auth.js",
+    "_static/js/ai-settings.js",
     "_static/js/annotation.js",
+    "_static/js/reading-library.js",
+    "_static/js/site-admin.js",
+    "_static/js/user-center.js",
 ]
-CSS_PATHS = ["_static/css/annotation.css"]
+CSS_PATHS = [
+    "_static/css/annotation.css",
+    "_static/css/user-center.css",
+    "_static/css/reading-library.css",
+    "_static/css/ai-settings.css",
+    "_static/css/site-admin.css",
+]
 
 
 def on_config(config, **kwargs):

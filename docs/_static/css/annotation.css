@@ -93,6 +93,9 @@ html.aipm-anno-locked {
   --aipm-anno-tint: color-mix(in srgb, var(--aipm-anno-accent) 10%, transparent);
   --aipm-anno-surface: var(--md-default-bg-color);
   --aipm-anno-divider: color-mix(in srgb, var(--aipm-anno-line) 70%, transparent);
+  --aipm-comment-avatar: 1.8rem;
+  --aipm-comment-gap: .55rem;
+  --aipm-comment-inset: calc(var(--aipm-comment-avatar) + var(--aipm-comment-gap));
   position: fixed;
   top: 0;
   right: var(--aipm-anno-sbw);
@@ -473,36 +476,24 @@ html.aipm-anno-mode--sheet .aipm-anno__head {
   content: "";
 }
 
-/* 评论模式下的新建入口 —— 那里没有划词这个动作,得有一颗看得见的按钮。 */
-.aipm-anno__newbtn {
-  display: flex;
-  align-items: center;
-  gap: .4rem;
-  width: 100%;
-  min-height: 44px;
-  padding: .55rem .7rem;
-  border: 1px solid var(--aipm-anno-divider);
-  border-radius: .6rem;
-  color: var(--md-default-fg-color--light);
-  background: var(--aipm-anno-surface);
-  font-family: inherit;
-  font-size: .7rem;
-  cursor: pointer;
+.aipm-anno[data-view="comments"] .aipm-anno__smartbar:not([data-kind="warn"]) {
+  display: none;
 }
-.aipm-anno__newbtn:hover {
-  color: var(--aipm-anno-accent);
-  border-color: color-mix(in srgb, currentColor 45%, var(--aipm-anno-line));
+.aipm-anno[data-view="comments"] .aipm-anno__list {
+  padding-block-start: 0;
+  background: var(--md-default-bg-color);
 }
-.aipm-anno__newbtn svg {
-  width: .9rem;
-  height: .9rem;
-  fill: currentColor;
+.aipm-anno__empty svg {
+  display: block;
+  width: 1.6rem;
+  height: 1.6rem;
+  margin: .5rem auto .45rem;
+  color: color-mix(in srgb, currentColor 60%, transparent);
 }
 /* ----------------------------------------------------------------------------
    5.1 批注、评论与编辑卡
    ---------------------------------------------------------------------------- */
 .aipm-anno__item,
-.aipm-anno__comment,
 .aipm-anno__draft {
   position: relative;
   margin-bottom: .55rem;
@@ -513,15 +504,25 @@ html.aipm-anno-mode--sheet .aipm-anno__head {
   box-shadow: 0 1px 3px rgb(0 0 0 / 4%);
   overflow-wrap: anywhere;
 }
-.aipm-anno__item,
-.aipm-anno__comment {
-  box-shadow: 0 1px 2px rgb(0 0 0 / 3%);
-}
-.aipm-anno__comment {
-  padding-block: .4rem .7rem;
-}
 .aipm-anno__item {
+  box-shadow: 0 1px 2px rgb(0 0 0 / 3%);
   padding-block: .65rem .3rem;
+}
+.aipm-anno__comment {
+  position: relative;
+  padding-block: .6rem .5rem;
+  padding-inline-start: var(--aipm-comment-inset);
+  border-bottom: 1px solid var(--aipm-anno-divider);
+  overflow-wrap: anywhere;
+}
+.aipm-anno__comment:last-child {
+  border-bottom: none;
+}
+.aipm-anno__chead > .aipm-anno__cavatar {
+  position: absolute;
+  inset-inline-start: 0;
+  width: var(--aipm-comment-avatar);
+  height: var(--aipm-comment-avatar);
 }
 .aipm-anno__comment.is-flash,
 .aipm-anno__item.is-flash {
@@ -537,7 +538,7 @@ html.aipm-anno-mode--sheet .aipm-anno__head {
   margin-bottom: .4rem;
 }
 .aipm-anno__chead {
-  margin-inline-end: -.4rem;
+  min-height: var(--aipm-comment-avatar);
 }
 .aipm-anno__item-actions {
   display: flex;
@@ -545,9 +546,18 @@ html.aipm-anno-mode--sheet .aipm-anno__head {
   align-items: center;
   margin-inline-start: auto;
 }
-.aipm-anno__chead .aipm-anno__headtools > button svg {
+.aipm-anno__comment > .aipm-anno__item-actions {
+  gap: .35rem;
+  margin-top: .15rem;
+  flex-wrap: wrap;
+}
+.aipm-anno__comment .aipm-anno__headtools > button svg {
   width: .9rem;
   height: .9rem;
+}
+.aipm-anno__chead > .aipm-anno__viswrap,
+.aipm-anno__chead > .aipm-anno__vischip {
+  margin-inline-start: auto;
 }
 .aipm-anno__cavatar {
   display: flex;
@@ -593,7 +603,7 @@ html.aipm-anno-mode--sheet .aipm-anno__head {
   height: 62%;
   fill: currentColor;
 }
-/* 有 GitHub 账号的作者:头像与名字都是去主页的链接。 */
+/* 头像和用户名共用站内主页入口。 */
 a.aipm-anno__cavatar {
   transition: box-shadow .15s ease;
 }
@@ -658,12 +668,14 @@ a.aipm-anno__reply-who:hover {
   color: var(--aipm-anno-accent);
 }
 .aipm-anno__ctime {
+  margin-inline-end: .25rem;
   color: var(--md-default-fg-color--light);
-  font-size: .6rem;
+  font-size: .625rem;
+  font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
 .aipm-anno__cbody {
-  margin: .15rem 0 0;
+  margin: .05rem 0 0;
   font-size: .75rem;
   line-height: 1.7;
   white-space: pre-wrap;
@@ -860,6 +872,20 @@ html.aipm-anno-mode--dock .aipm-anno__filters {
   height: .85rem;
   fill: currentColor;
 }
+.aipm-anno__direct-reply {
+  gap: .2rem;
+  width: auto;
+  min-width: 44px;
+  height: 1.8rem;
+  padding-inline: .25rem;
+  font-family: inherit;
+  font-size: .65rem;
+  white-space: nowrap;
+}
+.aipm-anno__direct-reply:hover {
+  color: var(--aipm-anno-accent);
+  background-color: var(--aipm-anno-tint);
+}
 /* 删除:平时与编辑一个样,悬停才转警示色。它不是这一行的主角,没道理一直红着。 */
 .aipm-anno__ibtn.is-danger:hover {
   color: var(--aipm-anno-pink);
@@ -1020,6 +1046,7 @@ button.aipm-anno__vischip:focus-visible {
 }
 @media (pointer: coarse), (max-width: 48em) {
   .aipm-anno__foldall .aipm-anno__ibtn,
+  .aipm-anno__direct-reply,
   .aipm-anno__footer .aipm-anno__dot,
   .aipm-anno__item-actions .aipm-anno__like,
   .aipm-anno__headtools > .aipm-anno__ibtn,
@@ -1323,6 +1350,30 @@ button.aipm-anno__vischip:focus-visible {
 }
 .aipm-anno__replies-fold {
   font-weight: 600;
+}
+.aipm-anno__comment .aipm-anno__replies {
+  --aipm-anno-thread-inset: 0px;
+  margin-top: .2rem;
+  padding: .2rem .55rem .35rem;
+  border: 0;
+  border-radius: .55rem;
+  background: color-mix(in srgb, var(--md-default-fg-color) 4%, transparent);
+}
+.aipm-anno__comment .aipm-anno__reply {
+  margin: 0;
+  padding: 0;
+  border: 0;
+  font-size: .7rem;
+}
+.aipm-anno__comment .aipm-anno__reply + .aipm-anno__reply {
+  margin-top: .45rem;
+}
+.aipm-anno__comment .aipm-anno__reply-body {
+  margin: 0;
+}
+.aipm-anno__comment .aipm-anno__reply-who {
+  font-size: .675rem;
+  font-weight: 550;
 }
 .aipm-anno__comment .aipm-anno__replies-fold {
   color: var(--md-default-fg-color--light);
@@ -1902,10 +1953,115 @@ button.aipm-anno__vischip:focus-visible {
   outline-offset: -1px;
 }
 .aipm-anno__composer[aria-busy="true"] .aipm-anno__input { opacity: .7; }
+
+/* 评论框位于独立滚动的列表上方。 */
+.aipm-anno__publish {
+  --field-height: max(44px, 2.2rem);
+  display: grid;
+  grid-template-columns: var(--aipm-comment-avatar) minmax(0, 1fr);
+  gap: var(--aipm-comment-gap);
+  flex: none;
+  align-items: start;
+  margin: 0;
+  padding: .75rem .7rem;
+  border-bottom: 1px solid var(--aipm-anno-divider);
+}
+.aipm-anno__publish > .aipm-anno__cavatar {
+  width: var(--aipm-comment-avatar);
+  height: var(--aipm-comment-avatar);
+  margin-top: calc((var(--field-height) - var(--aipm-comment-avatar)) / 2);
+}
+.aipm-anno__publish .aipm-anno__draft {
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+}
+.aipm-anno__publish:focus-visible {
+  outline: none;
+}
+.aipm-anno__publish:focus-visible .aipm-anno__input {
+  outline: 2px solid var(--aipm-anno-accent);
+  outline-offset: 1px;
+}
+.aipm-anno__publish .aipm-anno__input {
+  field-sizing: fixed;
+  resize: none;
+  min-height: var(--field-height);
+  height: var(--field-height);
+  max-height: none;
+  padding: calc((var(--field-height) - 1lh) / 2 - 1px) .65rem;
+  border: 1px solid transparent;
+  border-radius: .5rem;
+  background: var(--aipm-anno-soft);
+  transition: background-color .15s ease, border-color .15s ease, box-shadow .15s ease;
+}
+.aipm-anno__publish[data-expanded="false"] .aipm-anno__input {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.aipm-anno__publish[data-expanded="false"] .aipm-anno__input:hover {
+  border-color: var(--aipm-anno-line);
+}
+.aipm-anno__publish[data-expanded="false"] .aipm-anno__input:read-only {
+  cursor: default;
+}
+.aipm-anno__publish[data-expanded="true"] {
+  padding-bottom: .3rem;
+}
+.aipm-anno__publish[data-expanded="true"] .aipm-anno__input {
+  field-sizing: content;
+  height: auto;
+  min-height: clamp(2lh + 1rem, 11dvh, 3lh + 1rem);
+  max-height: min(12rem, 30dvh, var(--aipm-anno-sheet-expanded) * .36);
+  padding-block: .45rem;
+  border-color: var(--aipm-anno-line);
+  background: var(--md-default-bg-color);
+}
+.aipm-anno__publish[data-expanded="true"] .aipm-anno__input:focus {
+  border-color: color-mix(in srgb, var(--aipm-anno-accent) 65%, var(--aipm-anno-line));
+  box-shadow: 0 0 0 3px var(--aipm-anno-tint);
+}
+.aipm-anno__publish .aipm-anno__actions {
+  margin-top: .25rem;
+  padding: 0;
+  border: 0;
+  gap: .25rem;
+}
+.aipm-anno__publish .aipm-anno__save {
+  min-width: 3.35rem;
+  border-radius: .36rem / .55rem;
+}
+.aipm-anno__publish:not([aria-busy="true"]) .aipm-anno__save:disabled {
+  opacity: .45;
+  cursor: not-allowed;
+}
+.aipm-anno.is-short:has(.aipm-anno__publish[data-expanded="true"]) .aipm-anno__filters {
+  display: none;
+}
+.aipm-anno.is-short .aipm-anno__publish[data-expanded="true"] {
+  padding-block: .25rem 0;
+}
+.aipm-anno.is-short .aipm-anno__publish[data-expanded="true"] .aipm-anno__input {
+  min-height: var(--field-height);
+  max-height: max(var(--field-height), var(--aipm-anno-sheet-expanded) - 9rem);
+}
+@media (prefers-reduced-motion: reduce) {
+  .aipm-anno__publish .aipm-anno__input { transition: none; }
+}
 @media (max-width: 24rem) {
+  .aipm-anno {
+    --aipm-comment-avatar: 1.6rem;
+    --aipm-comment-gap: .45rem;
+  }
+  .aipm-anno__publish { padding: .6rem; }
+  .aipm-anno__publish .aipm-anno__save { min-width: 2.9rem; }
   .aipm-anno__list { --aipm-anno-inset: .6rem; }
   .aipm-anno__item { padding: .55rem .6rem .2rem; }
-  .aipm-anno__comment { padding: .25rem .6rem .6rem; }
+  .aipm-anno__comment { padding-block: .45rem; }
+  .aipm-anno__comment > .aipm-anno__item-actions { gap: .15rem; }
   .aipm-anno__draft { padding: .55rem .55rem .15rem; }
   .aipm-anno__filters { padding-inline: .6rem; }
   .aipm-anno__actions { gap: .1rem; }
@@ -1913,6 +2069,7 @@ button.aipm-anno__vischip:focus-visible {
 }
 @media (pointer: coarse), (max-width: 48em) {
   .aipm-anno__draft .aipm-anno__input { font-size: max(16px, .75rem); }
+  .aipm-anno__replybox .aipm-anno__input--reply { font-size: max(16px, .75rem); }
   .aipm-anno__vislist button, .aipm-anno__vispop button { min-height: 44px; }
   .aipm-anno__pop-row button {
     width: 44px;

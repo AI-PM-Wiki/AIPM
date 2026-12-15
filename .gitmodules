@@ -2,11 +2,7 @@
 	path = mkdocs-material
 	url = https://github.com/AI-PM-Wiki/mkdocs-material
 	branch = master
-[submodule "agent-server"]
-	path = agent-server
-	url = https://github.com/AI-PM-Wiki/aipm-agent-server
-	branch = main
-[submodule "annotation-server"]
-	path = annotation-server
-	url = https://github.com/AI-PM-Wiki/aipm-annotation-server
-	branch = main
+[submodule "aipm-server"]
+	path = aipm-server
+	url = https://github.com/AI-PM-Wiki/aipm-server
+	branch = dev

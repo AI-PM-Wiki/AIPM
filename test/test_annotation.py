@@ -243,14 +243,14 @@ class TestJudgeDegradation(unittest.TestCase):
 
     def test_both_providers_exist(self):
         if not self.server_dir.exists():  # pragma: no cover - 子模块未检出
-            self.skipTest("annotation-server 子模块未检出")
+            self.skipTest("aipm-server 子模块未检出")
         for name in ("jev-provider.ts", "llm-provider.ts", "judge.ts", "rules.ts"):
             self.assertTrue((self.server_dir / name).exists(), f"缺少 {name}")
 
     def test_suggestions_carry_a_source_label(self):
         """建议通知显示服务端返回的模型名称。"""
         self.assertIn('if (source === "jev") return "Jev"', self.js)
-        self.assertIn('if (source === "llm") return "备用模型"', self.js)
+        self.assertIn('if (source === "llm") return "语言模型"', self.js)
 
     def test_unavailable_degrades_without_breaking_annotations(self):
         """智能高亮不可用时显示提示，临时故障使用冷却时间。"""
@@ -291,7 +291,7 @@ class TestHeadIconClick(unittest.TestCase):
     def _server_file(self, rel):
         path = self.server_src / rel
         if not path.exists():  # pragma: no cover - 子模块未检出
-            self.skipTest("annotation-server 子模块未检出")
+            self.skipTest("aipm-server 子模块未检出")
         return path.read_text(encoding="utf-8")
 
     # ---- 前端:缓存优先与重新生成 ----
@@ -312,24 +312,16 @@ class TestHeadIconClick(unittest.TestCase):
         self.assertIn("smartHighlight();", handler)
         self.assertIn('smart.addEventListener("click", smartAnnotationAction)', self.js)
 
-    def test_the_owner_is_recognised_by_name_too(self):
-        """管理员身份支持服务端标记与配置的登录名。"""
+    def test_admin_requires_a_verified_session(self):
         block = _block(self.auth, "function isAdmin()")
-        self.assertIn("session.admin === true", block)
-        self.assertIn("ADMIN_LOGINS.indexOf(login.toLowerCase())", block)
-        # 名单是空的也不该崩:没有登录态时连名单都不看
-        self.assertIn("if (session === null) return false;", block)
+        self.assertIn("session?.admin === true", block)
+        self.assertNotIn("login", block)
+        self.assertIn("if (session) session.admin = false;", self.auth)
 
-    def test_the_owner_list_lines_up_with_the_server_default(self):
-        """名单是服务端 ADMIN_LOGINS 的同名副本,两头都按小写比 —— GitHub 回的 login
-        首字母大小写未必与配置里写的一致(HuangYincan / huangyincan 是同一个人)。"""
-        names = re.findall(r'var ADMIN_LOGINS = \[(.*?)\]', self.auth, flags=re.S)
-        self.assertEqual(len(names), 1)
-        entries = re.findall(r'"([^"]+)"', names[0])
-        self.assertTrue(entries)
-        self.assertEqual(entries, [n.lower() for n in entries])
-        for login in entries:
-            self.assertIn(f"ADMIN_LOGINS: z.string().default('{login}')", self._server_file("config.ts"))
+    def test_site_management_checks_github_id(self):
+        server = self._server_file("server.ts")
+        self.assertIn("management.adminIds.has(actor.githubId)", server)
+        self.assertIn("if (!administrator(user))", server)
 
     def test_the_owner_click_regenerates(self):
         """管理员的智能批注操作请求重新生成。"""
@@ -352,24 +344,27 @@ class TestHeadIconClick(unittest.TestCase):
         self.assertIn("{ refreshed: refresh }", caller)
 
     def test_a_click_during_the_automatic_pass_is_queued_not_dropped(self):
-        """自动判分要跑几秒,这几秒里页头那颗图标仍然点得动。那一下不能丢(站长点
-        了却什么都没发生),也不能并着发第二笔(旧那一份结果会落在新的上面):排一笔
-        待办,等手上那一笔收尾再发,连点几下合并成一次。"""
+        """自动高亮进行期间，普通点击复用当前请求，管理员可以排队重新生成。"""
         block = _block(self.js, "function smartHighlight(")
-        self.assertIn('if (!refresh || smartInFlight !== "auto") return;', block)
-        self.assertIn("pendingRefresh = { page: pagePath(), revision: smartRevision };", block)
-        self.assertIn(".then(drainPendingRefresh);", block)
-        queue = _block(self.js, "function drainPendingRefresh()")
-        self.assertIn("smartHighlight({ refresh: true });", queue)
-        # 排的是哪一页就冲哪一页发:等的过程里翻页,那一笔不再替他花出去
+        current = _block(block, "if (smartInFlight.revision === revision)")
+        self.assertIn("if (!refresh || !smartInFlight.auto)", current)
+        self.assertIn("smartInFlight.manual = true;", current)
+        self.assertIn("pendingSmart = { page: page, revision: revision, opts: opts };", block)
+        self.assertIn("if (auto && pendingSmart) return;", block)
+        self.assertIn("drainPendingSmart();", _block(block, "finally {"))
+        queue = _block(self.js, "function drainPendingSmart()")
+        self.assertIn("smartHighlight(pending.opts);", queue)
         self.assertIn("pagePath() !== pending.page", queue)
         self.assertIn("smartRevision !== pending.revision", queue)
+        self.assertIn("resetSmartQueue();", _block(self.js, "function onPageChange()"))
 
     def test_smart_annotation_does_not_double_spend(self):
-        """重新生成通过进行中的请求状态防止重复调用。"""
-        block = _block(self.js, "function setSmartBusy(")
-        self.assertIn("smartInFlight = kind;", block)
-        self.assertIn("if (smartInFlight !== null) {", _block(self.js, "function smartHighlight("))
+        """计算正文指纹期间也要合并重复请求。"""
+        block = _block(self.js, "function smartHighlight(")
+        self.assertLess(block.index("if (smartInFlight !== null) {"), block.index("smartInFlight = job;"))
+        self.assertLess(block.index("smartInFlight = job;"), block.index("await store.smartContentDigest("))
+        cleanup = _block(block, "finally {")
+        self.assertLess(cleanup.index("smartInFlight = null;"), cleanup.index("drainPendingSmart();"))
 
     def test_the_admin_flag_comes_from_the_server(self):
         self.assertIn("isAdmin: isAdmin", self.auth)
@@ -381,7 +376,7 @@ class TestHeadIconClick(unittest.TestCase):
         block = _block(self._server_file("server.ts"), "async function handleSuggest(")
         self.assertIn("parsed.data.refresh", block)
         self.assertIn("login_required", block)
-        self.assertIn("isAdmin(actor, config.adminLogins)", block)
+        self.assertIn("administrator(actor)", block)
         self.assertIn("forbidden", block)
 
     def test_the_admin_list_is_configurable(self):
@@ -392,13 +387,15 @@ class TestHeadIconClick(unittest.TestCase):
         )
 
     def test_refresh_skips_the_cache_but_not_the_guardrails(self):
-        """绕开的是缓存那一层。限流、并发与预算仍在它后面 —— 重新生成照样要花钱,
-        不该因为它是站长点的就放过护栏。"""
-        block = _block(self._server_file("highlight/index.ts"), "async suggest(")
-        self.assertIn("raw.refresh !== true", block)
-        cache = block.index("raw.refresh !== true")
+        """管理操作复用正在生成的结果，新请求需要经过限流和并发检查。"""
+        source = self._server_file("highlight/index.ts")
+        block = _block(source, "async suggest(")
+        self.assertLess(block.index("if (!model?.personal)"), block.index("this.pending.get(key)"))
+        cache = block.index("!raw.refresh && cached?.coverage")
         self.assertLess(cache, block.index("this.limiter.tryAcquire(ipKey)"))
-        self.assertLess(cache, block.index("this.semaphore.acquire("))
+        self.assertLess(block.index("this.limiter.tryAcquire(ipKey)"), block.index("this.generate("))
+        generation = _block(source, "private async generate(")
+        self.assertLess(generation.index("this.semaphore.acquire("), generation.index("this.judgeChunk("))
 
     # ---- 前端:换一份列表(普通用户那条路) ----
 
@@ -434,26 +431,50 @@ class TestAutomaticSmartHighlight(unittest.TestCase):
         self.assertIn("autoSmart();", _block(self.js, "function onPageChange("))
         auto = _block(self.js, "function autoSmart()")
         self.assertIn("smartHighlight({ auto: true })", auto)
-        # 页内已有这一页的结果就直接复用,不再问服务端
-        self.assertIn("applySmart(withLiveBlocks(suggestCache[page]));", auto)
+        request = _block(self.js, "function smartHighlight(")
+        self.assertLess(request.index("applySmart(withLiveBlocks(suggestCache[page]));"),
+                        request.index("requestSmartQuotes(blocks,"))
 
-    def test_the_automatic_pass_happens_once_per_page(self):
-        auto = _block(self.js, "function autoSmart()")
-        self.assertIn("store.smartDone(page)", auto)
-        self.assertIn("store.markSmartDone(page)", _block(self.js, "function applySmart("))
+    def test_automatic_generation_is_scoped_to_the_model_and_density(self):
+        run = _block(self.js, "function smartHighlight(")
+        self.assertIn("store.smartContentDigest(title, palette, blocks)", run)
+        self.assertIn("config.modelFingerprint, config.density, config.contentDigest", run)
+        self.assertLess(run.index("await store.smartContentDigest("), run.index("store.smartDone(page, config.fingerprint)"))
+        self.assertLess(run.index("store.smartDone(page, config.fingerprint)"), run.index("requestSmartQuotes(blocks,"))
+        digest = _block(self.store, "function smartContentDigest(")
+        self.assertIn('crypto.subtle.digest("SHA-256"', digest)
+        self.assertIn("JSON.stringify([title, palette, blocks])", digest)
+        self.assertIn("store.markSmartDone(page, payload.fingerprint)", _block(self.js, "function applySmart("))
         self.assertIn(
-            "store.markSmartDone(pagePath())", _block(self.js, "function revertSmart(payload)")
+            "store.markSmartDone(pagePath(), payload.fingerprint, true)", _block(self.js, "function revertSmart(payload)")
         )
+
+    def test_incomplete_highlights_remain_retryable(self):
+        complete = _block(self.js, "function completeSuggestions(")
+        self.assertIn("payload.degraded.every(", complete)
+        self.assertIn("DELIBERATE_SKIP", complete)
+        self.assertNotIn("payload.suggestions.length", complete)
+        request = _block(self.js, "function requestSmartQuotes(")
+        self.assertLess(request.index("completeSuggestions(response.body)"), request.index("sessionStorage.setItem("))
+        run = _block(self.js, "function smartHighlight(")
+        self.assertIn("if (completeSuggestions(res.body)) suggestCache[page] = res.body;", run)
+        self.assertIn("auto && attemptedAuto === config.fingerprint", run)
+        apply = _block(self.js, "function applySmart(")
+        self.assertIn("if (completeSuggestions(payload)) store.markSmartDone(page, payload.fingerprint);", apply)
+        self.assertIn("else store.markSmartIncomplete(page);", apply)
+        incomplete = _block(self.store, "function markSmartIncomplete(")
+        self.assertIn("excluded", incomplete)
+        self.assertNotIn("fingerprint", incomplete)
 
     def test_the_record_outlives_the_annotations(self):
         """用户把自动写下的高亮删光之后,「删光了」与「从没判过」必须分得出来 ——
         这一笔记在批注数据之外的另一个键上。"""
         self.assertIn('var K_SMART = "aipm-anno-smart";', self.store)
         self.assertIn("s.pages", _block(self.store, "function smartState()"))
-        self.assertIn("state.pages[page]", _block(self.store, "function markSmartDone(page)"))
+        self.assertIn("state.pages[page]", _block(self.store, "function markSmartDone("))
         self.assertIn(
-            "Object.prototype.hasOwnProperty.call(smartState().pages, page)",
-            _block(self.store, "function smartDone(page)"),
+            "entry.revoked || entry.fingerprint === fingerprint",
+            _block(self.store, "function smartDone("),
         )
         # 它是这台设备上的账,不跟着导出 / 导入走
         self.assertNotIn("smartState", _block(self.store, "function exportPayload()"))
@@ -467,7 +488,8 @@ class TestAutomaticSmartHighlight(unittest.TestCase):
         """点 ✨ 才动界面、才把失败念出来;自动那条是后台动作。"""
         block = _block(self.js, "function smartHighlight(")
         self.assertIn("var auto = !!(opts && opts.auto);", block)
-        self.assertIn("if (!auto && pagePath() === page && smartRevision === revision && smartVisible())", block)
+        self.assertIn("manual: !auto", block)
+        self.assertIn("if (job.manual && current()) setSmartbar(text, kind);", block)
         # 面板切模式、叫出面板、撤选区都只对点击成立
         ui = block[block.index("if (!auto) {") : block.index("if (smartInFlight !== null) {")]
         self.assertIn("revealPanel();", ui)
@@ -476,20 +498,21 @@ class TestAutomaticSmartHighlight(unittest.TestCase):
 
     def test_the_automatic_pass_lands_what_it_found(self):
         block = _block(self.js, "function smartHighlight(")
-        self.assertIn('if (smartVisible()) applySmart(withLiveBlocks(res.body), { refreshed: refresh });', block)
+        self.assertIn("applySmart(withLiveBlocks(res.body), { refreshed: refresh });", block)
 
     def test_a_stale_answer_lands_on_no_page(self):
         """判分要几秒,回来时人可能已经在别的页面上 —— 块 id 是位置序号,
         两页的 b0 是两段文字,照着写下去就是错位的高亮。"""
         block = _block(self.js, "function smartHighlight(")
-        self.assertIn("if (pagePath() !== page) {", block)
-        self.assertLess(
-            block.index("suggestCache[page] = res.body;"),
-            block.index("if (pagePath() !== page) {"),
-            "结果先记账(回到那一页还能重绑),再判能不能往当前这份 DOM 上画",
-        )
-        # 换页比判分快的时候,新页别因为「上一页还在判」就一直空着
-        self.assertIn("autoSmart();", block)
+        self.assertIn("pagePath() === page && smartRevision === revision && smartVisible()", block)
+        cache_at = block.index("suggestCache[page] = res.body;")
+        self.assertLess(block.index("selected?.modelFingerprint !== config.modelFingerprint"), cache_at)
+        self.assertLess(block.index("selected.density !== config.density"), cache_at)
+        guard = block.index("if (!current() || pendingSmart?.opts?.refresh) return;")
+        self.assertLess(cache_at, guard)
+        self.assertLess(guard, block.index("applySmart(withLiveBlocks(res.body)"))
+        self.assertIn("anno.smartOwner === currentSmartOwner()", _block(self.js, "function annotationVisible("))
+        self.assertIn("smartOwner: currentSmartOwner()", _block(self.js, "function applySmart("))
 
     def test_the_smart_annotations_are_signed_with_the_model_id(self):
         """署名写生成它的那个模型型号,不写「本机」。"""
@@ -557,9 +580,9 @@ class TestThreeVisibilities(unittest.TestCase):
     def test_an_edit_keeps_its_own_visibility_through_login(self):
         """编辑中的那条登录回来仍是用户选的那一档,仅本机不会被换成公开。"""
         draft = _block(self.js, "function draftForLogin()")
-        self.assertIn('visibility: editing ? editorDraft.visibility : activeVis === "private" ? "private" : "public",', draft)
+        self.assertIn('visibility: editing || pageComment ? draft.visibility :', draft)
         restore = _block(self.js, "function maybeRestoreDraft()")
-        self.assertIn('visibility: resumeKind === "edit" ? draft.visibility : null,', restore)
+        self.assertIn('visibility: resumeKind === "edit" || draft.scope === "page" ? draft.visibility : null,', restore)
         self.assertIn('if (resumeKind !== "edit") activeVis = draft.visibility || null;', restore)
         self.assertIn('if (editorDraft && editorDraft.kind === "edit") return editorDraft.visibility;',
                       _block(self.js, "function defaultVisibility()"))
@@ -632,12 +655,7 @@ class TestSharedPanelContracts(unittest.TestCase):
         self.assertNotIn("innerHTML = anno.body", self.js)
 
     def test_block_ids_use_a_position_counter(self):
-        """块 id 取「文档里的位置序号」而非「入选块序号」。
-
-        已高亮的块会被 extractBlocks 跳过;若用入选项计数,同一页在不同客户端
-        (批注多少不同)就会算出不同的 id→段落映射,而服务端同页缓存是按页面内容
-        哈希共享的 —— id 会错配到别的段落上。
-        """
+        """正文编号按文档顺序生成。"""
         block = _block(self.js, "function extractBlocks(")
         self.assertIn('var id = "b" + seq++;', block)
         self.assertNotIn('id: "b" + out.length', block)
@@ -716,28 +734,36 @@ class TestSmartHighlightBlockSources(unittest.TestCase):
         )
 
     def test_judging_sends_the_whole_page(self):
-        """判分的结果要写回服务端那一页的缓存格,而那一格只有页面粒度 ——
-        cacheKey 是页面 + 内容哈希 + judge + 色板,不含这一次送了哪些块。所以三条
-        来路(自动、✨、重新生成)送出去的都得是这一页**全部**可判定块:跳过已高亮的
-        块会送出一份子集,写进缓存的就是缺段的结论,后面进这一页的人(身上没有标记,
-        送来的是整页)命中的正是它。全部块都已高亮时也要发 —— 判分这条路只看正文,
-        不看已经划了多少;结论回来时按块挡着,已有的那几笔不再添(见 freshSuggestions)。"""
+        """手工批注与智能批注可以在同一块正文内共存。"""
         block = _block(self.js, "function smartHighlight(")
-        self.assertIn("var blocks = extractBlocks(true);", block)
+        self.assertIn("var blocks = extractBlocks();", block)
+        self.assertIn("requestSmartQuotes(blocks,", block)
+        request = _block(self.js, "async function requestSmartQuotes(")
+        self.assertIn("requestSmartBatches(blocks,", request)
+        self.assertIn("if (!config.personal)", request)
+        batches = _block(self.js, "async function requestSmartBatches(")
+        self.assertIn("while (index < blocks.length)", batches)
+        self.assertIn("blocks.slice(start, index)", batches)
+        self.assertIn("headers: config.headers", block)
+        self.assertIn("density: config.density", block)
+        self.assertNotIn("mark.aipm-anno-mark", _block(self.js, "function extractBlocks("))
 
-    def test_the_automatic_pass_only_asks_whether_anything_is_left(self):
-        """自动那一笔的闸问的是「这一页还有没有没划过的地方」—— 与送出去的那一份
-        (整页)是两个问题:每一块都已经有高亮覆盖的页面,判一遍也添不上什么。"""
-        auto = _block(self.js, "function autoSmart()")
-        self.assertIn("if (extractBlocks().length === 0) return;", auto)
+    def test_only_untouched_smart_suggestions_are_replaced(self):
+        store = STORE_JS.read_text(encoding="utf-8")
+        self.assertIn("!generatedSmart(a)", _block(store, "function replaceSmart("))
+        generated = _block(store, "function generatedSmart(")
+        for guard in ("a.updatedAt === a.createdAt", "!a.body", "!a.replies?.length", "!a.likedByMe", "!serverIdOf(a.id)"):
+            self.assertIn(guard, generated)
+        self.assertIn("store.smartExclusions(pagePath())", _block(self.js, "function freshSuggestions("))
 
-    def test_the_page_cache_has_no_block_dimension(self):
-        """上面那条的前提,钉在服务端那一侧:同页缓存按页面 + 内容哈希 + judge +
-        色板分格。哪天它按块集合分格了,前端就不必为这一条送整页。"""
-        service = self._server_source(self.highlight_path, "private cacheKey(")
-        key = _block(service, "private cacheKey(")
-        self.assertIn("contentHash", key)
-        self.assertNotIn("blocks", key)
+    def test_cache_shares_graded_quotes_across_densities_for_one_article_and_model(self):
+        service = self._server_source(self.highlight_path, "function highlightCacheKey(")
+        key = _block(service, "function highlightCacheKey(")
+        for field in ("contentHash", "req.blocks", "req.palette", "model?.cacheNamespace"):
+            self.assertIn(field, key)
+        self.assertNotIn("req.density", key)
+        self.assertIn("s.importance >= minimumImportance[density]", _block(service, "function selectQuotes("))
+        self.assertIn("options.density", _block(self.js, "function highlightSettings("))
 
     def _server_source(self, path, marker):
         """读子模块里服务端的源码;修复还没随 gitlink 同步进来时跳过。
@@ -747,7 +773,7 @@ class TestSmartHighlightBlockSources(unittest.TestCase):
         免得「测试绿了」被当成「服务端也有这条修复」。
         """
         if not path.exists():
-            self.skipTest("annotation-server 子模块未检出")
+            self.skipTest("aipm-server 子模块未检出")
         src = path.read_text(encoding="utf-8")
         if marker not in src:
             self.skipTest(f"{path.name} 尚未同步到含 {marker} 的 commit")
@@ -767,14 +793,9 @@ class TestSmartHighlightBlockSources(unittest.TestCase):
         self.assertIn("rejected", block)
         self.assertNotIn("reason: 'not_in_page' };", block)
 
-        service = self._server_source(self.highlight_path, "verdict.accepted.length === 0")
-        guard = _block(service, "if (verdict.accepted.length === 0)")
-        self.assertIn("blocks_not_in_page", guard, "一块都验不过才 400")
-        self.assertIn(
-            "const degraded: DegradedBlock[] = rejected.map(",
-            service,
-            "被丢掉的块要进 degraded,不能静默吞掉",
-        )
+        service = self._server_source(self.highlight_path, "async suggest(")
+        self.assertIn("if (!accepted.length) return invalid('blocks_not_in_page'", service)
+        self.assertIn("const degraded = [...rejected, ...skipped]", service)
 
 
 class TestSmartbarNoticeScope(unittest.TestCase):
@@ -800,13 +821,9 @@ class TestSmartbarNoticeScope(unittest.TestCase):
         self.assertIn("min-width: 0", block, "可缩:不然会把关闭按钮顶出条子")
 
     def test_deliberate_skips_are_not_reported_as_undecided(self):
-        """「N 段未判定」只数真失败,不数刻意跳过的段落。
-
-        过短、代码块、导航、重复、不值得高亮、超出每页上限 —— 这些是设计内的跳过,
-        数量还随页面结构浮动,摆成「10 段未判定」只会让人以为坏了。
-        """
+        """仅告知用户哪些正文未获得判定结果。"""
         deliberate = _block(self.js, "var DELIBERATE_SKIP = {")
-        for reason in ("too_short", "code", "navigation", "duplicate", "not_worth", "over_page_limit"):
+        for reason in ("too_short", "code", "navigation", "duplicate", "not_worth"):
             self.assertIn(reason, deliberate, f"{reason} 是刻意跳过,不该计进未判定")
         for reason in ("not_in_page", "no_answer", "budget_exhausted"):
             self.assertNotIn(reason, deliberate, f"{reason} 是真失败,必须报出来")
@@ -847,7 +864,8 @@ class TestSmartbarNoticeScope(unittest.TestCase):
         self.assertIn("function withLiveBlocks(payload)", self.js)
         block = _block(self.js, "function withLiveBlocks(payload)")
         self.assertIn("extractBlocks(true)", block, "已落过高亮的块也要取到(否则它会「不存在」)")
-        self.assertIn("out.blocks = blocks;", block)
+        self.assertIn("b.text === payload.blocks[index].text", block)
+        self.assertIn("blocks: current ? live : []", block)
         render = _block(self.js, "function renderSuggestions(payload, page, opts)")
         self.assertIn("payload = withLiveBlocks(payload);", render)
 
@@ -860,7 +878,7 @@ class TestSmartbarNoticeScope(unittest.TestCase):
         self.assertIn("smartbarPage = page || pagePath();", render)
 
 
-@unittest.skipUnless(SERVER_ANNOTATIONS_TS.exists(), "annotation-server 子模块未检出")
+@unittest.skipUnless(SERVER_ANNOTATIONS_TS.exists(), "aipm-server 子模块未检出")
 class TestServerSideVisibilityRules(unittest.TestCase):
     """前后端同一条边界:服务端也不接受「仅本机」。"""
 
@@ -892,10 +910,13 @@ class TestUiReviewRound(unittest.TestCase):
         self.assertIn("p", line)
         self.assertIn("blockquote", line)
 
-    def test_already_highlighted_blocks_are_skipped(self):
-        """块内的 mark 要用 querySelector 找 —— closest 是往上找,永远命中不了。"""
-        block = _block(self.js, "function extractBlocks(")
-        self.assertIn('el.querySelector("mark.aipm-anno-mark")', block)
+    def test_only_exact_fragments_are_used(self):
+        block = _block(self.js, "function locateFragment(")
+        for guard in ("block.text === s.quote", "s.prefix", "s.suffix", "if (at >= 0) return null;",
+                      "rangeFromOffsets(nodes, start, end)", "!== s.quote"):
+            self.assertIn(guard, block)
+        self.assertIn("computeSelectors(s.range)", _block(self.js, "function applySmart("))
+        self.assertNotIn("selectNodeContents", _block(self.js, "function extractBlocks("))
 
     def test_smart_highlight_is_a_two_state_toggle(self):
         """通知提供启用与撤销操作。"""
@@ -913,10 +934,11 @@ class TestUiReviewRound(unittest.TestCase):
         self.assertIn('visibility: "local"', block)
         self.assertNotIn("/api/annotations", block)
 
-    def test_duplicate_落库_is_blocked_at_apply_time(self):
-        """点第二次不能重复落 —— 靠落库前重新核对块上有没有 mark。"""
-        block = _block(self.js, "function applySmart(")
-        self.assertIn("blockMarked(block)", block)
+    def test_duplicate_or_overlapping_fragments_are_skipped(self):
+        block = _block(self.js, "function freshSuggestions(")
+        self.assertIn("span.start < fragment.end && fragment.start < span.end", block)
+        self.assertIn("!replacing.has(mark.dataset.annoId)", block)
+        self.assertIn("store.replaceSmart(page, records)", _block(self.js, "function applySmart("))
 
     def test_panel_head_keeps_only_account_and_close(self):
         """智能高亮搬去了页头:面板页头这一串只剩账号与关闭(顺序即视觉顺序),
@@ -1070,10 +1092,12 @@ class TestUiRoundThree(unittest.TestCase):
         self.assertIn("showInAnnotations()", _block(self.js, "function startCreate()"))
         self.assertIn("showInAnnotations()", _block(self.js, "function quickHighlight()"))
 
-    def test_comment_mode_has_its_own_new_entry(self):
-        """没有划词这个动作,就得有一颗看得见的「写一条评论」。"""
-        self.assertIn('"new-comment"', _block(self.js, "function render()"))
-        self.assertIn("startPageComment()", self.js)
+    def test_comment_mode_has_a_persistent_textarea(self):
+        box = _block(self.js, "function buildCommentBox(")
+        self.assertIn('box.input.addEventListener("focus"', box)
+        self.assertIn('box.form.classList.add("aipm-anno__publish", "rr-block")', box)
+        self.assertIn('box.form.prepend(avatarOf(me, "/account/#profile"))', _block(self.js, "function syncCommentBox()"))
+        self.assertIn('if (!box.save.disabled) box.form.requestSubmit(box.save)', box)
 
     # ---- 卡片:四个操作各归其位 ----
 
@@ -1125,8 +1149,8 @@ class TestUiRoundThree(unittest.TestCase):
 
     # ---- 内联编辑卡 ----
 
-    def test_editor_is_produced_by_render(self):
-        """列表整体重建,编辑器只能现场产出 —— 不能再有面板底部那条常驻表单。"""
+    def test_annotation_editor_is_produced_by_render(self):
+        """划词批注按正文位置插入列表。"""
         self.assertIn("materializeEditor()", _block(self.js, "function render()"))
         shell = self.js[: self.js.index("function render()")]
         self.assertNotIn("aipm-anno__composer", shell)
@@ -1194,10 +1218,13 @@ class TestUiRoundThree(unittest.TestCase):
     # ---- 样式 ----
 
     def test_card_is_a_positioning_context(self):
-        cards = _block(self.css, ".aipm-anno__item,\n.aipm-anno__comment,\n.aipm-anno__draft {")
+        cards = _block(self.css, ".aipm-anno__item,\n.aipm-anno__draft {")
         self.assertIn("position: relative;", cards)
         self.assertIn("border: 1px solid", cards)
         self.assertIn("margin-bottom:", cards)
+        comment = _block(self.css, ".aipm-anno__comment {")
+        self.assertIn("position: relative;", comment)
+        self.assertIn("border-bottom: 1px solid", comment)
 
 class TestUiRoundFour(unittest.TestCase):
     """列表筛选、三类画法、悬浮窗、评论排序、回复权限和点赞。"""
@@ -1255,7 +1282,7 @@ class TestUiRoundFour(unittest.TestCase):
         empty = _block(self.js, "function emptyState(")
         self.assertIn('=== "private" && !auth.isLoggedIn()', empty)
         self.assertIn('addEventListener("click", openAccount)', empty)
-        self.assertIn("if (!items.length && !editorDraft) els.list.appendChild(emptyState())",
+        self.assertIn("if (!items.length && !pending) els.list.appendChild(emptyState())",
                       _block(self.js, "function render()"))
 
     # ---- 三类画法 ----
@@ -1439,13 +1466,13 @@ class TestUiRoundFour(unittest.TestCase):
         self.assertIn("draftRank", block)
         self.assertIn("draftRank <= positionKey(anno)", block)
 
-    def test_new_comment_editor_lands_on_the_button_slot(self):
-        """评论入口和新建编辑器位于评论内容后方。"""
-        block = _block(self.js, "function render()")
-        composer = block.index("editorDraft.page === true ? materializeEditor()")
-        self.assertLess(block.index("renderCommentItem(anno)"), composer)
-        self.assertLess(block.index("emptyState()"), composer)
-        self.assertLess(composer, block.index('"new-comment"'))
+    def test_new_comment_editor_precedes_the_scrollable_list(self):
+        sync = _block(self.js, "function syncCommentBox()")
+        self.assertIn('if (panelMode !== "comments")', sync)
+        self.assertIn("if (!box.form.isConnected) panel.insertBefore(box.form, els.list)", sync)
+        self.assertIn("box.actions.remove()", sync)
+        self.assertIn("syncCommentBox()", _block(self.js, "function render()"))
+        self.assertIn("flex: none", _block(self.css, ".aipm-anno__publish {"))
 
     # ---- 评论排序 ----
 
@@ -1603,18 +1630,28 @@ class TestUiRoundFive(unittest.TestCase):
 
     def test_comment_card_shows_avatar_name_and_time(self):
         head = _block(self.js, "function commentHead(")
+        comment = _block(self.js, "function renderCommentItem(")
         self.assertIn("avatarOf(author)", head)
         self.assertIn("aipm-anno__cname", head)
-        self.assertIn("aipm-anno__ctime", head)
-        self.assertIn("relTime(iso)", head)
+        self.assertIn("aipm-anno__ctime", comment)
+        self.assertIn("relTime(anno.createdAt)", comment)
         # 头像缺了要退回首字母,而不是留一块空白
         avatar = _block(self.js, "function avatarOf(")
         self.assertIn("avatarUrl", avatar)
         self.assertIn("is-letter", avatar)
         self.assertIn("error", avatar)
         # 时间戳走 <time> 并带完整时间做 title
-        self.assertIn('t.dateTime = iso', head)
-        self.assertIn("t.title = absTime(iso)", head)
+        self.assertIn("time.dateTime = anno.createdAt", comment)
+        self.assertIn("time.title = absTime(anno.createdAt)", comment)
+
+    def test_author_links_use_the_account_or_article_public_profile(self):
+        profile = _block(self.js, "function profileUrl(")
+        self.assertIn("Number.isSafeInteger(id)", profile)
+        self.assertIn("auth.user()?.githubId === id", profile)
+        self.assertIn('return "/account/#profile"', profile)
+        self.assertIn('return "/account/#user/" + id + pagePath()', profile)
+        self.assertIn("authorNode(", _block(self.js, "function avatarOf("))
+        self.assertIn("authorNode(", _block(self.js, "function nameOf("))
 
     def test_relative_time_falls_back_to_a_date(self):
         fn = _block(self.js, "function relTime(iso)")
@@ -1623,7 +1660,7 @@ class TestUiRoundFive(unittest.TestCase):
         self.assertIn("absTime(iso).slice(0, 10)", fn)
 
     def test_comment_authorship_is_shown_in_the_header(self):
-        """自己的评论通过用户名颜色标识，卡片四边一致。"""
+        """自己的评论通过用户名颜色标识。"""
         item = _block(self.js, "function renderCommentItem(anno)")
         self.assertIn('setAttribute("data-mine"', item)
         self.assertIn("canEdit(anno)", item)
@@ -1652,7 +1689,7 @@ class TestUiRoundFive(unittest.TestCase):
         """仅批注支持留空。"""
         fn = _block(self.js, "function buildEditor(")
         self.assertIn('comment ? "写下你的评论…" : "写下批注（可留空）…"', fn)
-        self.assertIn('comment && opts.kind === "create" ? "发表" : "保存"', fn)
+        self.assertIn('comment && opts.kind === "create" ? "发布" : "保存"', fn)
 
     def test_editor_shows_the_range_on_the_menu_button(self):
         """可见范围按钮显示名称和图标。"""
@@ -1668,8 +1705,8 @@ class TestUiRoundFive(unittest.TestCase):
         self.assertIn("who.appendChild(visChip(anno, true))", local)
         self.assertNotIn("avatarOf(", local)
         self.assertNotIn("nameOf(", local)
-        self.assertIn("acts.prepend(visChip(anno))", head)
-        self.assertIn("itemActions(anno)", head)
+        self.assertIn("head.appendChild(visChip(anno))", head)
+        self.assertIn("itemActions(anno)", _block(self.js, "function renderCommentItem("))
         self.assertIn("acts.appendChild(headTools(anno))", _block(self.js, "function itemActions("))
 
     def test_comment_body_cannot_be_empty(self):
@@ -1682,14 +1719,14 @@ class TestUiRoundFive(unittest.TestCase):
         fn = _block(self.js, "function materializeEditor()")
         self.assertIn("buildReplyEditor(editorDraft)", fn)
         self.assertIn("buildEditor(editorDraft, isCommentDraft())", fn)
-        # 只有新评论在全页评论的编辑卡落在那颗按钮的位置上
-        self.assertIn("editorDraft.page === true", _block(self.js, "function render()"))
+        self.assertIn("editorDraft.page === true", _block(self.js, "function syncCommentBox()"))
 
     def test_login_round_trip_remembers_a_page_comment(self):
         """编辑到一半去登录,回来要回到同一个位置上 —— 忘了 scope 就会拿不到选区
         的评论草稿去走批注那条路。"""
         draft = _block(self.js, "function draftForLogin()")
-        self.assertIn('isCommentDraft() ? "page" : null', draft)
+        self.assertIn('var pageComment = !!paused || isCommentDraft()', draft)
+        self.assertIn('scope: pageComment ? "page" : null', draft)
         restore = _block(self.js, "function maybeRestoreDraft()")
         self.assertIn('page: draft.scope === "page"', restore)
 
@@ -1701,9 +1738,10 @@ class TestUiRoundFive(unittest.TestCase):
         comment = _block(self.js, "function renderCommentItem(anno)")
         self.assertIn("commentHead(anno)", comment)
         head = _block(self.js, "function commentHead(anno)")
-        for shared in ("itemActions(anno)", "visChip(anno)"):
-            self.assertIn(shared, item)
-            self.assertIn(shared, head)
+        self.assertIn("itemActions(anno)", item)
+        self.assertIn("itemActions(anno)", comment)
+        self.assertIn("visChip(anno)", item)
+        self.assertIn("visChip(anno)", head)
         self.assertIn("headTools(anno)", _block(self.js, "function itemActions("))
         self.assertEqual(self.js.count("function repliesBox("), 1)
         self.assertEqual(self.js.count("function itemActions("), 1)
@@ -2077,7 +2115,7 @@ class TestDeepRepliesGoFlat(unittest.TestCase):
 
 
 class TestTheThreadBarBelongsToEachReply(unittest.TestCase):
-    """每条回复都有独立的左边线。"""
+    """批注回复使用左边线，评论回复共用背景。"""
 
     @classmethod
     def setUpClass(cls):
@@ -2088,6 +2126,7 @@ class TestTheThreadBarBelongsToEachReply(unittest.TestCase):
         rule = _block(self.css, ".aipm-anno__replies {")
         self.assertEqual(_decl(rule, "border-left"), "")
         self.assertEqual(_decl(rule, "padding-left"), "")
+        self.assertEqual(_decl(_block(self.css, ".aipm-anno__comment .aipm-anno__reply {"), "border"), "0")
 
     def test_every_reply_carries_it(self):
         rule = _block(self.css, ".aipm-anno__reply {")
@@ -2219,16 +2258,18 @@ class TestReplyAndDeleteAreIcons(unittest.TestCase):
     # ---- 回复按钮的位置 ----
 
     def test_the_reply_button_stands_with_the_other_card_tools(self):
-        """回复与编辑、删除共用操作菜单。"""
+        """评论提供直接回复，批注菜单提供回复、编辑和删除。"""
         acts = _block(self.js, "function itemActions(anno)")
         self.assertNotIn("ICON.reply", acts)
         self.assertIn("headTools(anno)", acts)
         head = _block(self.js, "function cardReplyButton(anno)")
         self.assertIn("iconButton(ICON.reply", head)
         self.assertNotIn('actionButton("回复"', head)
-        for card in ("function renderItem(anno, isOrphan)", "function commentHead(anno)"):
+        self.assertIn("if (isPageComment(anno)) acts.appendChild(cardReplyButton(anno))", acts)
+        for card in ("function renderItem(anno, isOrphan)", "function renderCommentItem(anno)"):
             self.assertIn("itemActions(anno)", _block(self.js, card))
         tools = _block(self.js, "function headTools(")
+        self.assertIn("if (!isPageComment(anno)) tools.appendChild(cardReplyButton(anno))", tools)
         # 回勾箭头在编辑 / 删除之前:垃圾桶在最右,与每条回复那一行一致
         self.assertLess(tools.index("cardReplyButton(anno)"), tools.index("cardTools(anno)"))
         self.assertNotIn(".aipm-anno__item-actions .aipm-anno__ibtn", self.css)

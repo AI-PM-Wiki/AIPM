@@ -65,12 +65,12 @@ try {
     await page.click('.aipm-chat__send');
     await page.waitForSelector('.aipm-chat__proposal', { state: 'attached', timeout: 15000 });
     await page.waitForSelector('.aipm-chat__bubble.is-error', { state: 'attached', timeout: 15000 });
-    const before = await js(`({cards:document.querySelectorAll('.aipm-chat__proposal').length,errors:document.querySelectorAll('.aipm-chat__bubble.is-error').length,history:JSON.parse(localStorage.getItem('aipm-chat-history')),local:window.__aipmAnnoStore.localList(location.pathname).length})`);
+    const before = await js(`({cards:document.querySelectorAll('.aipm-chat__proposal').length,errors:document.querySelectorAll('.aipm-chat__bubble.is-error').length,history:JSON.parse(localStorage.getItem('aipm-chat-history:guest')),local:window.__aipmAnnoStore.localList(location.pathname).length})`);
     assert.equal(before.cards, 1);
     assert.equal(before.errors, 1);
     await cdp('Page.reload', {});
     await ready();
-    const after = await js(`({cards:document.querySelectorAll('.aipm-chat__proposal').length,errors:document.querySelectorAll('.aipm-chat__bubble.is-error').length,history:JSON.parse(localStorage.getItem('aipm-chat-history')),local:window.__aipmAnnoStore.localList(location.pathname).length})`);
+    const after = await js(`({cards:document.querySelectorAll('.aipm-chat__proposal').length,errors:document.querySelectorAll('.aipm-chat__bubble.is-error').length,history:JSON.parse(localStorage.getItem('aipm-chat-history:guest')),local:window.__aipmAnnoStore.localList(location.pathname).length})`);
     result.phases.push({ before, after });
     fs.writeFileSync(directory + '/' + scenario + '.json', JSON.stringify(result, null, 2));
     assert.equal(after.cards, before.cards, 'pending proposals must survive an error and reload');

@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
 import { readFile, writeFile } from 'node:fs/promises';
 import { checkSelectionToolbar } from './check_selection_toolbar_ego.mjs';
+import { checkCommentComposer } from './check_comment_composer_ego.mjs';
+import { checkOwnProfile, checkPublicProfile } from './check_author_profile_ego.mjs';
 import { checkAnnotationByline, checkVisibilityIcon } from './check_action_menu_ego.mjs';
 
 export async function checkAnnotationUi(configPath, phase, spaceId) {
@@ -73,20 +75,19 @@ export async function checkAnnotationUi(configPath, phase, spaceId) {
         sort: !!panel.querySelector('.aipm-anno__filters .aipm-anno__sort'),
         cardHeaders: cards.every(card => {
           const head = card.querySelector('.aipm-anno__chead');
-          const actions = head.querySelector('.aipm-anno__item-actions');
-          return head.querySelector('.aipm-anno__cavatar') && head.querySelector('time') &&
-            actions.querySelector('.aipm-anno__vischip') && actions.querySelector('[data-action="like"]') &&
-            actions.querySelector('[data-action="options"]') && head.scrollWidth <= head.clientWidth + 1 &&
-            head.getBoundingClientRect().bottom <= card.querySelector('.aipm-anno__cbody').getBoundingClientRect().top;
+          const actions = card.querySelector('.aipm-anno__item-actions');
+          const body = card.querySelector('.aipm-anno__cbody').getBoundingClientRect();
+          return head.querySelector('.aipm-anno__cavatar') && actions.querySelector('time') &&
+            head.querySelector('.aipm-anno__vischip') && actions.querySelector('[data-action="like"]') &&
+            actions.querySelector('.aipm-anno__direct-reply') && actions.querySelector('[data-action="options"]') &&
+            head.scrollWidth <= head.clientWidth + 1 && head.getBoundingClientRect().bottom <= body.top &&
+            actions.getBoundingClientRect().top >= body.bottom;
         }),
         comments: cards.map(card => card.querySelector('.aipm-anno__cbody').innerText),
         contained: boxes.every(box => box.width > 0 && box.left > bounds.left && box.right < bounds.right),
-        bordered: cards.every(card => {
-          const style = getComputedStyle(card);
-          return [style.borderTopWidth, style.borderRightWidth, style.borderBottomWidth, style.borderLeftWidth]
-            .every(width => parseFloat(width) > 0);
-        }),
-        gaps: boxes.slice(1).map((box, i) => box.top - boxes[i].bottom),
+        divided: cards.slice(0, -1).every(card => parseFloat(getComputedStyle(card).borderBottomWidth) > 0),
+        gaps: cards.slice(1).map((card, i) => card.querySelector('.aipm-anno__chead').getBoundingClientRect().top -
+          cards[i].lastElementChild.getBoundingClientRect().bottom),
       };
     }, filter);
     assert.equal(state.filters, 1);
@@ -104,7 +105,7 @@ export async function checkAnnotationUi(configPath, phase, spaceId) {
       if (visibility === 'private') assert.equal(state.login, '登录 GitHub');
     } else {
       assert.equal(state.empty.length, 0);
-      assert.ok(state.contained && state.bordered && state.gaps.every(gap => gap >= 8), JSON.stringify(state));
+      assert.ok(state.contained && state.divided && state.gaps.every(gap => gap >= 8), JSON.stringify(state));
     }
   }
   async function resize(width) {
@@ -120,8 +121,7 @@ export async function checkAnnotationUi(configPath, phase, spaceId) {
   }
   async function reply(body, text) {
     const selector = await card(body);
-    await page.click(`${selector} .aipm-anno__headtools > button[data-action="options"]`);
-    await page.click(`${selector} button[data-action="reply"]`);
+    await page.click(`${selector} .aipm-anno__direct-reply`);
     await page.fill('form[data-editor="reply"] textarea', text);
     await page.click('form[data-editor="reply"] button[type="submit"]');
     await page.waitForFunction(text => [...document.querySelectorAll('.aipm-anno__reply-body')]
@@ -164,7 +164,9 @@ export async function checkAnnotationUi(configPath, phase, spaceId) {
         transform: getComputedStyle(node).textTransform })));
     assert.ok(names.length >= 2);
     assert.ok(names.every(name => name.text === login));
-    assert.ok(names.every(name => name.href === `https://github.com/${login}`));
+    assert.ok(names.every(name => name.href === '/account/#profile'));
+    assert.ok(await page.evaluate(() => [...document.querySelectorAll('.aipm-anno__cavatar')].every(avatar =>
+      avatar.getAttribute('href') === '/account/#profile' && avatar.getAttribute('aria-label') === '进入我的用户中心')));
     assert.ok(names.every(name => name.transform === 'none'));
     const account = await page.evaluate(() => ({
       label: document.querySelector('.aipm-anno__account').getAttribute('aria-label'),
@@ -180,9 +182,7 @@ export async function checkAnnotationUi(configPath, phase, spaceId) {
 
   await page.goto(config.site + '/ai/rag/');
   await ready();
-  /* 每个阶段都从桌面宽度开始。CDP 的设备尺寸覆盖不跨 ego 会话保留:上一阶段
-     收尾设的 1280 在这一阶段拿不到,页面沿用浏览器窗口的实际宽度。窗口窄时
-     批注面板切成抽屉,桌面步骤(如「新建」按钮)会被挤出视口,点击超时。 */
+  /* 每个阶段都从桌面宽度开始。 */
   await resize(1280);
   console.log(await page.snapshot());
 
@@ -221,6 +221,7 @@ export async function checkAnnotationUi(configPath, phase, spaceId) {
       await checkList(mode, 'all');
     }
     result.emptyControls = true;
+    result.composerSizes = await checkCommentComposer(page, config.site);
   } else if (phase === 'content') {
     const loginResponse = await fetch(config.api + '/api/auth/dev', { method: 'POST' });
     assert.equal(loginResponse.status, 200);
@@ -234,7 +235,7 @@ export async function checkAnnotationUi(configPath, phase, spaceId) {
     const scopes = ['local', 'public', 'private'];
     for (const visibility of scopes) {
       const body = `Username UI ${visibility}`;
-      await page.click('.aipm-anno__newbtn');
+      await page.click('.aipm-anno__publish textarea');
       await page.click('form[data-editor="comment"] .aipm-anno__visbtn');
       await page.click(`form[data-editor="comment"] [data-vis="${visibility}"]`);
       await page.fill('form[data-editor="comment"] textarea', body);
@@ -322,11 +323,16 @@ export async function checkAnnotationUi(configPath, phase, spaceId) {
     result.beforeRename = await page.evaluate(() => window.__aipmAnnoStore.localList(location.pathname));
     result.renamedExistingSession = true;
     if (phase === 'recased') {
+      await checkOwnProfile(page, config, renamed.user, resize);
+      await ready();
+      await open('评论');
       await page.click('.aipm-anno__account');
       await checkFilterDivider();
       await page.click('.aipm-anno__logout');
       await page.waitForSelector('.aipm-anno__comment span.aipm-anno__vischip.is-public', { state: 'visible' });
       await checkVisibilityIcon(page, '.aipm-anno__comment', 'public', false);
+      await checkPublicProfile(page, config, renamed.user, await card('Username UI public'), resize);
+      result.authorProfiles = true;
       result.casePreserved = true;
       result.passed = true;
       delete result.originalToken;

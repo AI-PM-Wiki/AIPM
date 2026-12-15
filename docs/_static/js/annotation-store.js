@@ -31,7 +31,7 @@
   var localHost = location.hostname === "localhost" || location.hostname === "127.0.0.1";
   var ANNO_API_BASE = localHost && window.__aipmLocalApi?.annotation
     ? window.__aipmLocalApi.annotation
-    : localHost ? "http://127.0.0.1:8788" : "https://anno-api.nvc.ac";
+    : localHost ? "http://127.0.0.1:8787" : "https://anno-api.nvc.ac";
   if (localHost && window.__aipmLocalApi?.annotation) {
     var endpoint = new URL(ANNO_API_BASE);
     if (endpoint.protocol !== "http:" || endpoint.hostname !== "127.0.0.1" ||
@@ -112,12 +112,14 @@
          path === "/api/annotation-permits" || path === "/api/reply-permits")) {
       throw new Error("annotation asset integrity failure");
     }
-    var headers = { Accept: "application/json" };
+    var headers = Object.assign({ Accept: "application/json" }, opts.headers);
     if (opts.body !== undefined) headers["Content-Type"] = "application/json";
     if (opts.token) headers.Authorization = "Bearer " + opts.token;
     if (opts.permit) headers["X-Annotation-Permit"] = opts.permit;
     return fetch(ANNO_API_BASE + path, {
       method: opts.method || "GET",
+      redirect: "error",
+      signal: opts.signal,
       headers: headers,
       body: opts.body === undefined ? undefined : JSON.stringify(opts.body)
     })
@@ -276,6 +278,15 @@
     });
     if (next.length === list.length) return false;
     saveLocalPage(page, next);
+    var removed = list.find(function (a) { return a.id === id; });
+    if (removed.smartAnchor && generatedSmart(removed)) {
+      var state = smartState();
+      var entry = state.pages[page];
+      if (entry && typeof entry === "object") {
+        entry.excluded = Array.from(new Set((entry.excluded || []).concat(removed.smartAnchor.key)));
+        writeJson(K_SMART, state);
+      }
+    }
     forgetServerId(id);
     return true;
   }
@@ -398,14 +409,17 @@
     writeJson(K_PREFS, Object.assign(prefs(), patch));
   }
 
-  /* ---- 智能高亮:这一页的自动判分用掉没有 ----
+  /* 自动生成的记录经用户编辑、互动或上传后保留。 */
+  function generatedSmart(a) {
+    return a.origin === "smart" && a.visibility === "local" && a.updatedAt === a.createdAt &&
+      !a.body && !a.replies?.length && !a.likedByMe && !a.likeCount &&
+      !a.uploadedAt && !a.pendingLocal && !serverIdOf(a.id);
+  }
 
-     默认开启之后,「进页面自动判一次」得留痕:不留的话,用户把自动写下的高亮删掉、
-     或者点了「全部关闭」,下一次进这一页又会被加回来 —— 他的手动结果被默认设置推翻。
-     记的是页面路径 → 用掉的时间。
-
-     与批注分开存:那一页的批注可以被删光,这一笔要留着,不然「删光了」与「从没判过」
-     就分不出来。也不跟着导出 / 导入走 —— 它是这台设备上的账,不是批注数据。 */
+  function replaceSmart(page, records) {
+    var kept = localList(page).filter(function (a) { return !generatedSmart(a); });
+    saveLocalPage(page, kept.concat(records));
+  }
 
   function smartState() {
     var s = readJson(K_SMART, null);
@@ -415,18 +429,36 @@
     return s;
   }
 
-  function smartDone(page) {
-    return Object.prototype.hasOwnProperty.call(smartState().pages, page);
+  async function smartContentDigest(title, palette, blocks) {
+    var bytes = new TextEncoder().encode(JSON.stringify([title, palette, blocks]));
+    var hash = await crypto.subtle.digest("SHA-256", bytes);
+    return btoa(String.fromCharCode(...new Uint8Array(hash)));
   }
 
-  function markSmartDone(page) {
+  function smartDone(page, fingerprint) {
+    var entry = smartState().pages[page];
+    if (typeof entry === "string") return !localList(page).some(generatedSmart);
+    return !!entry && (entry.revoked || entry.fingerprint === fingerprint);
+  }
+
+  function smartExclusions(page) {
+    return new Set(smartState().pages[page]?.excluded || []);
+  }
+
+  function markSmartDone(page, fingerprint, revoked) {
     var state = smartState();
-    state.pages[page] = new Date().toISOString();
-    try {
-      writeJson(K_SMART, state);
-    } catch (e) {
-      /* 存储满了也要让这一页照常读下去:这一笔记不上,顶多下次进来再判一遍 */
-    }
+    state.pages[page] = {
+      fingerprint: fingerprint,
+      revoked: !!revoked,
+      excluded: state.pages[page]?.excluded || []
+    };
+    writeJson(K_SMART, state);
+  }
+
+  function markSmartIncomplete(page) {
+    var state = smartState();
+    state.pages[page] = { excluded: state.pages[page]?.excluded || [] };
+    writeJson(K_SMART, state);
   }
 
   /* ---- 导出 / 导入 ---- */
@@ -464,7 +496,7 @@
   }
 
   window.__aipmAnnoStore = {
-    assetVersion: 46,
+    assetVersion: 47,
     ANNO_API_BASE: ANNO_API_BASE,
     PALETTE: PALETTE,
     DEFAULT_COLOR: DEFAULT_COLOR,
@@ -503,7 +535,12 @@
     setPrefs: setPrefs,
 
     smartDone: smartDone,
+    smartContentDigest: smartContentDigest,
     markSmartDone: markSmartDone,
+    markSmartIncomplete: markSmartIncomplete,
+    smartExclusions: smartExclusions,
+    generatedSmart: generatedSmart,
+    replaceSmart: replaceSmart,
 
     exportPayload: exportPayload,
     importPayload: importPayload

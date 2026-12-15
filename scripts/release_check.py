@@ -16,7 +16,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 from scripts.ci_scope import python_tests, unit_submodules
-from scripts.release_scope import METADATA, OAUTH, USES_ANNOTATION_SERVER, git, scope_for_diff
+from scripts.release_scope import BACKEND, METADATA, OAUTH, USES_ANNOTATION_SERVER, git, scope_for_diff
 from test.browser import run as browser
 
 OWN_SITE = {"check_smart_annotation", "check_article_navigation", "check_mathjax"}
@@ -95,10 +95,9 @@ def required_submodules(build, variables):
     required = set()
     if build:
         required.add("mkdocs-material")
-    if USES_ANNOTATION_SERVER & variables.keys():
-        required.add("annotation-server")
-    if any(keys.intersection(browser.MODEL_CONFIG) for keys in variables.values()):
-        required.add("agent-server")
+    if USES_ANNOTATION_SERVER & variables.keys() or any(
+            keys.intersection(browser.MODEL_CONFIG) for keys in variables.values()):
+        required.add(BACKEND)
     return sorted(required)
 
 
@@ -126,7 +125,7 @@ def source_commands(base, commit, build, oauth):
             "links": [sys.executable, "scripts/check-doc-links.py"],
         })
     if oauth:
-        checks["annotation-build"] = ["npm", "--prefix", "annotation-server", "run", "build"]
+        checks["annotation-build"] = ["npm", "--prefix", f"{BACKEND}/annotation-server", "run", "build"]
     return checks
 
 
@@ -135,6 +134,10 @@ def local_checks(base, commit, changes, full, variables):
     build = full or bool(variables) or bool(changes.keys() - METADATA - set(tests))
     checks = source_commands(base, commit, build, OAUTH in variables)
     submodules = set(required_submodules(build, variables))
+    if full or BACKEND in changes:
+        checks["backend-typecheck"] = ["npm", "--prefix", BACKEND, "run", "typecheck"]
+        checks["backend-tests"] = ["npm", "--prefix", BACKEND, "test"]
+        submodules.add(BACKEND)
     python = [path for path in tests if path.endswith(".py") or path == "test/js/context-item-check.mjs"]
     if python:
         names = python_tests(python)

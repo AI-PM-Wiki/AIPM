@@ -34,6 +34,52 @@ class TestChatWidgetStyles(unittest.TestCase):
         cls.css = CHAT_CSS.read_text(encoding="utf-8")
         cls.js = CHAT_JS.read_text(encoding="utf-8")
 
+    def test_assistant_usage_displays_tokens_without_estimated_cost(self):
+        self.assertNotIn("costUsd", self.js)
+        self.assertNotIn("total_cost_usd", self.js)
+        for field in ("input_tokens", "cache_read_input_tokens", "cache_creation_input_tokens", "output_tokens"):
+            self.assertIn(f"usage.{field}", self.js)
+
+    def test_history_requires_a_verified_identity_or_guest(self):
+        self.assertIn('const HISTORY_PREFIX = "aipm-chat-history:"', self.js)
+        self.assertIn("HISTORY_PREFIX + 'guest'", self.js)
+        self.assertIn("HISTORY_PREFIX + id", self.js)
+        self.assertIn("auth.isVerified()", self.js)
+        self.assertIn("auth.sameStoredSession(token, id)", self.js)
+        self.assertIn("localStorage.getItem(conversation.key)", self.js)
+        self.assertEqual(self.js.count("localStorage.setItem(conversation.key,"), 2)
+        self.assertIn("auth.onChange(syncConversation)", self.js)
+        self.assertIn("window.addEventListener('pageshow', syncConversation)", self.js)
+
+    def test_session_switch_discards_unsent_content_and_cancels_active_turn(self):
+        change = self.js.split("function syncConversation()", 1)[1].split("auth.onChange(", 1)[0]
+        self.assertLess(change.index("clearConversation()"), change.index("restore()"))
+        for action in ("pendingCtx = []", "expandedCtx.clear()", "attachments = []", 'els.input.value = ""',
+                       'els.file.value = ""', "attachmentOwner = null"):
+            self.assertIn(action, change)
+        clear = self.js.split("function clearConversation()", 1)[1].split("els.clear.addEventListener", 1)[0]
+        self.assertLess(clear.index("turnSeq++"), clear.index("streaming?.ac.abort()"))
+        self.assertIn("history.length = 0", clear)
+        self.assertIn("els.msgs.replaceChildren()", clear)
+
+    def test_proposals_keep_request_page_and_check_active_page_before_lock(self):
+        self.assertIn("proposalEntry.rememberProposal(data, page)", self.js)
+        self.assertIn("data.page === page", self.js)
+        click = self.js.split("open.addEventListener('click', async (event)", 1)[1]
+        self.assertLess(click.index("proposal.page !== location.pathname"),
+                        click.index("proposalEntry.chooseVisibility("))
+        self.assertLess(click.index("不在当前页面"), click.index("choiceLocked = true"))
+
+    def test_login_draft_is_not_a_chat_turn(self):
+        render = self.js.split("function renderHistory()", 1)[1].split("function syncConversation()", 1)[0]
+        self.assertIn("proposalEntry.restoreLoginDraft()", render)
+        self.assertIn("addProposalCard(t.wrap, draft, true)", render)
+        self.assertNotIn("history.push(", render)
+        entry = (CHAT_JS.parent / "annotation-agent-entry.js").read_text(encoding="utf-8")
+        self.assertIn("intent?.nonce === nonce", entry)
+        self.assertIn("storage.getItem(KEY) === intent.draft", entry)
+        self.assertIn("draft.proposal?.page === location.pathname", entry)
+
     # -- 断点 --------------------------------------------------------------
     def test_breakpoints_match_prd(self):
         # 1200px = 75em 桌面停靠;768px = 48em 移动抽屉

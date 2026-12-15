@@ -6,19 +6,24 @@ from pathlib import Path, PurePosixPath
 import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from scripts.release_scope import METADATA, PANEL, ROOT, RULES, changed_paths
+from scripts.release_scope import BACKEND, METADATA, PANEL, ROOT, RULES, changed_paths
 
 
 UNIT_INPUTS = {
-    "test_agent_native": {"agent-server", "annotation.js", "annotation-store.js", "annotation-agent-entry.js",
+    "test_agent_native": {BACKEND, "agent-server", "annotation.js", "annotation-store.js", "annotation-agent-entry.js",
+                          "ai-settings.js",
                           "annotation-proposal-confirm.js", "chat-widget.js", "chat-widget.css", "context-item.js",
                           "test/js/context-item-check.mjs"},
-    "test_annotation": {"annotation-server", "annotation.js", "annotation.css", "annotation-store.js",
+    "test_annotation": {BACKEND, "annotation-server", "annotation.js", "annotation.css", "annotation-store.js",
+                        "user-center.js", "user-center.css", "site-admin.js", "site-admin.css",
+                        "reading-library.js", "reading-library.css", "hooks/templates/account.html",
+                        "ai-settings.js", "ai-settings.css",
                         "annotation-auth.js", "article-summary.js", "article-summary.css", "extra.css",
                         "chat-widget.js", "chat-widget.css", "panel-shared.js", "hooks/annotation.py"},
-    "test_chart_context": {"agent-server", "chart-context.js", "chart-context.css", "chat-widget.js",
+    "test_chart_context": {BACKEND, "agent-server", "chart-context.js", "chart-context.css", "chat-widget.js",
                            "context-item.js", "docs/service-worker.js"},
-    "test_chat_widget": {"chat-widget.js", "chat-widget.css", "annotation.css", "extra.css"},
+    "test_chat_widget": {"chat-widget.js", "chat-widget.css", "annotation.css", "extra.css",
+                         "ai-settings.js", "ai-settings.css"},
     "test_check_characters": {"scripts/check-characters.py", "scripts/char_check.py", "scripts/char-map.json"},
     "test_doc_links": {"scripts/check-doc-links.py", "scripts/doc_links.py"},
     "test_mathjax": {"mathjax.js", "scripts/vendor-mathjax.sh"},
@@ -26,13 +31,14 @@ UNIT_INPUTS = {
     "test_mobile_search": {"extra.css"},
     "test_perf_assets": {"netlify.toml"},
     "test_release_check": set(),
-    "test_site_navigation": {"hooks/site_navigation.py", "scripts/check-nav.py", "mkdocs-material"},
+    "test_site_navigation": {"hooks/site_navigation.py", "hooks/templates/account.html",
+                             "scripts/check-nav.py", "mkdocs-material"},
     "test_static_cache": {"docs/service-worker.js", "netlify.toml", "chat-widget.js", "annotation.js",
                           "annotation-agent-entry.js", "annotation-proposal-confirm.js", "annotation-auth.js",
-                          "annotation-store.js"},
+                          "annotation-store.js", "user-center.js", "site-admin.js", "ai-settings.js", "reading-library.js"},
 }
-SERVICE_SOURCES = {"test_agent_native": "agent-server", "test_chart_context": "agent-server",
-                   "test_annotation": "annotation-server", "test_site_navigation": "mkdocs-material"}
+SERVICE_SOURCES = {"test_agent_native": BACKEND, "test_chart_context": BACKEND,
+                   "test_annotation": BACKEND, "test_site_navigation": "mkdocs-material"}
 
 
 def python_tests(paths):
@@ -48,8 +54,12 @@ def python_tests(paths):
             selected.add(file.stem)
             continue
         if path.startswith("test/browser/"):
+            if file.name in {"check_comment_composer_ego.mjs", "check_author_profile_ego.mjs"}:
+                selected.add("test_annotation")
             if file.suffix == ".py":
                 selected.add("test_agent_native")
+                if file.stem in {"check_ai_platform", "platform_personal", "platform_acceptance"}:
+                    selected.update(("test_annotation", "test_chat_widget"))
             continue
         if path.startswith("docs/_static/js/vendor/mathjax-"):
             selected.update(("test_mathjax", "test_perf_assets"))
@@ -86,9 +96,10 @@ def unit_checks(paths):
             checks.add("python")
         elif path.startswith("test/js/") and path.endswith(".test.mjs"):
             checks.add("javascript")
-        elif path.startswith(("test/js/", "docs/_static/js/annotation")):
+        elif path.startswith(("test/js/", "docs/_static/js/annotation")) or file.name in {
+                "ai-settings.js", "user-center.js", "site-admin.js", "reading-library.js"}:
             checks.update(("javascript", "python"))
-        elif path in {"agent-server", "annotation-server", "mkdocs-material", "mkdocs.yml",
+        elif path in {BACKEND, "agent-server", "annotation-server", "mkdocs-material", "mkdocs.yml",
                       "pyproject.toml", "uv.lock", "docs/service-worker.js", "netlify.toml"}:
             checks.add("python")
         elif path.startswith(("scripts/", "hooks/", "test/", "docs/_static/")) and file.suffix in {
@@ -106,6 +117,7 @@ def main():
     for name in ("typescript", "javascript", "python"):
         print(f"{name}={str(name in checks).lower()}")
     print(f"node={str(bool(checks & {'typescript', 'javascript'})).lower()}")
+    print(f"backend={str(not base or BACKEND in paths or '.gitmodules' in paths).lower()}")
     if "python" in checks:
         selected = python_tests(paths) if base else []
         print("tests=" + " ".join("test." + name for name in selected))
