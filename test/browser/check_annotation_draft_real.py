@@ -120,7 +120,7 @@ class RealDraftCase(unittest.TestCase):
             cls.log.close()
             cls.log = None
 
-    def new_context(self, *, with_agent=False, session=None):
+    def new_context(self, *, with_agent=False, session=None, mobile=False):
         if with_agent:
             model = RealModel()
             self.addCleanup(model.close)
@@ -134,7 +134,7 @@ class RealDraftCase(unittest.TestCase):
             storage = {"cookies": [], "origins": [{"origin": self.site.base, "localStorage": [
                 {"name": "aipm-anno-auth", "value": json.dumps(session)}
             ]}]}
-        context = self.engine.new_context(storage_state=storage)
+        context = self.engine.new_context(storage_state=storage, is_mobile=mobile, has_touch=mobile)
         context.add_init_script("window.__aipmLocalApi = " + json.dumps({"agent": origin, "annotation": self.annotation}))
         return context
 
@@ -158,7 +158,7 @@ class RealDraftCase(unittest.TestCase):
         page.locator(".aipm-anno-entry").click()
         page.wait_for_function("document.querySelector('#aipm-annotations').getAnimations().length === 0")
         page.locator(".aipm-anno__title").click()
-        page.locator(".aipm-anno__newbtn").click()
+        page.locator(".aipm-anno__publish textarea").click()
         page.locator(".aipm-anno__input--comment").fill(body)
         page.locator(".aipm-anno__visbtn").click()
         page.locator("button[data-vis=public]").click()
@@ -170,6 +170,101 @@ class RealDraftCase(unittest.TestCase):
                                          headers={"Content-Type": "application/json"})
         with urllib.request.urlopen(request) as response:
             return json.load(response)
+
+    def test_guest_comment_chooses_visibility_before_writing(self):
+        ResponseDropProxy.writes.clear()
+        context = self.new_context()
+        self.addCleanup(context.close)
+        page = context.new_page()
+        url = self.site.base + "/ai/rag/"
+        page.goto(url, wait_until="domcontentloaded")
+        page.wait_for_function("window.__aipmIntegrityReady")
+        page.locator(".aipm-anno-entry").click()
+        page.locator(".aipm-anno__title").click()
+        editor = page.locator(".aipm-anno__publish")
+        editor.locator("textarea").click()
+        editor.locator(".aipm-anno__visbtn").click()
+        editor.locator("[data-vis=private]").click()
+        self.assertEqual(page.url, url)
+        self.assertTrue(editor.get_by_role("button", name="登录后发布").is_disabled())
+        self.assertIsNone(page.evaluate("window.__aipmAnnoStore.peekDraft()"))
+        body = "核对不同用户权限下可检索的资料。"
+        editor.locator("textarea").fill(body)
+        editor.get_by_role("button", name="收起").click()
+        editor.locator("textarea").click()
+        self.assertEqual(editor.locator("textarea").input_value(), body)
+        self.assertEqual(editor.locator(".aipm-anno__vislabel").inner_text(), "私有")
+        with page.expect_response(lambda r: "/api/auth/github/start" in r.url) as login:
+            editor.get_by_role("button", name="登录后发布").click()
+        self.assertEqual(login.value.status, 503)
+        page.wait_for_url(login.value.url, wait_until="domcontentloaded")
+        page.goto(url, wait_until="domcontentloaded")
+        page.wait_for_function("window.__aipmIntegrityReady")
+        draft = page.evaluate("window.__aipmAnnoStore.peekDraft()")
+        self.assertEqual((draft["body"], draft["visibility"], draft["scope"]), (body, "private", "page"))
+        self.assertEqual(draft["sendState"], "unsent")
+        self.assertIsNone(draft["identity"])
+        editor.locator("textarea").wait_for(state="visible")
+        self.assertEqual(editor.locator("textarea").input_value(), body)
+        self.assertEqual(editor.locator(".aipm-anno__vislabel").inner_text(), "私有")
+        revised = body + "补充文档权限变更后的场景。"
+        editor.locator("textarea").fill(revised)
+        with page.expect_response(lambda r: "/api/auth/github/start" in r.url) as login:
+            editor.get_by_role("button", name="登录后发布").click()
+        self.assertEqual(login.value.status, 503)
+        page.wait_for_url(login.value.url, wait_until="domcontentloaded")
+        page.goto(url, wait_until="domcontentloaded")
+        editor.locator("textarea").wait_for(state="visible")
+        saved = page.evaluate("window.__aipmAnnoStore.peekDraft()")
+        self.assertEqual((saved["requestId"], saved["visibility"], saved["body"]),
+                         (draft["requestId"], "private", revised))
+        self.assertEqual(ResponseDropProxy.permits, [])
+        self.assertEqual(ResponseDropProxy.writes, [])
+        self.assertEqual(page.evaluate("window.__aipmAnnoStore.localList(location.pathname)"), [])
+
+    def test_guest_comment_can_change_scope_after_writing(self):
+        ResponseDropProxy.writes.clear()
+        context = self.new_context(mobile=True)
+        self.addCleanup(context.close)
+        page = context.new_page()
+        page.set_viewport_size({"width": 320, "height": 568})
+        url = self.site.base + "/ai/rag/"
+        page.goto(url, wait_until="domcontentloaded")
+        page.wait_for_function("window.__aipmIntegrityReady")
+        page.locator(".aipm-anno-entry").tap()
+        page.locator(".aipm-anno__title").tap()
+        editor = page.locator(".aipm-anno__publish")
+        body = "比较分组检索与全文检索的结果。"
+        editor.locator("textarea").tap()
+        self.assertEqual(editor.get_attribute("data-expanded"), "true")
+        editor.locator("textarea").fill(body)
+        for visibility in ("public", "private", "local"):
+            editor.locator(".aipm-anno__visbtn").tap()
+            editor.locator(f"[data-vis={visibility}]").tap()
+            self.assertEqual(page.url, url)
+            self.assertEqual(editor.locator("textarea").input_value(), body)
+            action = "发布" if visibility == "local" else "登录后发布"
+            button = editor.get_by_role("button", name=action, exact=True)
+            self.assertTrue(button.is_enabled())
+            rect = button.bounding_box()
+            self.assertLessEqual(rect["x"] + rect["width"], 320)
+            self.assertIsNone(page.evaluate("window.__aipmAnnoStore.peekDraft()"))
+        editor.get_by_role("button", name="收起").tap()
+        with page.expect_response(lambda r: "/api/auth/github/start" in r.url) as login:
+            page.locator(".aipm-anno__account").tap()
+        self.assertEqual(login.value.status, 503)
+        page.wait_for_url(login.value.url, wait_until="domcontentloaded")
+        page.go_back(wait_until="domcontentloaded")
+        self.assertEqual(page.url, url)
+        editor.locator("textarea").wait_for(state="visible")
+        self.assertEqual(editor.locator("textarea").input_value(), body)
+        self.assertEqual(editor.locator(".aipm-anno__vislabel").inner_text(), "仅本机")
+        editor.get_by_role("button", name="发布", exact=True).tap()
+        page.locator(".aipm-anno__comment").wait_for(state="visible")
+        self.assertEqual(page.locator(".aipm-anno__cbody").inner_text(), body)
+        self.assertIsNone(page.evaluate("window.__aipmAnnoStore.peekDraft()"))
+        self.assertEqual(ResponseDropProxy.permits, [])
+        self.assertEqual(ResponseDropProxy.writes, [])
 
     def open_chat(self, page):
         page.wait_for_function("() => window.__aipmIntegrityReady && window.__aipmChat")
@@ -459,6 +554,12 @@ class RealDraftCase(unittest.TestCase):
             page.reload(wait_until="networkidle")
             self.assertEqual([write["status"] for write in ResponseDropProxy.writes], [201])
             self.assertEqual(ResponseDropProxy.lookups[-1]["status"], 200)
+            page.locator(".aipm-anno-entry").click()
+            page.locator(".aipm-anno__title").click()
+            page.locator(".aipm-anno__cbody").filter(has_text=body).wait_for(state="visible")
+            self.assertEqual(page.locator(".aipm-anno__comment").count(), 1)
+            self.assertEqual(page.locator(".aipm-anno__publish textarea").input_value(), "")
+            page.close()
             self.stop_service()
             self.start_service()
             with urllib.request.urlopen(self.service_origin + "/api/annotations?page=/ai/rag/&scope=public") as response:
@@ -478,7 +579,7 @@ class RealDraftCase(unittest.TestCase):
             page.goto(self.site.base + "/ai/rag/", wait_until="load")
             page.locator(".aipm-anno-entry").click()
             page.locator(".aipm-anno__title").click()
-            page.locator(".aipm-anno__newbtn").click()
+            page.locator(".aipm-anno__publish textarea").click()
             page.locator(".aipm-anno__input--comment").fill("Local while another draft exists")
             page.evaluate("draft => localStorage.setItem('aipm-anno-draft', JSON.stringify(draft))", other)
             page.locator(".aipm-anno__save").click()

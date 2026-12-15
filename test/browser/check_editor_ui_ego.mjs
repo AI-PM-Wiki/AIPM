@@ -27,11 +27,13 @@ async function checkComposer(page, kind) {
       scope: !!actions.querySelector('.aipm-anno__visicon svg'),
       quote: editor.querySelector('.aipm-anno__quote-ink')?.textContent,
       blocked: editor.classList.contains('rr-block'),
-      extras: editor.querySelectorAll('.aipm-anno__swatch, .aipm-anno__badge, .aipm-anno__cavatar').length,
+      extras: editor.querySelectorAll('.aipm-anno__swatch, .aipm-anno__badge').length,
+      avatar: editor.querySelectorAll(':scope > .aipm-anno__cavatar').length,
     };
   }, form);
   assert.ok(state.fits && state.scope && state.blocked, JSON.stringify(state));
   assert.equal(state.extras, 0);
+  assert.equal(state.avatar, kind === 'comment' ? 1 : 0);
   assert.equal(state.marker, kind !== 'comment');
   assert.equal(Boolean(state.quote), kind !== 'comment');
   return state;
@@ -159,18 +161,19 @@ export async function checkEditorUi({ directory, taskSpace, spaceId, phase = 'af
       await page.click('.aipm-anno-entry');
       assert.ok((await waitForEditorLayout(page, '.aipm-anno__title')).ready);
       await page.click('.aipm-anno__title');
-      assert.ok((await waitForEditorLayout(page, '.aipm-anno__newbtn')).ready);
-      await page.click('.aipm-anno__newbtn');
+      assert.ok((await waitForEditorLayout(page, '.aipm-anno__publish textarea')).ready);
+      await page.click('.aipm-anno__publish textarea');
       await page.waitForSelector('form[data-editor="comment"] textarea', {state:'visible'});
       if (phase === 'after') await checkComposer(page, 'comment');
       await page.click('form[data-editor="comment"] .aipm-anno__visbtn');
       await page.click('form[data-editor="comment"] button[data-vis="local"]');
       if(phase==='after') {
-        await page.click('form[data-editor="comment"] button[type="submit"]');
-        await page.waitForSelector('loc=css:.aipm-anno__hint:text-is("评论不能是空的。")',{state:'visible'});
+        await page.fill('form[data-editor="comment"] textarea', '  ');
+        await page.press('form[data-editor="comment"] textarea', 'Control+Enter');
+        assert.ok(await page.evaluate(() => document.querySelector('.aipm-anno__publish button[type="submit"]').disabled));
         assert.equal(await page.evaluate(()=>window.__aipmAnnoStore.localList(location.pathname).length),0);
         assert.equal(await page.evaluate(()=>document.querySelector('.aipm-anno__hint').getAttribute('aria-live')),'polite');
-        await capture(`${name}-comment-error`);
+        await capture(`${name}-comment-empty`);
       }
       await page.fill('form[data-editor="comment"] textarea', COMMENT);
       if (phase === 'after') assert.ok(await page.evaluate(() => document.querySelector('.aipm-anno__hint').hidden));
@@ -186,8 +189,7 @@ export async function checkEditorUi({ directory, taskSpace, spaceId, phase = 'af
         await page.keyboard.press('Enter');
         await page.waitForFunction(body=>window.__aipmAnnoStore.localList(location.pathname).some(item=>item.body===body),COMMENT,{timeout:5000});
         assert.equal(await page.evaluate(()=>window.__aipmAnnoStore.localList(location.pathname).length),1);
-        await page.click('.aipm-anno__comment .aipm-anno__headtools > button[data-action="options"]');
-        await page.click('.aipm-anno__comment button[data-action="reply"]');
+        await page.click('.aipm-anno__comment .aipm-anno__direct-reply');
         await page.waitForSelector('form[data-editor="reply"] textarea',{state:'visible'});
         await page.fill('form[data-editor="reply"] textarea',REPLY);
         await capture(`${name}-reply`);

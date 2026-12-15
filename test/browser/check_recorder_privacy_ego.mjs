@@ -2,6 +2,7 @@ import { readFile, writeFile } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import assert from 'node:assert/strict';
+import { waitForEditorLayout } from './editor_input_trace.mjs';
 
 const PRIVATE = 'AIPM_LOCAL_RECORDER_';
 const PUBLIC = 'AIPM_PUBLIC_RECORDER_CONTROL';
@@ -110,8 +111,9 @@ export async function checkRecorderPrivacy({ directory, taskSpace, spaceId }) {
         if (!parent.isConnected || node.nodeType !== Node.ELEMENT_NODE) return;
         const ids = localIds();
         for (const element of [node, ...node.querySelectorAll('mark, article, form')]) {
-          if (element.matches('form[data-editor]')) window.__recorder.editorInsertions++;
+          if (element.matches('form[data-editor], form.aipm-anno__publish')) window.__recorder.editorInsertions++;
           const sensitive = element.matches('mark[data-group="local"]') ||
+            element.matches('form.aipm-anno__publish') ||
             (element.matches('article[data-anno-id]') && ids.has(element.getAttribute('data-anno-id'))) ||
             (element.matches('form[data-editor]') && element.querySelector('textarea')?.value.includes(${JSON.stringify(PRIVATE)}));
           if (!sensitive) continue;
@@ -164,8 +166,8 @@ export async function checkRecorderPrivacy({ directory, taskSpace, spaceId }) {
     const trace = await page.evaluate(() => {
       window.__recorder.snapshot();
       const ids = new Set(window.__aipmAnnoStore.localList(location.pathname).map(item => item.id));
-      const roots = [...document.querySelectorAll('mark[data-group="local"], article[data-anno-id], form[data-editor]')].filter(element =>
-        (element.matches('mark') || ids.has(element.getAttribute('data-anno-id')) || element.querySelector('textarea')?.value.includes('AIPM_LOCAL_RECORDER_')) && !element.parentElement.closest('.rr-block'));
+      const roots = [...document.querySelectorAll('mark[data-group="local"], article[data-anno-id], form[data-editor], form.aipm-anno__publish')].filter(element =>
+        (element.matches('mark, form.aipm-anno__publish') || ids.has(element.getAttribute('data-anno-id')) || element.querySelector('textarea')?.value.includes('AIPM_LOCAL_RECORDER_')) && !element.parentElement.closest('.rr-block'));
       const result = { events: window.__recorder.events, preSend: window.__recorder.preSend, options: window.__recorder.options,
         roots: roots.map(element => ({ id: window.__recorder.mirror.getId(element), blocked: element.classList.contains('rr-block'), tag: element.tagName })),
         violations: window.__recorder.violations, insertions: window.__recorder.insertions,
@@ -242,6 +244,14 @@ export async function checkRecorderPrivacy({ directory, taskSpace, spaceId }) {
     await page.waitForFunction(({ card, body }) => document.querySelector(card)?.textContent.includes(body), { card, body }, { timeout: 5000 });
     await capture(`${kind}_edited`, 2);
   }
+  async function reopenComments() {
+    await start('/ai/rag/', true);
+    await page.waitForSelector('mark.aipm-anno-mark', { state: 'visible' });
+    await page.click('mark.aipm-anno-mark');
+    assert.ok((await waitForEditorLayout(page, '.aipm-anno__title')).ready);
+    await page.click('.aipm-anno__title');
+    await page.waitForSelector('.aipm-anno__publish textarea', { state: 'visible' });
+  }
   await start('/ai/rag/');
   assert.equal(await page.evaluate(() => window.__aipmAnnoStore.localList(location.pathname).length), 0);
   await confirm('text', `${PRIVATE}ANNOTATION`, 0);
@@ -260,8 +270,7 @@ export async function checkRecorderPrivacy({ directory, taskSpace, spaceId }) {
   await page.waitForFunction(body => document.querySelector('.aipm-anno__comment')?.textContent.includes(body), `${PRIVATE}COMMENT`, { timeout: 5000 });
   await capture('comment_created', 2);
   await edit('comment', `${PRIVATE}COMMENT_EDITED`);
-  await page.click('.aipm-anno__comment .aipm-anno__headtools > button[data-action="options"]');
-  await page.click('.aipm-anno__comment button[data-action="reply"]');
+  await page.click('.aipm-anno__comment .aipm-anno__direct-reply');
   await page.waitForSelector('form[data-editor="reply"] textarea', { state: 'visible' });
   await page.fill('form[data-editor="reply"] textarea', `${PRIVATE}REPLY`);
   await capture('reply_editor', 2);
@@ -281,16 +290,12 @@ export async function checkRecorderPrivacy({ directory, taskSpace, spaceId }) {
   assert.equal(await page.evaluate(() => document.querySelector('mark.aipm-anno-mark').getAttribute('aria-label')), `批注:${PRIVATE}ANNOTATION_EDITED`);
   assert.equal(await page.evaluate(() => document.querySelector('mark.aipm-anno-mark').textContent), visible.quote);
   assert.equal(await page.evaluate(() => localStorage.getItem('aipm-anno-local')), stored);
-  await start('/ai/rag/', true);
-  await page.click('loc=css:mark.aipm-anno-mark');
-  await page.click('loc=css:.aipm-anno__title');
+  await reopenComments();
   await page.waitForSelector('loc=css:.aipm-anno__comment', { state: 'visible' });
   await page.waitForFunction(body => document.querySelector('.aipm-anno__comment')?.textContent.includes(body), `${PRIVATE}COMMENT_EDITED`, { timeout: 5000 });
   await capture('refresh_comment_restore', 2);
   assert.equal(await page.evaluate(() => localStorage.getItem('aipm-anno-local')), stored);
-  await start('/ai/rag/', true);
-  await page.click('mark.aipm-anno-mark');
-  await page.click('.aipm-anno__title');
+  await reopenComments();
   await page.waitForFunction(body => document.querySelector('.aipm-anno__comment')?.textContent.includes(body), `${PRIVATE}REPLY`, { timeout: 5000 });
   await capture('reply_restored', 2);
   assert.equal(await page.evaluate(() => localStorage.getItem('aipm-anno-local')), stored);
@@ -301,10 +306,8 @@ export async function checkRecorderPrivacy({ directory, taskSpace, spaceId }) {
     const session = await response.json();
     localStorage.setItem('aipm-anno-auth', JSON.stringify({ token: session.token, user: session.user }));
   }, config.annotation);
-  await start('/ai/rag/', true);
+  await reopenComments();
   assert.equal(await page.evaluate(() => window.__aipmAnnoAuth.isLoggedIn()), true);
-  await page.click('mark.aipm-anno-mark');
-  await page.click('.aipm-anno__title');
   await page.waitForSelector('.aipm-anno__comment .aipm-anno__headtools > button[data-action="options"]', { state: 'visible' });
   await capture('authenticated_restore', 2);
   await page.click('.aipm-anno__comment .aipm-anno__headtools > button[data-action="options"]');
@@ -320,19 +323,17 @@ export async function checkRecorderPrivacy({ directory, taskSpace, spaceId }) {
     assert.equal(await page.evaluate(() => localStorage.getItem('aipm-anno-local')), stored);
   }
   await page.click('form[data-editor] button.aipm-anno__cancel');
-  await start('/ai/rag/', true);
-  await page.click('mark.aipm-anno-mark');
-  await page.click('.aipm-anno__title');
-  await page.waitForSelector('.aipm-anno__newbtn', { state: 'visible' });
-  await capture('new_draft_restore', 2);
-  await page.click('.aipm-anno__newbtn');
+  await reopenComments();
+  await capture('new_draft_restore', 3);
+  await page.click('.aipm-anno__publish textarea');
   await page.waitForSelector('form[data-editor="comment"] textarea', { state: 'visible' });
   await page.click('form[data-editor] .aipm-anno__visbtn');
   await page.click('form[data-editor] button[data-vis="public"]');
   assert.equal(await page.evaluate(() => document.querySelector('form[data-editor] button[data-vis].is-active')?.getAttribute('data-vis')), 'public');
-  assert.equal(await page.evaluate(() => document.querySelector('form[data-editor]').classList.contains('rr-block')), false);
+  assert.equal(await page.evaluate(() => document.querySelector('form[data-editor]').classList.contains('rr-block')), true);
   await page.fill('form[data-editor] textarea', `${PUBLIC} DRAFT`);
-  await capture('new_public_draft', 2);
+  await capture('new_public_draft', 3);
+  assert.equal(cases.at(-1).editorInsertionDelta, 0, 'expanded composer must keep the original form');
   await page.click('form[data-editor] .aipm-anno__visbtn');
   await page.click('form[data-editor] button[data-vis="local"]');
   assert.equal(await page.evaluate(() => document.querySelector('form[data-editor] button[data-vis].is-active')?.getAttribute('data-vis')), 'local');

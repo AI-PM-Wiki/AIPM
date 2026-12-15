@@ -200,7 +200,7 @@ export async function checkReplyPlacement({ directory, taskSpace, spaceId }) {
         await page.waitForSelector('.aipm-anno__tb-annotate', { state: 'visible' });
         await page.click('.aipm-anno__tb-annotate');
       } else {
-        await page.click('.aipm-anno__newbtn');
+        await page.click('.aipm-anno__publish textarea');
       }
       await stable();
       const create = `form[data-editor="${kind === 'annotation' ? 'create' : 'comment'}"]`;
@@ -235,11 +235,13 @@ export async function checkReplyPlacement({ directory, taskSpace, spaceId }) {
         if (target && await page.evaluate(card => Boolean(document.querySelector(`${card} .aipm-anno__replies-foldwrap`)), card)) {
           await page.click(`${card} .aipm-anno__replies-fold`);
         }
-        const trigger = target ? `${card} [data-reply-id="${target.id}"] .aipm-anno__reply-tools > button[data-action="options"]` : rootTrigger;
+        const direct = !target && kind === 'comment';
+        const trigger = target ? `${card} [data-reply-id="${target.id}"] .aipm-anno__reply-tools > button[data-action="options"]`
+          : direct ? `${card} .aipm-anno__direct-reply` : rootTrigger;
         const layout = await waitForEditorLayout(page, trigger);
         assert.ok(layout.ready, '回复菜单按钮位置未稳定');
         await page.click(trigger);
-        await clickMenuItem('reply');
+        if (!direct) await clickMenuItem('reply');
         await page.waitForSelector(`${form} textarea`, { state: 'visible' });
         await stable();
         const who = (target && target.author && target.author.login) || (record.author && record.author.login) || '匿名';

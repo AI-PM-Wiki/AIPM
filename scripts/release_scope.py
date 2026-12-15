@@ -99,6 +99,7 @@ RULES = {
     "test/browser/data/smart-annotation-record.json": modules("check_smart_annotation"),
     "test/browser/check_action_menu_ego.mjs": modules("check_annotation_ui"),
     "test/browser/check_selection_toolbar_ego.mjs": modules("check_annotation_ui"),
+    "test/browser/check_comment_composer_ego.mjs": modules("check_annotation_ui"),
     "test/browser/check_reply_placement_ego.mjs": PANEL_UI,
     "test/browser/check_editor_menu_ego.mjs": PANEL_UI,
     "test/browser/check_editor_ui_ego.mjs": PANEL_UI,
@@ -114,7 +115,7 @@ RULES = {
 FIXTURES = {
     "docs/account/index.md": ANNOTATIONS | NAV,
     "hooks/templates/account.html": ANNOTATIONS | NAV,
-    "docs/ai/evaluation.md": modules("check_ai_platform"),
+    "docs/ai/evaluation.md": modules("check_ai_platform", "check_annotation_ui"),
     "docs/ai/rag.md": CHAT | ANNOTATIONS | HEADER | modules("check_static_transport"),
     "docs/ai/prompting.md": modules("check_agent_annotation"),
     "docs/ai/jargon.md": modules("check_error_filter"),

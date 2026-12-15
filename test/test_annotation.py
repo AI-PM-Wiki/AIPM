@@ -580,9 +580,9 @@ class TestThreeVisibilities(unittest.TestCase):
     def test_an_edit_keeps_its_own_visibility_through_login(self):
         """编辑中的那条登录回来仍是用户选的那一档,仅本机不会被换成公开。"""
         draft = _block(self.js, "function draftForLogin()")
-        self.assertIn('visibility: editing ? editorDraft.visibility : activeVis === "private" ? "private" : "public",', draft)
+        self.assertIn('visibility: editing || pageComment ? draft.visibility :', draft)
         restore = _block(self.js, "function maybeRestoreDraft()")
-        self.assertIn('visibility: resumeKind === "edit" ? draft.visibility : null,', restore)
+        self.assertIn('visibility: resumeKind === "edit" || draft.scope === "page" ? draft.visibility : null,', restore)
         self.assertIn('if (resumeKind !== "edit") activeVis = draft.visibility || null;', restore)
         self.assertIn('if (editorDraft && editorDraft.kind === "edit") return editorDraft.visibility;',
                       _block(self.js, "function defaultVisibility()"))
@@ -1092,10 +1092,12 @@ class TestUiRoundThree(unittest.TestCase):
         self.assertIn("showInAnnotations()", _block(self.js, "function startCreate()"))
         self.assertIn("showInAnnotations()", _block(self.js, "function quickHighlight()"))
 
-    def test_comment_mode_has_its_own_new_entry(self):
-        """没有划词这个动作,就得有一颗看得见的「写一条评论」。"""
-        self.assertIn('"new-comment"', _block(self.js, "function render()"))
-        self.assertIn("startPageComment()", self.js)
+    def test_comment_mode_has_a_persistent_textarea(self):
+        box = _block(self.js, "function buildCommentBox(")
+        self.assertIn('box.input.addEventListener("focus"', box)
+        self.assertIn('box.form.classList.add("aipm-anno__publish", "rr-block")', box)
+        self.assertIn('box.form.prepend(avatarOf(me))', _block(self.js, "function syncCommentBox()"))
+        self.assertIn('if (!box.save.disabled) box.form.requestSubmit(box.save)', box)
 
     # ---- 卡片:四个操作各归其位 ----
 
@@ -1147,8 +1149,8 @@ class TestUiRoundThree(unittest.TestCase):
 
     # ---- 内联编辑卡 ----
 
-    def test_editor_is_produced_by_render(self):
-        """列表整体重建,编辑器只能现场产出 —— 不能再有面板底部那条常驻表单。"""
+    def test_annotation_editor_is_produced_by_render(self):
+        """划词批注按正文位置插入列表。"""
         self.assertIn("materializeEditor()", _block(self.js, "function render()"))
         shell = self.js[: self.js.index("function render()")]
         self.assertNotIn("aipm-anno__composer", shell)
@@ -1216,10 +1218,13 @@ class TestUiRoundThree(unittest.TestCase):
     # ---- 样式 ----
 
     def test_card_is_a_positioning_context(self):
-        cards = _block(self.css, ".aipm-anno__item,\n.aipm-anno__comment,\n.aipm-anno__draft {")
+        cards = _block(self.css, ".aipm-anno__item,\n.aipm-anno__draft {")
         self.assertIn("position: relative;", cards)
         self.assertIn("border: 1px solid", cards)
         self.assertIn("margin-bottom:", cards)
+        comment = _block(self.css, ".aipm-anno__comment {")
+        self.assertIn("position: relative;", comment)
+        self.assertIn("border-bottom: 1px solid", comment)
 
 class TestUiRoundFour(unittest.TestCase):
     """列表筛选、三类画法、悬浮窗、评论排序、回复权限和点赞。"""
@@ -1277,7 +1282,7 @@ class TestUiRoundFour(unittest.TestCase):
         empty = _block(self.js, "function emptyState(")
         self.assertIn('=== "private" && !auth.isLoggedIn()', empty)
         self.assertIn('addEventListener("click", openAccount)', empty)
-        self.assertIn("if (!items.length && !editorDraft) els.list.appendChild(emptyState())",
+        self.assertIn("if (!items.length && !pending) els.list.appendChild(emptyState())",
                       _block(self.js, "function render()"))
 
     # ---- 三类画法 ----
@@ -1461,13 +1466,13 @@ class TestUiRoundFour(unittest.TestCase):
         self.assertIn("draftRank", block)
         self.assertIn("draftRank <= positionKey(anno)", block)
 
-    def test_new_comment_editor_lands_on_the_button_slot(self):
-        """评论入口和新建编辑器位于评论内容后方。"""
-        block = _block(self.js, "function render()")
-        composer = block.index("editorDraft.page === true ? materializeEditor()")
-        self.assertLess(block.index("renderCommentItem(anno)"), composer)
-        self.assertLess(block.index("emptyState()"), composer)
-        self.assertLess(composer, block.index('"new-comment"'))
+    def test_new_comment_editor_precedes_the_scrollable_list(self):
+        sync = _block(self.js, "function syncCommentBox()")
+        self.assertIn('if (panelMode !== "comments")', sync)
+        self.assertIn("if (!box.form.isConnected) panel.insertBefore(box.form, els.list)", sync)
+        self.assertIn("box.actions.remove()", sync)
+        self.assertIn("syncCommentBox()", _block(self.js, "function render()"))
+        self.assertIn("flex: none", _block(self.css, ".aipm-anno__publish {"))
 
     # ---- 评论排序 ----
 
@@ -1625,18 +1630,19 @@ class TestUiRoundFive(unittest.TestCase):
 
     def test_comment_card_shows_avatar_name_and_time(self):
         head = _block(self.js, "function commentHead(")
+        comment = _block(self.js, "function renderCommentItem(")
         self.assertIn("avatarOf(author)", head)
         self.assertIn("aipm-anno__cname", head)
-        self.assertIn("aipm-anno__ctime", head)
-        self.assertIn("relTime(iso)", head)
+        self.assertIn("aipm-anno__ctime", comment)
+        self.assertIn("relTime(anno.createdAt)", comment)
         # 头像缺了要退回首字母,而不是留一块空白
         avatar = _block(self.js, "function avatarOf(")
         self.assertIn("avatarUrl", avatar)
         self.assertIn("is-letter", avatar)
         self.assertIn("error", avatar)
         # 时间戳走 <time> 并带完整时间做 title
-        self.assertIn('t.dateTime = iso', head)
-        self.assertIn("t.title = absTime(iso)", head)
+        self.assertIn("time.dateTime = anno.createdAt", comment)
+        self.assertIn("time.title = absTime(anno.createdAt)", comment)
 
     def test_relative_time_falls_back_to_a_date(self):
         fn = _block(self.js, "function relTime(iso)")
@@ -1645,7 +1651,7 @@ class TestUiRoundFive(unittest.TestCase):
         self.assertIn("absTime(iso).slice(0, 10)", fn)
 
     def test_comment_authorship_is_shown_in_the_header(self):
-        """自己的评论通过用户名颜色标识，卡片四边一致。"""
+        """自己的评论通过用户名颜色标识。"""
         item = _block(self.js, "function renderCommentItem(anno)")
         self.assertIn('setAttribute("data-mine"', item)
         self.assertIn("canEdit(anno)", item)
@@ -1674,7 +1680,7 @@ class TestUiRoundFive(unittest.TestCase):
         """仅批注支持留空。"""
         fn = _block(self.js, "function buildEditor(")
         self.assertIn('comment ? "写下你的评论…" : "写下批注（可留空）…"', fn)
-        self.assertIn('comment && opts.kind === "create" ? "发表" : "保存"', fn)
+        self.assertIn('comment && opts.kind === "create" ? "发布" : "保存"', fn)
 
     def test_editor_shows_the_range_on_the_menu_button(self):
         """可见范围按钮显示名称和图标。"""
@@ -1690,8 +1696,8 @@ class TestUiRoundFive(unittest.TestCase):
         self.assertIn("who.appendChild(visChip(anno, true))", local)
         self.assertNotIn("avatarOf(", local)
         self.assertNotIn("nameOf(", local)
-        self.assertIn("acts.prepend(visChip(anno))", head)
-        self.assertIn("itemActions(anno)", head)
+        self.assertIn("head.appendChild(visChip(anno))", head)
+        self.assertIn("itemActions(anno)", _block(self.js, "function renderCommentItem("))
         self.assertIn("acts.appendChild(headTools(anno))", _block(self.js, "function itemActions("))
 
     def test_comment_body_cannot_be_empty(self):
@@ -1704,14 +1710,14 @@ class TestUiRoundFive(unittest.TestCase):
         fn = _block(self.js, "function materializeEditor()")
         self.assertIn("buildReplyEditor(editorDraft)", fn)
         self.assertIn("buildEditor(editorDraft, isCommentDraft())", fn)
-        # 只有新评论在全页评论的编辑卡落在那颗按钮的位置上
-        self.assertIn("editorDraft.page === true", _block(self.js, "function render()"))
+        self.assertIn("editorDraft.page === true", _block(self.js, "function syncCommentBox()"))
 
     def test_login_round_trip_remembers_a_page_comment(self):
         """编辑到一半去登录,回来要回到同一个位置上 —— 忘了 scope 就会拿不到选区
         的评论草稿去走批注那条路。"""
         draft = _block(self.js, "function draftForLogin()")
-        self.assertIn('isCommentDraft() ? "page" : null', draft)
+        self.assertIn('var pageComment = !!paused || isCommentDraft()', draft)
+        self.assertIn('scope: pageComment ? "page" : null', draft)
         restore = _block(self.js, "function maybeRestoreDraft()")
         self.assertIn('page: draft.scope === "page"', restore)
 
@@ -1723,9 +1729,10 @@ class TestUiRoundFive(unittest.TestCase):
         comment = _block(self.js, "function renderCommentItem(anno)")
         self.assertIn("commentHead(anno)", comment)
         head = _block(self.js, "function commentHead(anno)")
-        for shared in ("itemActions(anno)", "visChip(anno)"):
-            self.assertIn(shared, item)
-            self.assertIn(shared, head)
+        self.assertIn("itemActions(anno)", item)
+        self.assertIn("itemActions(anno)", comment)
+        self.assertIn("visChip(anno)", item)
+        self.assertIn("visChip(anno)", head)
         self.assertIn("headTools(anno)", _block(self.js, "function itemActions("))
         self.assertEqual(self.js.count("function repliesBox("), 1)
         self.assertEqual(self.js.count("function itemActions("), 1)
@@ -2099,7 +2106,7 @@ class TestDeepRepliesGoFlat(unittest.TestCase):
 
 
 class TestTheThreadBarBelongsToEachReply(unittest.TestCase):
-    """每条回复都有独立的左边线。"""
+    """批注回复使用左边线，评论回复共用背景。"""
 
     @classmethod
     def setUpClass(cls):
@@ -2110,6 +2117,7 @@ class TestTheThreadBarBelongsToEachReply(unittest.TestCase):
         rule = _block(self.css, ".aipm-anno__replies {")
         self.assertEqual(_decl(rule, "border-left"), "")
         self.assertEqual(_decl(rule, "padding-left"), "")
+        self.assertEqual(_decl(_block(self.css, ".aipm-anno__comment .aipm-anno__reply {"), "border"), "0")
 
     def test_every_reply_carries_it(self):
         rule = _block(self.css, ".aipm-anno__reply {")
@@ -2241,16 +2249,18 @@ class TestReplyAndDeleteAreIcons(unittest.TestCase):
     # ---- 回复按钮的位置 ----
 
     def test_the_reply_button_stands_with_the_other_card_tools(self):
-        """回复与编辑、删除共用操作菜单。"""
+        """评论提供直接回复，批注菜单提供回复、编辑和删除。"""
         acts = _block(self.js, "function itemActions(anno)")
         self.assertNotIn("ICON.reply", acts)
         self.assertIn("headTools(anno)", acts)
         head = _block(self.js, "function cardReplyButton(anno)")
         self.assertIn("iconButton(ICON.reply", head)
         self.assertNotIn('actionButton("回复"', head)
-        for card in ("function renderItem(anno, isOrphan)", "function commentHead(anno)"):
+        self.assertIn("if (isPageComment(anno)) acts.appendChild(cardReplyButton(anno))", acts)
+        for card in ("function renderItem(anno, isOrphan)", "function renderCommentItem(anno)"):
             self.assertIn("itemActions(anno)", _block(self.js, card))
         tools = _block(self.js, "function headTools(")
+        self.assertIn("if (!isPageComment(anno)) tools.appendChild(cardReplyButton(anno))", tools)
         # 回勾箭头在编辑 / 删除之前:垃圾桶在最右,与每条回复那一行一致
         self.assertLess(tools.index("cardReplyButton(anno)"), tools.index("cardTools(anno)"))
         self.assertNotIn(".aipm-anno__item-actions .aipm-anno__ibtn", self.css)

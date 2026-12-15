@@ -34,6 +34,7 @@ class AnnotationUiCase(unittest.TestCase):
         self.assertTrue(result["passed"])
         self.assertTrue(result["casePreserved"])
         self.assertEqual(result["emptyViews"], 12)
+        self.assertEqual(len(result["composerSizes"]), 5)
         self.assertEqual(len(api.stored), 2)
         for annotation in api.stored:
             self.assertEqual(annotation["author"]["login"], "bROWSER-rENAMED")

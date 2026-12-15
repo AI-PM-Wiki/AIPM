@@ -40,14 +40,16 @@ async function checkLocalCommentCard(page) {
     const bounds = card.getBoundingClientRect();
     const head = card.querySelector('.aipm-anno__chead');
     const scope = head.querySelector('[data-action="visibility"]');
-    const buttons = [...head.querySelectorAll('button')];
+    const controls = card.querySelector('.aipm-anno__item-actions');
+    const buttons = [...controls.querySelectorAll('button')];
     const style = getComputedStyle(card);
-    const time = head.querySelector('time');
+    const time = controls.querySelector('time');
     return {
       height: bounds.height,
       centered: Math.abs((bounds.left - list.left) - (list.right - bounds.right)) <= 1,
       evenBorder: style.borderLeft === style.borderRight,
-      compact: card.lastElementChild.matches('.aipm-anno__cbody') && !head.querySelector('.aipm-anno__cavatar'),
+      compact: card.lastElementChild === controls && !!head.querySelector('.aipm-anno__cavatar') &&
+        controls.getBoundingClientRect().top >= card.querySelector('.aipm-anno__cbody').getBoundingClientRect().bottom,
       scope: [scope.textContent, scope.querySelectorAll('svg').length],
       time: Boolean(time.dateTime && time.title && time.innerText),
       actions: buttons.map(button => button.dataset.action),
@@ -55,13 +57,13 @@ async function checkLocalCommentCard(page) {
         const box = button.getBoundingClientRect();
         const size = innerWidth <= 768 ? 44 : 32;
         return box.width >= size && box.height >= size &&
-          Math.abs(box.top + box.height / 2 - (head.getBoundingClientRect().top + head.offsetHeight / 2)) <= 1;
+          Math.abs(box.top + box.height / 2 - (controls.getBoundingClientRect().top + controls.offsetHeight / 2)) <= 1;
       }),
     };
   });
-  assert.ok(layout.compact && layout.centered && layout.evenBorder && layout.height <= 100, JSON.stringify(layout));
+  assert.ok(layout.compact && layout.centered && layout.evenBorder && layout.height <= 155, JSON.stringify(layout));
   assert.ok(layout.aligned && layout.time);
-  assert.deepEqual(layout.actions, ['visibility', 'like', 'options']);
+  assert.deepEqual(layout.actions, ['like', 'reply', 'options']);
   assert.deepEqual(layout.scope, ['仅本机', 2]);
   const like = '.aipm-anno__comment [data-action="like"]';
   await page.click(like);
@@ -142,10 +144,10 @@ export async function checkActionMenu({ directory, taskSpace, spaceId }) {
     assert.ok(state.left >= 0 && state.right <= width && state.top >= 0 && state.bottom <= 900);
     assert.ok(state.right - state.left <= 160);
     assert.ok(state.items.every(item => item.role === 'menuitem' && item.height >= (width <= 768 ? 44 : 36)));
-    assert.deepEqual(state.items.map(item => item.label), ['问助手', '回复', '编辑', '删除']);
+    assert.deepEqual(state.items.map(item => item.label), ['问助手', '编辑', '删除']);
     assert.equal(state.blocked, true);
-    assert.equal(state.active, 'reply');
-    assert.deepEqual(state.items.map(item => item.action), ['ask-local', 'reply', 'edit', 'delete']);
+    assert.equal(state.active, 'edit');
+    assert.deepEqual(state.items.map(item => item.action), ['ask-local', 'edit', 'delete']);
     assert.equal(state.items[0].disabled, true);
     return state;
   }
@@ -159,7 +161,7 @@ export async function checkActionMenu({ directory, taskSpace, spaceId }) {
       assert.equal(await page.evaluate(() => window.__aipmAnnoStore.localList(location.pathname).length), 0);
       await page.evaluate(scheme => document.body.setAttribute('data-md-color-scheme', scheme), scheme);
       await openComments();
-      await page.click('.aipm-anno__newbtn');
+      await page.click('.aipm-anno__publish textarea');
       await waitForPanel(page);
       await page.click('form[data-editor="comment"] .aipm-anno__visbtn');
       await page.click('form[data-editor="comment"] button[data-vis="local"]');
@@ -176,7 +178,7 @@ export async function checkActionMenu({ directory, taskSpace, spaceId }) {
       await page.keyboard.press('ArrowUp');
       assert.equal(await page.evaluate(() => document.activeElement.dataset.action), 'delete');
       await page.keyboard.press('Home');
-      assert.equal(await page.evaluate(() => document.activeElement.dataset.action), 'reply');
+      assert.equal(await page.evaluate(() => document.activeElement.dataset.action), 'edit');
       await page.keyboard.press('End');
       await page.keyboard.press('Enter');
       await closed();
@@ -223,8 +225,7 @@ export async function checkActionMenu({ directory, taskSpace, spaceId }) {
       await page.click('.aipm-anno__head');
       await closed();
       await waitForPanel(page);
-      await page.click(trigger);
-      await page.click(`${menu} button[data-action="reply"]`);
+      await page.click(`${card} .aipm-anno__direct-reply`);
       await closed();
       await page.waitForSelector('form[data-editor="reply"] textarea', { state: 'visible' });
       await waitForPanel(page);

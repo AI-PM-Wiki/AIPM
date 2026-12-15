@@ -242,7 +242,7 @@ class ReadingPlatformCase(unittest.TestCase):
                 page.get_by_role("button", name="打开批注面板").click()
                 panel = page.locator("#aipm-annotations")
                 panel.locator(".aipm-anno__title").click()
-                panel.locator(".aipm-anno__newbtn").click()
+                panel.locator(".aipm-anno__publish textarea").click()
                 note = "复习 RAG 检索权限"
                 panel.locator(".aipm-anno__input--comment").fill(note)
                 panel.locator(".aipm-anno__visbtn").click()

@@ -248,7 +248,7 @@ class AnnotationCacheConsent(unittest.TestCase):
                 page.reload(wait_until="domcontentloaded")
                 if fail_auth:
                     page.wait_for_function("() => document.readyState === 'complete'")
-                    self.assertEqual(page.locator(".aipm-anno__newbtn").count(), 0)
+                    self.assertEqual(page.locator(".aipm-anno-entry, .aipm-anno__publish").count(), 0)
                     failed = self.snapshot(page, entries, "failure-upgrade")
                     self.assertEqual(failed["annotationCount"], old["annotationCount"])
                     self.assertEqual(failed["operationCount"], old["operationCount"])
@@ -260,11 +260,15 @@ class AnnotationCacheConsent(unittest.TestCase):
                 page.get_by_role("button", name="打开批注面板").click()
                 if page.locator(".aipm-anno__title").inner_text().strip() == "批注":
                     page.locator(".aipm-anno__title").click()
-                page.wait_for_selector(".aipm-anno__newbtn")
-                page.locator(".aipm-anno__newbtn").click()
+                if label == "baseline":
+                    page.locator(".aipm-anno__newbtn").click()
+                else:
+                    page.locator(".aipm-anno__publish textarea").click()
                 page.locator(".aipm-anno__input--comment").fill("升级缓存对照：请求体核查样本")
                 page.locator(".aipm-anno__visbtn").click()
                 page.locator('.aipm-anno__vislist [data-vis="public"]').click()
+                if label == "candidate":
+                    page.get_by_role("button", name="登录后发布", exact=True).click()
                 page.wait_for_function("() => !!window.__aipmAnnoAuth?.user()")
                 self.assert_oauth_identity(page, entries["responses"], label)
                 if label == "candidate":
@@ -378,7 +382,7 @@ class AnnotationCacheConsent(unittest.TestCase):
                           "controller": page.evaluate("navigator.serviceWorker.controller?.scriptURL"),
                           "cacheKeys": page.evaluate("""async () => (await (await caches.open('aipm-static-v2')).keys()).map(key => key.url)""")}
                 if label == "protected":
-                    self.assertEqual(page.locator(".aipm-anno__newbtn").count(), 0)
+                    self.assertEqual(page.locator(".aipm-anno-entry, .aipm-anno__publish").count(), 0)
                     self.assertTrue(page.get_by_role("alert").filter(has_text="完整性校验").is_visible())
                 writes = [request for request in requests if request.method == "POST" and
                           urlsplit(request.url).path == "/api/annotations"]
@@ -528,7 +532,7 @@ class AnnotationCacheConsent(unittest.TestCase):
                               "posts": [request.post_data for request in requests if request.method == "POST" and
                                         urlsplit(request.url).path == "/api/annotations"],
                               "banner": page.get_by_role("alert").inner_text(),
-                              "panelButtons": page.locator(".aipm-anno__newbtn").count()}
+                              "panelButtons": page.locator(".aipm-anno-entry, .aipm-anno__publish").count()}
                     (self.work / f"classic-{label}-{name}.json").write_text(
                         json.dumps(record, ensure_ascii=False, indent=2))
                     self.assertTrue(record["serverRequests"], record)
