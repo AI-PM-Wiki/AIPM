@@ -53,7 +53,7 @@ def python_tests(paths):
             selected.add(file.stem)
             continue
         if path.startswith("test/browser/"):
-            if file.name == "check_comment_composer_ego.mjs":
+            if file.name in {"check_comment_composer_ego.mjs", "check_author_profile_ego.mjs"}:
                 selected.add("test_annotation")
             if file.suffix == ".py":
                 selected.add("test_agent_native")

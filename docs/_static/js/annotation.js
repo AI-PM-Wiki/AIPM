@@ -2882,29 +2882,29 @@
     return (author && author.login) || "匿名";
   }
 
-  var GITHUB_LOGIN = /^[A-Za-z0-9-]{1,39}$/;
-
-  /** 有 GitHub 身份的作者使用登录 ID 原有大小写构造主页地址。 */
+  /** 本人进入用户中心，其他作者按数字 ID 查看本篇的公开互动。 */
   function profileUrl(author) {
-    if (!author || !(author.githubId > 0) || !GITHUB_LOGIN.test(author.login || "")) return null;
-    return "https://github.com/" + author.login;
+    var id = author?.githubId;
+    if (!Number.isSafeInteger(id) || id <= 0) return null;
+    if (auth.isLoggedIn() && auth.user()?.githubId === id) return "/account/#profile";
+    return "/account/#user/" + id + pagePath();
   }
 
-  /** 头像或名字的外壳:作者有 GitHub 账号时是在新标签页打开主页的链接。 */
-  function authorNode(author, tag, className) {
-    var url = profileUrl(author);
+  function authorNode(author, tag, className, url = profileUrl(author)) {
     var node = document.createElement(url ? "a" : tag);
     node.className = className;
     if (url) {
       node.href = url;
-      node.target = "_blank";
-      node.rel = "noopener noreferrer";
-      node.title = loginOf(author) + " 的 GitHub 主页";
+      node.title = url === "/account/#profile" ? "进入我的用户中心" : "查看 " + loginOf(author) + " 的公开主页";
+      node.rel = "noopener";
+      node.addEventListener("click", function () {
+        if (editorDraft?.body?.trim() || commentBox?.input.value.trim()) node.target = "_blank";
+        else node.removeAttribute("target");
+      });
     }
     return node;
   }
 
-  /** 作者名。有 GitHub 账号时点击进入主页。 */
   function nameOf(author, className) {
     var name = authorNode(author, "b", className);
     name.textContent = loginOf(author);
@@ -2969,10 +2969,10 @@
     return absTime(iso).slice(0, 10);
   }
 
-  /** GitHub 头像或登录名首字母链接到主页。本机作者使用人像图标。 */
-  function avatarOf(author) {
+  /** 作者头像和用户名使用同一站内入口。 */
+  function avatarOf(author, url) {
     var login = loginOf(author);
-    var wrap = authorNode(author, "span", "aipm-anno__cavatar");
+    var wrap = authorNode(author, "span", "aipm-anno__cavatar", url);
     if (wrap.title) wrap.setAttribute("aria-label", wrap.title);
     var fallback = function () {
       wrap.textContent = initialOf(login);
@@ -2980,7 +2980,8 @@
     };
     if (author && author.avatarUrl) {
       var img = document.createElement("img");
-      img.src = author.avatarUrl;
+      img.dataset.aipmNoChart = "";
+      img.setAttribute("data-mermaid-zoom-ready", "");
       img.alt = "";
       img.loading = "lazy";
       // GitHub 头像走的是第三方域,被墙 / 限流时别在顶栏留一块空白
@@ -2989,6 +2990,7 @@
         if (img.parentNode) img.parentNode.removeChild(img);
         fallback();
       });
+      img.src = author.avatarUrl;
       wrap.appendChild(img);
     } else if (login === "本机" && !profileUrl(author)) {
       wrap.classList.add("is-icon");
@@ -3499,7 +3501,7 @@
     var identity = JSON.stringify([me.githubId, me.login, me.avatarUrl]);
     if (box.identity !== identity) {
       box.form.querySelector(".aipm-anno__cavatar")?.remove();
-      box.form.prepend(avatarOf(me));
+      box.form.prepend(avatarOf(me, "/account/#profile"));
       box.identity = identity;
     }
     if (!box.form.isConnected) panel.insertBefore(box.form, els.list);
@@ -5372,11 +5374,13 @@
     sessionStorage.removeItem(key);
     requestAnimationFrame(function () {
       if (pagePath() !== page || !annoById(anno.id) || editorDraft) return;
-      if (!isPageComment(anno)) {
+      if (!isPageComment(anno) && !target.replyId) {
         jumpToPassage(anno);
         return;
       }
-      panelMode = "comments";
+      passage = null;
+      panelMode = isPageComment(anno) ? "comments" : "annotations";
+      if (target.replyId) openReplyTarget(anno, target.replyId);
       syncMode();
       if (panels) panels.claim("annotation");
       else openPanel();
@@ -5384,6 +5388,8 @@
       render();
       var item = els.list.querySelector('[data-anno-id="' + CSS.escape(anno.id) + '"]');
       if (item) {
+        var reply = target.replyId && item.querySelector('[data-reply-id="' + CSS.escape(target.replyId) + '"]');
+        if (reply) return jumpToReply(reply);
         item.scrollIntoView({ block: "center" });
         item.classList.add("is-flash");
         setTimeout(function () { item.classList.remove("is-flash"); }, 900);

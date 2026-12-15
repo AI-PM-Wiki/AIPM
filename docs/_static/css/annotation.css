@@ -603,7 +603,7 @@ html.aipm-anno-mode--sheet .aipm-anno__head {
   height: 62%;
   fill: currentColor;
 }
-/* 有 GitHub 账号的作者:头像与名字都是去主页的链接。 */
+/* 头像和用户名共用站内主页入口。 */
 a.aipm-anno__cavatar {
   transition: box-shadow .15s ease;
 }

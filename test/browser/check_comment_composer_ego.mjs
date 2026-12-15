@@ -57,6 +57,8 @@ export async function checkCommentComposer(page, site) {
   assert.equal((await layout(page, false)).focused, false);
   await page.focus('.aipm-anno__filter select');
   await page.keyboard.press('Tab');
+  assert.equal(await page.evaluate(() => document.activeElement.getAttribute('href')), '/account/#profile');
+  await page.keyboard.press('Tab');
   const editor = await layout(page, true);
   assert.ok(editor.focused && editor.disabled && editor.inputHeight > 44);
   await page.keyboard.press('Enter');
@@ -95,6 +97,14 @@ export async function checkCommentComposer(page, site) {
   await page.click(field);
   const draft = '样本是否覆盖了低频需求？';
   await page.fill(field, draft);
+  const opening = page.waitForEvent('popup');
+  await page.click(form + ' .aipm-anno__cavatar');
+  const profile = await opening;
+  await profile.waitForURL(site + '/account/#profile');
+  await profile.waitForSelector('.uc-profile .uc-name', { state: 'visible' });
+  assert.equal(await profile.evaluate(() => document.querySelector('.uc-name').innerText), '访客');
+  await profile.close();
+  assert.equal((await layout(page, true)).text, draft);
   await page.click('.aipm-anno__sort-btn:not(.is-active)');
   assert.equal((await layout(page, true)).text, draft);
   await page.selectOption('.aipm-anno__filter select', 'local');

@@ -113,7 +113,7 @@
   }
 
   window.AipmLibrary = Object.freeze({
-    list, setSaved, isPaused,
+    list, setSaved, isPaused, articlePath,
     setPaused(paused) {
       if (paused) localStorage.setItem(pauseKey(), "true");
       else localStorage.removeItem(pauseKey());

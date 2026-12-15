@@ -1096,7 +1096,7 @@ class TestUiRoundThree(unittest.TestCase):
         box = _block(self.js, "function buildCommentBox(")
         self.assertIn('box.input.addEventListener("focus"', box)
         self.assertIn('box.form.classList.add("aipm-anno__publish", "rr-block")', box)
-        self.assertIn('box.form.prepend(avatarOf(me))', _block(self.js, "function syncCommentBox()"))
+        self.assertIn('box.form.prepend(avatarOf(me, "/account/#profile"))', _block(self.js, "function syncCommentBox()"))
         self.assertIn('if (!box.save.disabled) box.form.requestSubmit(box.save)', box)
 
     # ---- 卡片:四个操作各归其位 ----
@@ -1643,6 +1643,15 @@ class TestUiRoundFive(unittest.TestCase):
         # 时间戳走 <time> 并带完整时间做 title
         self.assertIn("time.dateTime = anno.createdAt", comment)
         self.assertIn("time.title = absTime(anno.createdAt)", comment)
+
+    def test_author_links_use_the_account_or_article_public_profile(self):
+        profile = _block(self.js, "function profileUrl(")
+        self.assertIn("Number.isSafeInteger(id)", profile)
+        self.assertIn("auth.user()?.githubId === id", profile)
+        self.assertIn('return "/account/#profile"', profile)
+        self.assertIn('return "/account/#user/" + id + pagePath()', profile)
+        self.assertIn("authorNode(", _block(self.js, "function avatarOf("))
+        self.assertIn("authorNode(", _block(self.js, "function nameOf("))
 
     def test_relative_time_falls_back_to_a_date(self):
         fn = _block(self.js, "function relTime(iso)")

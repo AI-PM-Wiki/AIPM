@@ -118,6 +118,30 @@ body:has([data-aipm-account]) .md-main {
   align-items: start;
   gap: clamp(24px, 4vw, 52px);
 }
+.uc-layout.uc-public {
+  grid-template-columns: minmax(0, 1fr);
+  max-width: 760px;
+  margin-inline: auto;
+}
+.uc-public .uc-profile .uc-source {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding-block-start: 14px;
+  border-top: 1px solid var(--uc-line);
+}
+.uc-public .uc-profile .uc-badge { color: var(--uc-accent); background: var(--uc-bg); }
+.uc-public .uc-heading .uc-button:hover { color: var(--uc-accent); background: var(--uc-tint); }
+.uc-public .uc-note-list { gap: 12px; }
+.uc-public .uc-note .uc-source {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  margin-block: -10px;
+  flex: none;
+}
+.uc-public .uc-note .uc-row:first-child { flex-direction: row-reverse; }
+.uc-public .uc-empty .uc-button { margin: 6px; }
 .uc-nav {
   position: sticky;
   top: calc(var(--pm-header-h) + 56px);
@@ -238,6 +262,8 @@ body:has([data-aipm-account]) .md-main {
   box-shadow: 0 0 0 1px var(--uc-line);
   color: var(--uc-accent);
   object-fit: cover;
+  font-size: 22px;
+  font-weight: 600;
 }
 .uc-identity .uc-icon, .uc-library-empty .uc-icon { width: 26px; height: 26px; }
 .uc-name { font-size: 19px; font-weight: 640; }

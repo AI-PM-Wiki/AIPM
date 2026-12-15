@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { readFile, writeFile } from 'node:fs/promises';
 import { checkSelectionToolbar } from './check_selection_toolbar_ego.mjs';
 import { checkCommentComposer } from './check_comment_composer_ego.mjs';
+import { checkOwnProfile, checkPublicProfile } from './check_author_profile_ego.mjs';
 import { checkAnnotationByline, checkVisibilityIcon } from './check_action_menu_ego.mjs';
 
 export async function checkAnnotationUi(configPath, phase, spaceId) {
@@ -163,7 +164,9 @@ export async function checkAnnotationUi(configPath, phase, spaceId) {
         transform: getComputedStyle(node).textTransform })));
     assert.ok(names.length >= 2);
     assert.ok(names.every(name => name.text === login));
-    assert.ok(names.every(name => name.href === `https://github.com/${login}`));
+    assert.ok(names.every(name => name.href === '/account/#profile'));
+    assert.ok(await page.evaluate(() => [...document.querySelectorAll('.aipm-anno__cavatar')].every(avatar =>
+      avatar.getAttribute('href') === '/account/#profile' && avatar.getAttribute('aria-label') === '进入我的用户中心')));
     assert.ok(names.every(name => name.transform === 'none'));
     const account = await page.evaluate(() => ({
       label: document.querySelector('.aipm-anno__account').getAttribute('aria-label'),
@@ -320,11 +323,16 @@ export async function checkAnnotationUi(configPath, phase, spaceId) {
     result.beforeRename = await page.evaluate(() => window.__aipmAnnoStore.localList(location.pathname));
     result.renamedExistingSession = true;
     if (phase === 'recased') {
+      await checkOwnProfile(page, config.site, renamed.user);
+      await ready();
+      await open('评论');
       await page.click('.aipm-anno__account');
       await checkFilterDivider();
       await page.click('.aipm-anno__logout');
       await page.waitForSelector('.aipm-anno__comment span.aipm-anno__vischip.is-public', { state: 'visible' });
       await checkVisibilityIcon(page, '.aipm-anno__comment', 'public', false);
+      await checkPublicProfile(page, config, renamed.user, await card('Username UI public'), resize);
+      result.authorProfiles = true;
       result.casePreserved = true;
       result.passed = true;
       delete result.originalToken;

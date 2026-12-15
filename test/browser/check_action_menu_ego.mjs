@@ -275,7 +275,7 @@ export async function checkActionMenu({ directory, taskSpace, spaceId }) {
   return { spaceId: task.spaceId, results };
 }
 
-export async function checkAnnotationByline(page, login) {
+export async function checkAnnotationByline(page, login, publicId) {
   const state = await page.evaluate(() => {
     const card = document.querySelector('.aipm-anno__item');
     const row = card.querySelector('.aipm-anno__byline');
@@ -294,7 +294,8 @@ export async function checkAnnotationByline(page, login) {
         bounds.bottom < card.querySelector('.aipm-anno__item-quote').getBoundingClientRect().top,
     };
   });
-  const profile = login === '本机' ? null : `https://github.com/${login}`;
+  const profile = login === '本机' ? null : publicId
+    ? '/account/#user/' + publicId + new URL(await page.url()).pathname : '/account/#profile';
   assert.equal(state.login, login);
   assert.deepEqual(state.links, [profile, profile]);
   if (profile) assert.ok(state.avatar === login[0] || state.avatar === 'image');
@@ -456,7 +457,7 @@ export async function checkAnnotationActionMenu({ directory, taskSpace, spaceId 
   await page.waitForFunction(() => window.__aipmIntegrityReady === true && window.__aipmAnnoAuth.isLoggedIn());
   await page.click('.aipm-anno-entry');
   await waitForPanel(page);
-  const login = await page.evaluate(() => window.__aipmAnnoAuth.user().login);
+  const { login, githubId } = await page.evaluate(() => window.__aipmAnnoAuth.user());
   await checkAnnotationByline(page, '本机');
   await page.click('.aipm-anno__item button[data-action="visibility"]');
   await page.click('.aipm-anno__vispop button[data-vis="private"]');
@@ -484,7 +485,7 @@ export async function checkAnnotationActionMenu({ directory, taskSpace, spaceId 
   await page.waitForFunction(() => !window.__aipmAnnoAuth.isLoggedIn());
   await page.waitForSelector('.aipm-anno__item span.aipm-anno__vischip.is-public', { state: 'visible' });
   await checkVisibilityIcon(page, '.aipm-anno__item', 'public', false);
-  const byline = await checkAnnotationByline(page, login);
+  const byline = await checkAnnotationByline(page, login, githubId);
   await page.waitForSelector('mark.aipm-anno-mark[data-color="reader"]');
   const reader = await page.evaluate(() => {
     const mark = document.querySelector('mark.aipm-anno-mark');

@@ -100,6 +100,7 @@ RULES = {
     "test/browser/check_action_menu_ego.mjs": modules("check_annotation_ui"),
     "test/browser/check_selection_toolbar_ego.mjs": modules("check_annotation_ui"),
     "test/browser/check_comment_composer_ego.mjs": modules("check_annotation_ui"),
+    "test/browser/check_author_profile_ego.mjs": modules("check_annotation_ui"),
     "test/browser/check_reply_placement_ego.mjs": PANEL_UI,
     "test/browser/check_editor_menu_ego.mjs": PANEL_UI,
     "test/browser/check_editor_ui_ego.mjs": PANEL_UI,

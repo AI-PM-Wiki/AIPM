@@ -33,6 +33,7 @@ class AnnotationUiCase(unittest.TestCase):
         result = json.loads((runtime / "results.json").read_text(encoding="utf-8"))
         self.assertTrue(result["passed"])
         self.assertTrue(result["casePreserved"])
+        self.assertTrue(result["authorProfiles"])
         self.assertEqual(result["emptyViews"], 12)
         self.assertEqual(len(result["composerSizes"]), 5)
         self.assertEqual(len(api.stored), 2)

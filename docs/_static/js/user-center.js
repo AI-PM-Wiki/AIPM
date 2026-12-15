@@ -62,7 +62,8 @@
   function rememberArticle() {
     if (location.pathname === "/account/" || document.querySelector("[data-aipm-account]")) return;
     const hash = location.hash === "#aipm-resume" ? "" : location.hash;
-    sessionStorage.setItem(returnKey, JSON.stringify({ path: location.pathname + hash, top: scrollY }));
+    const title = document.querySelector(".md-content h1")?.textContent.trim() || document.title;
+    sessionStorage.setItem(returnKey, JSON.stringify({ path: location.pathname + hash, top: scrollY, title }));
   }
 
   function header(root) {
@@ -135,7 +136,7 @@
       wrap.append(image);
     } else {
       const avatar = node("span", "uc-avatar");
-      avatar.append(icon(personal.profile[1]));
+      avatar.append(user ? user.login[0].toUpperCase() : icon(personal.profile[1]));
       wrap.append(avatar);
     }
     const text = node("div");
@@ -386,21 +387,81 @@
     change();
   }
 
+  async function publicProfile(container, hash, signal) {
+    const match = /^user\/([1-9]\d*)(\/.*)$/.exec(hash);
+    const id = Number(match?.[1]);
+    const page = match?.[2];
+    const status = node("div", "uc-card uc-empty", "正在加载公开主页…");
+    status.setAttribute("role", "status");
+    container.append(status);
+    if (!Number.isSafeInteger(id) || (page !== "/" && !library.articlePath(page))) {
+      status.textContent = "公开主页地址无效。";
+      return;
+    }
+    const result = await store.request("/api/annotations?page=" + encodeURIComponent(page) + "&scope=public", {signal});
+    if (signal.aborted) return;
+    const data = result.body;
+    if (!result.ok || data?.page !== page || data.scope !== "public" || !Array.isArray(data.annotations)) {
+      status.replaceChildren("暂时无法加载公开主页。", button("重新加载", () => show(true)));
+      return;
+    }
+    const records = [];
+    for (const item of data.annotations) {
+      if (item.visibility !== "public" || item.page !== page) continue;
+      if (item.author.githubId === id) {
+        records.push({ id: item.id, page, author: item.author, body: item.body, createdAt: item.createdAt,
+          kind: item.target.scope === "page" ? "评论" : "批注",
+          quote: item.target.selectors.find(s => s.type === "TextQuoteSelector")?.exact });
+      }
+      for (const reply of item.replies) {
+        if (reply.author.githubId !== id) continue;
+        records.push({ id: item.id, page, replyId: reply.id, author: reply.author,
+          body: reply.body, createdAt: reply.createdAt, kind: "回复" });
+      }
+    }
+    if (!records.length) {
+      status.textContent = "这位用户在本文中暂无公开互动。";
+      return;
+    }
+    records.sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt));
+    const card = node("section", "uc-card uc-profile");
+    const top = node("div", "uc-row");
+    top.append(identity(records[0].author), node("span", "uc-badge", records.length + " 条公开互动"));
+    const saved = JSON.parse(sessionStorage.getItem(returnKey) || "null");
+    const title = saved?.path?.split("#")[0] === page && saved.title || page;
+    const article = link(title, page, "uc-source");
+    article.prepend(icon(personal.annotations[1]));
+    card.append(top, article);
+    const list = node("section", "uc-note-list");
+    list.setAttribute("aria-label", "本文中的公开互动");
+    let index = 0;
+    const more = button("显示更多", append);
+    function append() {
+      const batch = records.slice(index, index + 20);
+      list.append(...batch.map(record => annotationCard(record)));
+      index += batch.length;
+      more.hidden = index === records.length;
+    }
+    append();
+    container.replaceChildren(card, list, more);
+  }
+
   function annotationCard(record, remove) {
     const card = node("article", "uc-card uc-note");
     const top = node("div", "uc-row");
     const url = new URL(record.page, location.origin);
     if (url.origin === location.origin && url.protocol === location.protocol && !url.username && !url.password) {
-      const source = link(record.title || url.pathname, location.origin + url.pathname, "uc-source");
+      const title = remove ? record.title || url.pathname : "查看原" + record.kind;
+      const source = link(title, location.origin + url.pathname, "uc-source");
       source.addEventListener("click", event => {
         if (event.ctrlKey || event.metaKey || event.altKey || event.shiftKey || event.button !== 0) return;
         sessionStorage.setItem("aipm-open-annotation", JSON.stringify({
-          page: url.pathname, id: record.id, expiresAt: Date.now() + 30000
+          page: url.pathname, id: record.id, replyId: record.replyId, expiresAt: Date.now() + 30000
         }));
       });
       top.append(source);
     }
-    top.append(node("span", "uc-badge", scopes[record.visibility]));
+    top.append(node("span", "uc-badge", remove ? scopes[record.visibility] : record.kind));
     card.append(top);
     if (record.quote) card.append(node("blockquote", "uc-quote", record.quote));
     if (record.body) card.append(node("div", "uc-body", record.body));
@@ -408,6 +469,8 @@
     const date = new Date(record.updatedAt || record.createdAt);
     bottom.append(node("span", "uc-muted", Number.isFinite(date.getTime()) ?
       date.toLocaleString("zh-CN", {dateStyle: "medium", timeStyle: "short"}) : ""));
+    card.append(bottom);
+    if (!remove) return card;
     const actions = node("div", "uc-actions");
     const erase = button("删除", () => {
       const confirm = button("确认删除", async () => {
@@ -427,7 +490,6 @@
     }, "uc-quiet");
     actions.append(erase);
     bottom.append(actions);
-    card.append(bottom);
     return card;
   }
 
@@ -513,10 +575,11 @@
   function show(force = false) {
     const root = document.querySelector("[data-aipm-account]");
     const hash = location.hash.slice(1);
+    const visiting = hash === "user" || hash.startsWith("user/");
     const [key, filter] = hash.startsWith("history/") ? hash.split("/") : [hash, ""];
     const admin = Object.hasOwn(management, key);
     const route = admin || Object.hasOwn(personal, key) ? key : "profile";
-    const current = root && route === "history" ? hash : route;
+    const current = root && (visiting || route === "history") ? hash : route;
     if (!force && root === currentRoot && activeRoute === current) return;
     controller?.abort();
     const switching = !!root && currentRoot === root && current !== activeRoute;
@@ -534,19 +597,24 @@
     });
     const main = node("div", "uc-main");
     const top = node("div", "uc-row uc-heading");
-    const title = node("h1", "uc-heading-title", (admin ? management : personal)[route][0]);
+    const title = node("h1", "uc-heading-title", visiting ? "公开主页" : (admin ? management : personal)[route][0]);
     title.tabIndex = -1;
     top.append(title);
     const pane = node("div", "uc-pane");
     main.append(top, pane);
-    layout.append(navigation(route), main);
+    if (visiting) {
+      layout.classList.add("uc-public");
+      top.append(link("我的用户中心", "#profile", "uc-button"));
+    } else layout.append(navigation(route));
+    layout.append(main);
     root.replaceChildren(layout);
     if (switching) {
       title.focus({ preventScroll: true });
       window.scrollTo(0, 0);
     }
     root.querySelector('[aria-current="page"]')?.scrollIntoView({block: "nearest", inline: "nearest"});
-    if (admin && !auth.isAdmin()) {
+    if (visiting) publicProfile(pane, hash, signal);
+    else if (admin && !auth.isAdmin()) {
       pane.append(node("div", "uc-card", "此页面仅供站点管理员使用。"));
       if (!auth.user()) pane.append(button("通过 GitHub 登录", () => auth.login(), "uc-button--primary"));
     } else if (route === "profile") profile(pane, auth.user(), signal);

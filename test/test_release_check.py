@@ -202,9 +202,10 @@ class ReleaseScope(unittest.TestCase):
                          ["npm", "--prefix", "aipm-server/annotation-server", "run", "build"])
 
     def test_browser_helpers_and_inherited_tests(self):
-        composer = "test/browser/check_comment_composer_ego.mjs"
-        self.assertEqual(self.affected(composer), modules("check_annotation_ui"))
-        self.assertIn("test_annotation", python_tests([composer]))
+        for helper in ("check_comment_composer_ego.mjs", "check_author_profile_ego.mjs"):
+            path = "test/browser/" + helper
+            self.assertEqual(self.affected(path), modules("check_annotation_ui"))
+            self.assertIn("test_annotation", python_tests([path]))
         self.assertEqual(self.affected("test/browser/check_selection_toolbar_ego.mjs"),
                          modules("check_annotation_ui"))
         self.assertEqual(self.affected("test/browser/check_agent_confirmation.py"),
