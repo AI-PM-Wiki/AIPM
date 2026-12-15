@@ -25,12 +25,14 @@ JS_PATHS = [
     "_static/js/annotation-auth.js",
     "_static/js/ai-settings.js",
     "_static/js/annotation.js",
+    "_static/js/reading-library.js",
     "_static/js/site-admin.js",
     "_static/js/user-center.js",
 ]
 CSS_PATHS = [
     "_static/css/annotation.css",
     "_static/css/user-center.css",
+    "_static/css/reading-library.css",
     "_static/css/ai-settings.css",
     "_static/css/site-admin.css",
 ]

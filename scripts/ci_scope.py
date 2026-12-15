@@ -16,6 +16,7 @@ UNIT_INPUTS = {
                           "test/js/context-item-check.mjs"},
     "test_annotation": {BACKEND, "annotation-server", "annotation.js", "annotation.css", "annotation-store.js",
                         "user-center.js", "user-center.css", "site-admin.js", "site-admin.css",
+                        "reading-library.js", "reading-library.css", "hooks/templates/account.html",
                         "ai-settings.js", "ai-settings.css",
                         "annotation-auth.js", "article-summary.js", "article-summary.css", "extra.css",
                         "chat-widget.js", "chat-widget.css", "panel-shared.js", "hooks/annotation.py"},
@@ -33,7 +34,7 @@ UNIT_INPUTS = {
     "test_site_navigation": {"hooks/site_navigation.py", "scripts/check-nav.py", "mkdocs-material"},
     "test_static_cache": {"docs/service-worker.js", "netlify.toml", "chat-widget.js", "annotation.js",
                           "annotation-agent-entry.js", "annotation-proposal-confirm.js", "annotation-auth.js",
-                          "annotation-store.js", "user-center.js", "site-admin.js", "ai-settings.js"},
+                          "annotation-store.js", "user-center.js", "site-admin.js", "ai-settings.js", "reading-library.js"},
 }
 SERVICE_SOURCES = {"test_agent_native": BACKEND, "test_chart_context": BACKEND,
                    "test_annotation": BACKEND, "test_site_navigation": "mkdocs-material"}
@@ -93,7 +94,7 @@ def unit_checks(paths):
         elif path.startswith("test/js/") and path.endswith(".test.mjs"):
             checks.add("javascript")
         elif path.startswith(("test/js/", "docs/_static/js/annotation")) or file.name in {
-                "ai-settings.js", "user-center.js", "site-admin.js"}:
+                "ai-settings.js", "user-center.js", "site-admin.js", "reading-library.js"}:
             checks.update(("javascript", "python"))
         elif path in {BACKEND, "agent-server", "annotation-server", "mkdocs-material", "mkdocs.yml",
                       "pyproject.toml", "uv.lock", "docs/service-worker.js", "netlify.toml"}:

@@ -52,6 +52,8 @@ RULES = {
     "docs/_static/css/site-admin.css": ANNOTATIONS,
     "docs/_static/js/user-center.js": ANNOTATIONS | HEADER,
     "docs/_static/css/user-center.css": ANNOTATIONS | HEADER,
+    "docs/_static/js/reading-library.js": ANNOTATIONS | NAV,
+    "docs/_static/css/reading-library.css": ANNOTATIONS | NAV,
     "docs/_static/js/annotation-agent-entry.js": PROPOSALS | modules(OAUTH),
     "docs/_static/js/annotation-confirm-view.js": PROPOSALS | modules(OAUTH),
     "docs/_static/js/annotation-consent-core.js": PROPOSALS | modules(OAUTH),
@@ -111,6 +113,7 @@ RULES = {
 # These pages supply text, selectors, formulas or images to the browser fixtures.
 FIXTURES = {
     "docs/account/index.md": ANNOTATIONS | NAV,
+    "hooks/templates/account.html": ANNOTATIONS | NAV,
     "docs/ai/evaluation.md": modules("check_ai_platform"),
     "docs/ai/rag.md": CHAT | ANNOTATIONS | HEADER | modules("check_static_transport"),
     "docs/ai/prompting.md": modules("check_agent_annotation"),

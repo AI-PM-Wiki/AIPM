@@ -268,6 +268,12 @@
     restoreDiagrams();
     const source = document.querySelector(".md-content__inner");
     if (!source) throw new Error("Reading preview article is missing");
+    if (source.querySelector("[data-aipm-account]")) {
+      preview.innerHTML = "<h2>阅读与收藏</h2><p>点击文章标题旁的<strong>收藏</strong>按钮，就能在用户中心找到这篇文章。</p>" +
+        "<h3>继续阅读</h3><p>阅读记录会保存文章进度。再次打开记录，可以从上次的位置继续阅读。</p>";
+      panel.querySelector(".aipm-reading-style__preview-scroll").scrollTop = 0;
+      return;
+    }
     const article = source.cloneNode(true);
     article.querySelectorAll("script, style, button, input, select, textarea, iframe, .headerlink, .md-source-file, .md-content__button, .footnote-backref").forEach((node) => node.remove());
     for (const node of [article, ...article.querySelectorAll("*")]) {

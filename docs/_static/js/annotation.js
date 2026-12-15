@@ -561,6 +561,8 @@
     '<nav id="aipm-account-menu" class="aipm-anno__acct rr-block" aria-label="账号菜单" hidden>' +
     '<span class="aipm-anno__acct-name"></span>' +
     '<a href="/account/#profile">用户中心</a>' +
+    '<a href="/account/#history">阅读记录</a>' +
+    '<a href="/account/#saved">我的收藏</a>' +
     '<a href="/account/#ai">AI 设置</a>' +
     '<a href="/account/#admin" hidden>站点管理</a>' +
     '<button type="button" class="aipm-anno__logout">退出登录</button>' +

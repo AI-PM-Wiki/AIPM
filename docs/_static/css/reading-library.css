@@ -1,0 +1,44 @@
+.md-content__inner > .aipm-bookmark {
+  float: right;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--md-default-fg-color--light);
+  min-height: 38px;
+  min-width: 38px;
+  margin-inline: 8px 4px;
+  padding: 0 9px;
+  border-radius: 8px;
+  cursor: pointer;
+  font-size: 13px;
+  line-height: 1.4;
+}
+.aipm-bookmark::after { content: attr(data-label); margin-inline-start: 5px; }
+.aipm-bookmark svg {
+  width: 19px;
+  height: 19px;
+  stroke: currentColor;
+  stroke-linejoin: round;
+  stroke-width: 1.7;
+  fill: none;
+}
+.aipm-bookmark[aria-pressed="true"] svg { fill: currentColor; }
+.md-content__inner > .aipm-bookmark[aria-pressed="true"],
+.md-content__inner > .aipm-bookmark:hover {
+  color: var(--pm-primary);
+  background: var(--pm-accent-soft);
+}
+[data-md-color-scheme="slate"] .aipm-bookmark:is([aria-pressed="true"], :hover) {
+  color: #b4c0ff;
+}
+.aipm-bookmark:focus-visible { outline: 2px solid currentColor; outline-offset: 2px; }
+.md-content__inner > .aipm-bookmark:disabled { opacity: .6; cursor: progress; }
+@media (max-width: 480px) {
+  .md-content__inner > .aipm-bookmark { width: 44px; height: 44px; margin: 0; }
+  .aipm-bookmark:not([data-label="重试"])::after { display: none; }
+  .aipm-bookmark[data-label="重试"] svg { display: none; }
+  .aipm-bookmark[data-label="重试"]::after { margin: 0; white-space: nowrap; }
+}
+@media print {
+  .md-content__inner > .aipm-bookmark { display: none; }
+}
