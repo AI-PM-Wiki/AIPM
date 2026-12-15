@@ -21,6 +21,7 @@ from test.browser import run as browser
 
 OWN_SITE = {"check_smart_annotation", "check_article_navigation", "check_mathjax"}
 DEFAULT_JOBS = 3 if sys.platform == "darwin" else 4
+MAX_AGE = 24 * 3600
 
 
 def fingerprint():
@@ -41,20 +42,31 @@ def complete(report, expected):
 def reusable(previous, tree, environment, group, now):
     return (previous["target"] == "dev" and previous["tree"] == tree
             and previous["environment"] == environment and previous["group"] == group
-            and 0 <= now - previous["finished"] < 24 * 3600)
+            and 0 <= now - previous["finished"] < MAX_AGE)
 
 
-def reusable_modules(directory, previous, modules, groups):
-    passed = {}
+def retrying_dev(previous, plan):
+    return (plan["target"] == previous["target"] == "dev" and not all(previous["passed"].values())
+            and all(plan[key] == previous[key] for key in ("commit", "base", "scope", "tests", "groups")))
+
+
+def reusable_modules(directory, previous, modules, groups, *, now=None):
+    now = time.time() if now is None else now
+    sources = {}
     for name, expected in modules.items():
-        report = directory / previous["run"] / f"{name}.json"
-        if not previous["passed"].get(name) or not report.is_file():
+        if not previous["passed"].get(name):
+            continue
+        # Repeated checks must point to the original result and retain its expiry.
+        source = (previous["reused_from"][name] if name in previous["reused"]
+                  else {"run": previous["run"], "finished": previous["finished"]})
+        report = directory / source["run"] / f"{name}.json"
+        if not 0 <= now - source["finished"] < MAX_AGE or not report.is_file():
             continue
         data = json.loads(report.read_text())
         if data["group"] == groups[name] and complete(data, expected):
-            passed[name] = True
-            print(f"REUSE  {name}  {previous['commit'][:10]}", flush=True)
-    return passed
+            sources[name] = source
+            print(f"REUSE  {name}  {source['run']}", flush=True)
+    return sources
 
 
 def select_tests(requested, group):
@@ -261,22 +273,23 @@ def main():
     env["TMPDIR"] = str(runtime)
     cached = {}
     proof = directory / f"{tree}-{args.group}.json"
-    if modules and args.target == "main" and clean and not args.fresh and proof.is_file():
+    if modules and clean and not args.fresh and proof.is_file():
         previous = json.loads(proof.read_text())
-        if (reusable(previous, tree, environment, args.group, time.time())
+        if ((args.target == "main" or retrying_dev(previous, plan))
+                and reusable(previous, tree, environment, args.group, time.time())
                 and git("merge-base", previous["commit"], commit) == previous["commit"]):
             cached = reusable_modules(directory, previous, modules, groups)
 
     pending = {key: value for key, value in modules.items() if key not in cached}
     if OAUTH in cached:
         del checks["annotation-build"]
-    passed = cached | run_checks(checks, pending, variables, groups, args.jobs, output, env)
+    passed = dict.fromkeys(cached, True) | run_checks(checks, pending, variables, groups, args.jobs, output, env)
     if clean and (git("rev-parse", "HEAD") != commit or git("status", "--porcelain", "--ignore-submodules=none")):
         raise SystemExit("Worktree changed during checks")
     summary = {**plan, "checks": list(checks), "environment": environment,
                "finished": time.time(), "seconds": round(time.monotonic() - start, 2),
                "run": output.name, "passed": passed, "reused": list(cached),
-               "source": previous["run"] if cached else None}
+               "source": previous["run"] if cached else None, "reused_from": cached}
     result = output / "summary.json"
     result.write_text(json.dumps(summary, indent=2) + "\n")
     if modules and args.target == "dev" and clean:

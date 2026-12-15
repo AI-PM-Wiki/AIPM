@@ -1,14 +1,19 @@
 """Check release reuse against actual unittest results and the checked-out Git tree."""
 
 import ast
+from contextlib import redirect_stdout
 import io
+import json
+from pathlib import Path
 import sys
+import tempfile
 import time
 import unittest
 
 from scripts.ci_scope import python_tests, unit_checks, unit_submodules
 from scripts.release_check import (
-    browser, complete, git, local_checks, next_module, required_submodules, reusable, select_tests,
+    MAX_AGE, browser, complete, git, local_checks, next_module, required_submodules, retrying_dev,
+    reusable, reusable_modules, select_tests,
 )
 from scripts.release_scope import (
     DRAFT, FIXTURES, OAUTH, PANEL, ROOT, RULES, combined_groups, modules, nav_only, rule, scope_for_diff,
@@ -39,6 +44,48 @@ class ReleaseChecks(unittest.TestCase):
 
     def test_module_selector_excludes_similarly_named_modules(self):
         self.assertEqual(browser.discover(module="check_agent_confirm"), [])
+
+    def test_retry_keeps_original_report_and_expiration(self):
+        name = "test_check_characters"
+        suite = unittest.defaultTestLoader.loadTestsFromName("test.test_check_characters.TestStr2Unicode")
+        tests = {name: [test.id() for test in browser.cases(suite)]}
+        result = unittest.TextTestRunner(stream=io.StringIO(), resultclass=browser.RecordingResult).run(suite)
+        report = result.report("independent", [])
+        groups = {name: "independent"}
+        runtime = ROOT / "meta" / "runtime"
+        runtime.mkdir(parents=True, exist_ok=True)
+        with tempfile.TemporaryDirectory(dir=runtime) as folder, redirect_stdout(io.StringIO()):
+            directory = Path(folder)
+            original = directory / "original"
+            original.mkdir()
+            path = original / f"{name}.json"
+            path.write_text(json.dumps(report))
+            finished = time.time()
+            first = dict(run=original.name, finished=finished, reused=[],
+                         passed={name: complete(report, tests[name])})
+            sources = reusable_modules(directory, first, tests, groups)
+            self.assertEqual(sources[name], {"run": original.name, "finished": finished})
+            retry = dict(first, run="retry", finished=time.time(), reused=list(sources), reused_from=sources)
+            self.assertEqual(reusable_modules(directory, retry, tests, groups), sources)
+            self.assertFalse(reusable_modules(directory, retry, tests, groups, now=finished + MAX_AGE))
+            self.assertFalse(reusable_modules(directory, retry, {name: tests[name][:-1]}, groups))
+            self.assertFalse(reusable_modules(directory, retry, tests, {name: "all"}))
+            path.unlink()
+            self.assertFalse(reusable_modules(directory, retry, tests, groups))
+
+    def test_dev_retry_requires_a_failed_run_and_the_same_plan(self):
+        head = git("rev-parse", "HEAD")
+        tests = {"test_check_characters": [test.id() for test in browser.cases(
+            unittest.defaultTestLoader.loadTestsFromName("test.test_check_characters.TestStr2Unicode"))]}
+        plan = dict(target="dev", commit=head, base=head, scope="diagnostic", tests=tests,
+                    groups=dict.fromkeys(tests, "independent"))
+        failed = dict(plan, passed=dict.fromkeys(tests, False))
+        self.assertTrue(retrying_dev(failed, plan))
+        self.assertFalse(retrying_dev(dict(plan, passed=dict.fromkeys(tests, True)), plan))
+        for key, value in (("base", None), ("commit", None), ("scope", "full"), ("tests", {}),
+                           ("groups", {}), ("target", "main")):
+            with self.subTest(key=key):
+                self.assertFalse(retrying_dev(failed, plan | {key: value}))
 
     def test_busy_groups_do_not_hold_other_workers(self):
         models = {name: set(browser.MODEL_CONFIG) for name in browser.MODEL_MODULES}
