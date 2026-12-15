@@ -243,7 +243,7 @@ class TestJudgeDegradation(unittest.TestCase):
 
     def test_both_providers_exist(self):
         if not self.server_dir.exists():  # pragma: no cover - 子模块未检出
-            self.skipTest("annotation-server 子模块未检出")
+            self.skipTest("aipm-server 子模块未检出")
         for name in ("jev-provider.ts", "llm-provider.ts", "judge.ts", "rules.ts"):
             self.assertTrue((self.server_dir / name).exists(), f"缺少 {name}")
 
@@ -291,7 +291,7 @@ class TestHeadIconClick(unittest.TestCase):
     def _server_file(self, rel):
         path = self.server_src / rel
         if not path.exists():  # pragma: no cover - 子模块未检出
-            self.skipTest("annotation-server 子模块未检出")
+            self.skipTest("aipm-server 子模块未检出")
         return path.read_text(encoding="utf-8")
 
     # ---- 前端:缓存优先与重新生成 ----
@@ -773,7 +773,7 @@ class TestSmartHighlightBlockSources(unittest.TestCase):
         免得「测试绿了」被当成「服务端也有这条修复」。
         """
         if not path.exists():
-            self.skipTest("annotation-server 子模块未检出")
+            self.skipTest("aipm-server 子模块未检出")
         src = path.read_text(encoding="utf-8")
         if marker not in src:
             self.skipTest(f"{path.name} 尚未同步到含 {marker} 的 commit")
@@ -878,7 +878,7 @@ class TestSmartbarNoticeScope(unittest.TestCase):
         self.assertIn("smartbarPage = page || pagePath();", render)
 
 
-@unittest.skipUnless(SERVER_ANNOTATIONS_TS.exists(), "annotation-server 子模块未检出")
+@unittest.skipUnless(SERVER_ANNOTATIONS_TS.exists(), "aipm-server 子模块未检出")
 class TestServerSideVisibilityRules(unittest.TestCase):
     """前后端同一条边界:服务端也不接受「仅本机」。"""
 

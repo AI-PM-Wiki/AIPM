@@ -51,7 +51,9 @@ uv run mkdocs --help
 
 ## 登录、批注与 AI 服务
 
-前端本地预览通过 `127.0.0.1:8787` 连接统一后端。运行 `git submodule update --init aipm-server` 获取服务代码。安装、配置、数据迁移和真实模型验收见 [后端说明](aipm-server/README.md)。
+前端本地预览通过 `127.0.0.1:8787` 连接 [AI-PM Server 统一后端](https://github.com/AI-PM-Wiki/aipm-server)。运行 `git submodule update --init aipm-server` 获取本站使用的后端版本。安装、配置、数据迁移和真实模型验收见 [后端说明](https://github.com/AI-PM-Wiki/aipm-server#启动)。
+
+主仓库的 `aipm-server` 子模块包含问答、总结、登录、阅读、批注和评论服务。`agent-server` 与 `annotation-server` 是指向子模块内部目录的兼容链接。部署时从 `aipm-server` 根目录启动一次服务即可。
 
 点击评论框旁的头像或自己的署名可以进入用户中心。点击其他作者的头像或用户名，可以查看对方在本文中的公开评论、批注和回复。编辑中的内容会保留在原标签页。
 

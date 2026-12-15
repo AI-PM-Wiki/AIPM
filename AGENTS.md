@@ -169,7 +169,7 @@ uv run --frozen --group browser python scripts/release_check.py main
     `dev` 工作区只用于 fetch、合并集成与推送,始终保持干净(不承载任何未提交改动)。
   - worktree 缺依赖时:`.venv` symlink 主仓库的(uv 的 .venv 可跨目录用),子模块用
     `git submodule update --init --recursive` 检出(mkdocs-material 为构建必需;
-    agent-server 只在开发/部署该服务时检出,mkdocs 构建不依赖)。
+    aipm-server 用于后端开发、相关测试和部署，MkDocs 构建不依赖它)。
   - 本项目经常会有多个Agent并发，所以分支创建、合并、push 与 worktree 清理等操作需要小心，需要注意避免合并冲突。
 - **分支**:`dev` = 集成分支(只做集成,不做日常开发);`main` = 发布分支,
   **绝不直接 push,只走 PR**(main 上的 push 触发 GitHub Actions 构建并部署到 gh-pages)。
@@ -206,12 +206,10 @@ Available types:
 ## 环境
 
 - Python 3.10+(uv 管理,`uv sync` 装依赖;`.venv/` 在仓库根)
-- Node.js 20+(package.json 声明;当前项目脚本未用,node_modules 未装)
+- Node.js 20+ 用于主站脚本。统一后端需要 Node.js 24.12+，在主仓库执行 `npm --prefix aipm-server run setup` 安装后端依赖。
 - Git 子模块:
   - `mkdocs-material`(定制主题,见「开发命令」;改动立即推子模块远端,防 gitlink 断链)
-  - `agent-server`(站内文档问答 Agent 后端,独立仓库 AI-PM-Wiki/aipm-agent-server;
-    技术栈 Node + Agent SDK,与本站无构建依赖;开发/部署/命令见其仓库 README)
-  - `annotation-server`（自建批注后端(GitHub OAuth + 公开/私有批注存储 + 智能高亮判定),仓库 AI-PM-Wiki/aipm-annotation-server,跟踪 main）
+  - `aipm-server`（统一后端，仓库 AI-PM-Wiki/aipm-server，跟踪 dev）。服务入口为 `aipm-server/main.ts`。主站根目录的 `agent-server` 与 `annotation-server` 是指向后端内部目录的兼容链接。开发、部署与检查命令见 `aipm-server/README.md`。
 - 浏览器自动化:ego-lite。
 - computer use: kimi-cu
 - 站点部署于根路径( site_url: https://aipm.ac/ ),根目录有 CNAME、

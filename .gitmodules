@@ -5,4 +5,4 @@
 [submodule "aipm-server"]
 	path = aipm-server
 	url = https://github.com/AI-PM-Wiki/aipm-server
-	branch = main
+	branch = dev
