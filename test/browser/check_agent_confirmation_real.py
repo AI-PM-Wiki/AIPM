@@ -373,7 +373,7 @@ class RealServiceConfirmationAcceptance(check_agent_confirmation.AgentConfirmati
         )
         self.page.reload(wait_until="load")
         self.page.wait_for_function(
-            "() => window.__aipmIntegrityReady === true || window.__aipmIntegrityFailed === true",
+            "() => (window.__aipmIntegrityReady === true && !!window.__aipmChat) || window.__aipmIntegrityFailed === true",
             timeout=10000,
         )
         state = self.page.evaluate("""() => ({ ready: window.__aipmIntegrityReady,

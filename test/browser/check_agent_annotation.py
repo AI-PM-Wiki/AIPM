@@ -42,6 +42,38 @@ PAGE = "/ai/rag/"
 TOOL = "mcp__wiki__propose_annotation"
 
 
+def select_article_quote(page, paragraph_index: int = 0) -> dict:
+    quote = ("Retrieval-Augmented Generation，检索增强生成",
+             "基本流程、关键环节、失败模式与产品设计要点")[paragraph_index]
+    return page.locator(".md-content__inner > p").nth(paragraph_index).evaluate(
+        """(paragraph, quote) => {
+            const article = paragraph.closest('.md-content__inner').textContent;
+            if (!article.includes(quote) || article.indexOf(quote) !== article.lastIndexOf(quote)) {
+                throw new Error('Expected a unique article quotation');
+            }
+            const walker = document.createTreeWalker(paragraph, NodeFilter.SHOW_TEXT);
+            let node;
+            while ((node = walker.nextNode())) {
+                const text = node.textContent;
+                const start = text.indexOf(quote);
+                if (start === -1) continue;
+                const end = start + quote.length;
+                const range = document.createRange();
+                range.setStart(node, start);
+                range.setEnd(node, end);
+                const selection = window.getSelection();
+                selection.removeAllRanges();
+                selection.addRange(range);
+                document.dispatchEvent(new Event('selectionchange'));
+                if (selection.toString() !== quote) throw new Error('Article selection mismatch');
+                return { quote, prefix: text.slice(Math.max(0, start - 8), start), suffix: text.slice(end, end + 8) };
+            }
+            throw new Error('Expected a complete quotation in the selected paragraph');
+        }""",
+        quote,
+    )
+
+
 class _Stack:
     """站点、授权模型、Agent 服务与隔离批注服务。
 
@@ -150,36 +182,9 @@ class AgentAnnotationCase(unittest.TestCase):
             ".some((e) => e.name.includes('/api/annotations'))"
         )
 
-    def select_text(self) -> dict:
-        """在正文第一段里划一段话(真选区、真 selectionchange),返回那段引文。
-
-        用真选区而不是直接调内部函数:悬浮窗是 `selectionchange` 摆出来的,这条路
-        与用户手划逐字相同。"""
-        return self.page.evaluate(
-            """() => {
-                const p = document.querySelector('.md-content__inner p');
-                const node = document.createTreeWalker(p, NodeFilter.SHOW_TEXT).nextNode();
-                const text = node.textContent;
-                const start = 4;
-                const end = Math.min(text.length, start + 18);
-                const range = document.createRange();
-                range.setStart(node, start);
-                range.setEnd(node, end);
-                const sel = window.getSelection();
-                sel.removeAllRanges();
-                sel.addRange(range);
-                document.dispatchEvent(new Event('selectionchange'));
-                return {
-                    quote: text.slice(start, end),
-                    prefix: text.slice(Math.max(0, start - 8), start),
-                    suffix: text.slice(end, end + 8)
-                };
-            }"""
-        )
-
     def ask_about_selection(self) -> dict:
         """划选 → 悬浮窗的「问助手」:这一页因此进了语境,建议才有可写的页面。"""
-        anchor = self.select_text()
+        anchor = select_article_quote(self.page)
         self.page.click(".aipm-anno__tb-ask")
         self.page.wait_for_selector(".aipm-chat__ctx-chip", state="visible")
         return anchor
@@ -205,7 +210,12 @@ class AgentAnnotationCase(unittest.TestCase):
                 {"text": "已经在卡片里给你标出来了。"},
             ]
         )
-        self.send(message)
+        sent = self.send(message + "请严格使用指定的工具参数，原样保留引文和可见范围。")
+        self.assertEqual(sent["context"][0]["quote"], anchor["quote"])
+        if tool_input["quote"]:
+            preview = self.card().frame_locator('iframe[title="批注预览"]')
+            preview.locator("#target").wait_for(state="visible")
+            self.assertEqual(preview.locator("#target").text_content(), tool_input["quote"])
         return anchor
 
     def test_draft_quote_locates_article_without_saving(self):
@@ -286,8 +296,12 @@ class AgentAnnotationCase(unittest.TestCase):
         card = self.card(index)
         if visibility is not None:
             card.locator(".aipm-chat__proposal-vis").select_option(visibility)
+            self.assertEqual(card.locator(".aipm-chat__proposal-vis").input_value(), visibility)
         card.locator(".aipm-chat__proposal-accept").click()
         frame = card.frame_locator('iframe[title="受保护内容"]')
+        if visibility is not None:
+            frame.locator("#visibility").wait_for(state="visible")
+            self.assertEqual(frame.locator("#visibility").inner_text(), VISIBILITY_LABEL[visibility])
         frame.locator("#agree").click()
 
     def assert_wrong_page(self) -> None:
@@ -400,7 +414,7 @@ class AgentAnnotationCase(unittest.TestCase):
 
         card = self.card()
         preview = card.frame_locator('iframe[title="批注预览"]')
-        self.assertIn(anchor["quote"], preview.locator("#target").inner_text())
+        self.assertEqual(anchor["quote"], preview.locator("#target").inner_text())
         self.assertIn("RAG", preview.locator("#body").inner_text())
         self.assertEqual(card.locator(".aipm-chat__proposal-vis").locator("option").count(), 3)
         # 模型说的那一档是卡上的缺省值(用户还能改)
@@ -465,7 +479,7 @@ class AgentAnnotationCase(unittest.TestCase):
     def test_visibility_is_locked_while_accepting(self):
         self.propose(visibility="public", body="公开建议")
         self.wait_card()
-        self.adopt()
+        self.adopt(visibility="public")
         result = self.page.evaluate("""() => {
             const card = document.querySelector('.aipm-chat__proposal');
             const selected = card.querySelector('.aipm-chat__proposal-vis');
@@ -491,7 +505,7 @@ class AgentAnnotationCase(unittest.TestCase):
         self.open_chat()
         self.wait_card()
         self.assertEqual(self.api.writes(), [])
-        self.adopt()
+        self.adopt(visibility="public")
         self.assertEqual(self.settle(), "已写入：公开")
         writes = self.api.writes()
         self.assertEqual(len(writes), 1)
@@ -504,7 +518,7 @@ class AgentAnnotationCase(unittest.TestCase):
         self.propose(visibility="public", body="响应丢失后保持公开")
         self.wait_card()
         self.api.drop_next_write_response = True
-        self.adopt()
+        self.adopt(visibility="public")
         self.assertIn("结果未知", self.settle())
         self.assertEqual(len(self.api.stored), 1)
         self.assertEqual(self.api.stored[0]["visibility"], "public")
@@ -528,7 +542,7 @@ class AgentAnnotationCase(unittest.TestCase):
         self.propose(visibility="public", body="网络恢复后保存")
         self.wait_card()
         self.page.context.set_offline(True)
-        self.adopt()
+        self.adopt(visibility="public")
         self.assertIn("请求未保存", self.settle())
         self.assertEqual(self.api.writes(), [])
         self.page.context.set_offline(False)
@@ -549,6 +563,8 @@ class AgentAnnotationCase(unittest.TestCase):
         self.open_chat()
         anchor = self.propose(visibility="public", body="要发出去的")
         self.wait_card()
+        self.card().locator(".aipm-chat__proposal-vis").select_option("public")
+        self.assertEqual(self.card().locator(".aipm-chat__proposal-vis").input_value(), "public")
         self.card().get_by_role("button", name="采纳", exact=True).click()
         with self.page.expect_response(lambda r: "/api/auth/github/start" in r.url) as start:
             self.card().get_by_role("button", name="登录后手动恢复", exact=True).click()
@@ -652,7 +668,7 @@ class AgentAnnotationCase(unittest.TestCase):
 #: 卡上三档的中文说法(与 chat-widget.js 的 PROPOSAL_VIS 同一份)。
 VISIBILITY_LABEL = {
     "local": "仅本机",
-    "private": "私有",
+    "private": "仅自己可见",
     "public": "公开",
 }
 
