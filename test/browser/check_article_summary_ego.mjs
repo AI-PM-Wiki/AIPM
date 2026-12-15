@@ -101,6 +101,30 @@ export async function checkArticleSummary({ directory, taskSpace, spaceId, phase
         await page.click('button[aria-label="AI 总结"]');
       }
       await page.waitForSelector('#aipm-summary .aipm-summary__diagram svg', { state: 'attached', timeout: 30000 });
+      const briefTab = '#aipm-summary [role="tab"]:text-is("快速摘要")';
+      await page.click(briefTab);
+      const brief = await page.evaluate(() => {
+        const panel = document.querySelector('#aipm-summary');
+        const current = panel.querySelector('[role="tabpanel"]:not([hidden])');
+        return {
+          overview: current.querySelector('.aipm-summary__overview').textContent,
+          model: panel.querySelector('.aipm-summary__status').textContent,
+          modelPicker: !!panel.querySelector('select[aria-label="AI 总结模型"]'),
+          links: [...current.querySelectorAll('.aipm-summary__topics a')].map(link => link.getAttribute('href')),
+          related: current.querySelector('.aipm-summary__related button').textContent,
+          fits: panel.scrollWidth <= panel.clientWidth,
+        };
+      });
+      assert.equal(brief.overview, summary.reading.overview);
+      assert.ok(brief.model.includes(summary.model));
+      assert.ok(brief.modelPicker && brief.fits);
+      assert.equal(brief.related, '联网查找');
+      assert.ok(brief.links.length);
+      for (const href of brief.links) {
+        assert.ok(summary.reading.sections.some(item => summary.page + '#' + encodeURIComponent(item.anchor) === href));
+      }
+      await page.press(briefTab, 'ArrowRight');
+      assert.equal(await page.evaluate(() => document.querySelector('#aipm-summary [aria-selected="true"]').textContent), '思维导图');
       const mapTab = '#aipm-summary [role="tab"]:text-is("思维导图")';
       await page.click(mapTab);
       const graphIndex = summary.mindmap.branches.findIndex(branch => branch.anchor);
@@ -141,6 +165,7 @@ export async function checkArticleSummary({ directory, taskSpace, spaceId, phase
   }
   await page.cdp('Emulation.setDeviceMetricsOverride', { width: 1280, height: 900, deviceScaleFactor: 1, mobile: false });
   await page.click('button[aria-label="AI 总结"]');
+  await page.click('#aipm-summary [role="tab"]:text-is("思维导图")');
   await page.click('#aipm-summary .aipm-summary__footer button');
   await page.waitForSelector('#aipm-chat .aipm-summary-view', { state: 'visible' });
   assert.equal(await page.evaluate(() => window.__aipmPanels.active()), 'chat');

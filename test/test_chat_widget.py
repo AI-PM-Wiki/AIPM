@@ -34,6 +34,12 @@ class TestChatWidgetStyles(unittest.TestCase):
         cls.css = CHAT_CSS.read_text(encoding="utf-8")
         cls.js = CHAT_JS.read_text(encoding="utf-8")
 
+    def test_assistant_usage_displays_tokens_without_estimated_cost(self):
+        self.assertNotIn("costUsd", self.js)
+        self.assertNotIn("total_cost_usd", self.js)
+        for field in ("input_tokens", "cache_read_input_tokens", "cache_creation_input_tokens", "output_tokens"):
+            self.assertIn(f"usage.{field}", self.js)
+
     # -- 断点 --------------------------------------------------------------
     def test_breakpoints_match_prd(self):
         # 1200px = 75em 桌面停靠;768px = 48em 移动抽屉

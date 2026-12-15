@@ -1,4 +1,4 @@
-"""Run the pinned annotation service and record its actual HTTP traffic."""
+"""Run the unified server with isolated annotation data and record its HTTP traffic."""
 from __future__ import annotations
 
 import http.client
@@ -80,17 +80,13 @@ class RealAnnotationApi:
             "RETURN_ORIGINS": self.site.base,
             "SEARCH_INDEX_URL": self.site.base + "/search/search_index.json",
             "TMPDIR": str(self.work),
-            # 判分 provider 显式留空:这一层要的是「未配置」那条通路,前端对它不设冷却。
-            # 空串也挡住 annotation-server/.env 里的同名变量(Node 的 loadEnvFile 不覆盖
-            # 已存在的环境变量)。
             "HIGHLIGHT_JUDGE_PRIMARY": "llm",
             "HIGHLIGHT_JUDGE_FALLBACK": "none",
             "TYPESAFE_API_KEY": "",
             "ANTHROPIC_API_KEY": "",
-            "ANTHROPIC_BASE_URL": "",
         }
-        self.service = subprocess.Popen(["node", "--import", "tsx", "src/server.ts"],
-                                        cwd=self.root / "annotation-server", env=env,
+        self.service = subprocess.Popen(["node", str(self.root / "aipm-server" / "main.ts")],
+                                        cwd=self.data, env=env,
                                         stdout=self.log, stderr=subprocess.STDOUT)
         deadline = time.monotonic() + 30
         while time.monotonic() < deadline:

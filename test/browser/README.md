@@ -12,12 +12,12 @@ uv run --frozen --group browser python scripts/release_check.py dev --plan
 uv run --frozen --group browser python scripts/release_check.py dev
 ```
 
-站点构建需要 `mkdocs-material`。按清单初始化需要的服务，服务使用 Node.js 22 或更高版本。比较 `annotation.js` 需要 `annotation-server` 或仓库根目录安装的 TypeScript。批注界面与点赞用例还需要 `ego-browser`。准备全部依赖时执行以下命令。
+站点构建需要 `mkdocs-material`。登录、批注、智能高亮、问答和总结使用统一的 `aipm-server` 子模块，运行环境使用 Node.js 24.12+ 或 26。现有浏览器用例通过根目录的 `agent-server` 和 `annotation-server` 符号链接访问其中的功能模块。比较 `annotation.js` 需要 `aipm-server/annotation-server` 或仓库根目录安装的 TypeScript。批注界面与点赞用例还需要 `ego-browser`。准备全部依赖时执行以下命令。
 
 ```bash
 git submodule update --init --recursive --jobs 3
-npm --prefix agent-server ci
-npm --prefix annotation-server ci
+npm --prefix aipm-server run setup
+npm --prefix aipm-server run typecheck
 uv sync --frozen --group browser
 uv run --frozen --group browser playwright install chromium
 ```
@@ -30,6 +30,18 @@ uv run --frozen --group browser --env-file ~/.config/ai-pm-wiki/test.env python 
 uv run --frozen --group browser --env-file ~/.config/ai-pm-wiki/test.env python scripts/release_check.py main
 ```
 
+### 统一后端界面验收
+
+发布检查的 `check_ai_platform` 模块运行独立的统一服务，验证普通会话的管理权限、访客权限、个人模型连接、密钥隔离、密度切换与撤销、快速摘要、精读、思维导图、拓展阅读和联网回答。使用真实模型和外部检索，会消耗配额。
+
+要检查持续运行的预览站点，可用 `uv run mkdocs serve --livereload --dev-addr 127.0.0.1:8036` 启动站点，并按照 [统一后端说明](../../aipm-server/README.md) 启动预览服务。个人服务用例会把授权模型凭据填入隔离的 Chromium 标签页，只能在受信任的本机预览上运行。
+
+```bash
+mkdir -p meta/runtime
+TMPDIR="$PWD/meta/runtime" uv run --frozen --group browser python test/browser/platform_acceptance.py
+TMPDIR="$PWD/meta/runtime" uv run --frozen --group browser --env-file ~/.config/ai-pm-wiki/test.env python test/browser/platform_personal.py
+```
+
 ### 选择范围
 
 脚本从 `origin/dev` 或 `origin/main` 与当前提交的共同祖先计算完整差异。重命名同时检查原路径和新路径，多个改动取并集。站点改动保留空白、构建、字符、上游引用、导航和站内链接检查。只修改仓库说明时执行空白与上游引用检查，单元测试文件单独改动时执行相关单元测试。
@@ -39,6 +51,8 @@ uv run --frozen --group browser --env-file ~/.config/ai-pm-wiki/test.env python 
 | 普通正文或插图 | 根据用例直接引用的页面、书籍、公式、导航等选择。普通正文无需浏览器 |
 | 批注卡片样式、署名、短引文 | 批注界面、点赞、手写草稿、智能批注及相关设置和搜索交互 |
 | 批注登录、存储、许可或服务 | 扩展到涉及的登录、缓存、Agent 确认和真实服务检查 |
+| `aipm-server` 版本更新 | 同时检查批注、登录、智能高亮、助手、图表及移动端，执行统一后端类型检查 |
+| 用户中心、管理页面及 AI 设置 | 对应的账号、批注和阅读交互，AI 设置还覆盖助手与模型调用 |
 | 仅修改 `mkdocs.yml` 的 `nav` | 文章导航、站点切换、书籍导航、阅读设置、搜索和智能批注 |
 | 主题、共享构建、测试运行器或无法识别的路径 | 全部浏览器检查 |
 
@@ -120,6 +134,7 @@ TMPDIR="$PWD/meta/browser/summary-runtime" node --import ./agent-server/node_mod
 | --- | --- |
 | `AIPM_TEST_WORK_DIR` | 浏览器组的独立工作目录，缺省为仓库内的 `meta/browser`；同时运行多组检查时分别指定 |
 | `AIPM_TEST_AGENT_PORT` | Agent 服务 |
+| `AIPM_TEST_PLATFORM_PORT` | 统一服务 |
 | `AIPM_TEST_ANNOTATION_PORT` | 批注请求记录代理 |
 | `AIPM_TEST_MODEL_PROXY_PORT` | 模型请求记录代理 |
 | `AIPM_TEST_ANNOTATION_SERVICE_PORT` | 公共底座的真实批注服务 |

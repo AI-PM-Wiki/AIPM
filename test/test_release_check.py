@@ -172,7 +172,9 @@ class ReleaseScope(unittest.TestCase):
         self.assertNotIn("check_chart_flow", requested)
 
     def test_auth_and_backend_paths_protect_writes(self):
-        for path in (PANEL, "docs/_static/js/annotation-auth.js", "annotation-server",
+        for path in (PANEL, "docs/_static/js/annotation-auth.js", "annotation-server", "aipm-server",
+                     "docs/_static/js/ai-settings.js", "docs/_static/js/user-center.js",
+                     "docs/_static/js/site-admin.js", "docs/account/index.md",
                      "docs/_static/js/panel-shared.js", "docs/ai/rag.md"):
             with self.subTest(path=path):
                 requested = self.affected(path)
@@ -181,6 +183,23 @@ class ReleaseScope(unittest.TestCase):
                 self.assertEqual(requested[DRAFT], "all")
         self.assertIn("check_chart_flow", self.affected("agent-server"))
         self.assertEqual(self.affected("agent-server")[DRAFT], "model")
+
+    def test_unified_backend_combines_service_checks(self):
+        both = self.affected("agent-server", "annotation-server")
+        self.assertEqual(self.affected("aipm-server"), both)
+        self.assertIn("check_ai_platform", both)
+        self.assertIn("check_ai_platform", browser.MODEL_MODULES)
+        self.assertEqual(self.affected("test/browser/platform_personal.py"), modules("check_ai_platform"))
+        self.assertEqual(required_submodules(False, {OAUTH: set(browser.OAUTH_CONFIG)}), ["aipm-server"])
+        self.assertEqual(required_submodules(False, {"check_chart_flow": set(browser.MODEL_CONFIG)}),
+                         ["aipm-server"])
+        variables = {OAUTH: set(browser.OAUTH_CONFIG), "check_chart_flow": set(browser.MODEL_CONFIG)}
+        head = git("rev-parse", "HEAD")
+        checks, submodules = local_checks(head, head, {"aipm-server": {}}, False, variables)
+        self.assertEqual(submodules, ["aipm-server", "mkdocs-material"])
+        self.assertEqual(checks["backend-typecheck"], ["npm", "--prefix", "aipm-server", "run", "typecheck"])
+        self.assertEqual(checks["annotation-build"],
+                         ["npm", "--prefix", "aipm-server/annotation-server", "run", "build"])
 
     def test_browser_helpers_and_inherited_tests(self):
         self.assertEqual(self.affected("test/browser/check_selection_toolbar_ego.mjs"),
@@ -231,11 +250,18 @@ class ReleaseScope(unittest.TestCase):
         css = python_tests(["docs/_static/css/annotation.css"])
         self.assertIn("test_annotation", css)
         self.assertIn("test_chat_widget", css)
-        self.assertEqual(unit_submodules(css), ["annotation-server"])
+        self.assertEqual(unit_submodules(css), ["aipm-server"])
+        backend = python_tests(["aipm-server"])
+        self.assertEqual(backend, python_tests(["agent-server", "annotation-server"]))
+        self.assertEqual(unit_submodules(backend), ["aipm-server"])
+        for asset in ("ai-settings", "site-admin", "user-center"):
+            path = f"docs/_static/js/{asset}.js"
+            self.assertEqual(unit_checks([path]), {"javascript", "python"})
+            self.assertIn("test_annotation", python_tests([path]))
         self.assertEqual(unit_submodules(python_tests(["hooks/site_navigation.py"])), ["mkdocs-material"])
         self.assertEqual(unit_submodules(python_tests(["docs/_static/css/reading-style.css"])), [])
         self.assertEqual(unit_submodules(python_tests(["hooks/on_env.py"])),
-                         ["agent-server", "annotation-server", "mkdocs-material"])
+                         ["aipm-server", "mkdocs-material"])
 
     def test_unit_test_only_change_runs_the_test_without_site_build(self):
         head = git("rev-parse", "HEAD")

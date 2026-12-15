@@ -24,6 +24,7 @@ MODEL_CONFIG = ("AIPM_REAL_MODEL_API_KEY", "AIPM_REAL_MODEL_BASE_URL", "AIPM_REA
 OAUTH_CONFIG = ("AIPM_REAL_GITHUB_CLIENT_ID", "AIPM_REAL_GITHUB_CLIENT_SECRET", "AIPM_REAL_GITHUB_ID")
 MODEL_MODULES = {
     "check_agent_annotation", "check_agent_confirmation", "check_agent_confirmation_real", "check_chart_flow",
+    "check_ai_platform",
 }
 MODEL_DRAFT_METHODS = {
     "test_unsent_proposal_with_request_id_remains_editable_after_login_failure",

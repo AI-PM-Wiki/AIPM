@@ -21,7 +21,7 @@ export async function checkSummaryAgent({ directory, taskSpace, spaceId, phase }
       await page.press('.aipm-chat__input', 'Escape');
       await page.waitForFunction(() => !window.__aipmChat.isOpen() && !history.state?.aipmChat);
     }
-    if (await page.evaluate(() => document.querySelector('#aipm-summary').hidden)) await activate('button[aria-label="AI 总结"]');
+    if (await page.evaluate(() => document.querySelector('#aipm-summary').inert)) await activate('button[aria-label="AI 总结"]');
     await page.waitForFunction(() => window.__aipmPanels.active() === 'summary');
     await page.waitForSelector('#aipm-summary .aipm-summary__diagram svg', { state: 'attached', timeout: 30000 });
   };
@@ -57,7 +57,23 @@ export async function checkSummaryAgent({ directory, taskSpace, spaceId, phase }
       host), view === 'mindmap' ? '思维导图' : 'AI 精读');
     assert.ok(last.content.length > 0);
     if (phase === 'sources') {
-      assert.ok(await page.evaluate(() => document.querySelectorAll('.aipm-chat__msg--ai:last-child .aipm-chat__sources a').length > 0));
+      const disclosure = '.aipm-chat__msg--ai:last-child .aipm-chat__sources > details';
+      const counts = await page.evaluate(selector => {
+        const details = document.querySelector(selector);
+        return {
+          open: details.open, label: details.querySelector('summary').textContent,
+          links: Array.from(details.querySelectorAll('a'), link => link.href.split('#')[0]),
+        };
+      }, disclosure);
+      assert.equal(counts.open, false);
+      assert.ok(counts.links.length);
+      assert.equal(new Set(counts.links).size, counts.links.length);
+      const read = last.sources.filter(source => source.read);
+      assert.ok(read.length);
+      assert.ok(counts.label.includes('查阅站内 ' + read.length + ' 篇'));
+      await activate(disclosure + ' > summary');
+      assert.ok(await page.evaluate(selector => document.querySelector(selector).open, disclosure));
+      await activate(disclosure + ' > summary');
     }
     result = { actualModelToolRendered: true, view, page: last.summary.page, revision: last.summary.revision,
       answer: last.content, summarySurvivedTextStreaming: true };
@@ -73,6 +89,11 @@ export async function checkSummaryAgent({ directory, taskSpace, spaceId, phase }
     assert.equal(await page.evaluate(selector => document.querySelector(selector + ' [aria-selected="true"]').textContent,
       host), view === 'mindmap' ? '思维导图' : 'AI 精读');
     result.restoredAfterReload = true;
+    if (phase === 'sources') {
+      assert.deepEqual((await state()).at(-1).sources, last.sources);
+      assert.equal(await page.evaluate(() =>
+        document.querySelector('.aipm-chat__msg--ai:last-child .aipm-chat__sources > details').open), false);
+    }
   } else if (phase === 'topics' || phase === 'pointer') {
     await page.goto(config.site + '/ai/rag/', { waitUntil: 'domcontentloaded', timeout: 30000 });
     await page.waitForFunction(() => window.__aipmIntegrityReady && window.__aipmChat);
@@ -131,6 +152,7 @@ export async function checkSummaryAgent({ directory, taskSpace, spaceId, phase }
       performance.getEntriesByType('resource').some(entry => entry.name.endsWith('/sitemap.xml') && entry.responseEnd > 0));
     await page.cdp('Emulation.setDeviceMetricsOverride', { width: 1280, height: 900, deviceScaleFactor: 1, mobile: false });
     await showSummary();
+    await activate('#aipm-summary [role="tab"]:text-is("AI 精读")');
     await page.waitForSelector('#aipm-summary [role="tabpanel"]:not([hidden]) .aipm-summary__topic-discuss', { state: 'visible' });
     await activate('#aipm-summary [role="tabpanel"]:not([hidden]) .aipm-summary__topic-discuss >> nth=0');
     assert.equal(await page.evaluate(() => document.querySelectorAll('.aipm-chat__ctx-chip[data-kind="summary"]').length), 1);

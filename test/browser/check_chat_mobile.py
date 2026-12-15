@@ -1,6 +1,8 @@
 """Mobile assistant layout and drawer animation on the built site."""
 
 import json
+from os import environ
+from pathlib import Path
 import unittest
 
 from playwright.sync_api import sync_playwright
@@ -12,7 +14,7 @@ class ChatMobileCase(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         (WORK / "chat-mobile").mkdir(parents=True, exist_ok=True)
-        cls.site = StaticSite(ROOT / "site")
+        cls.site = StaticSite(Path(environ.get("AIPM_TEST_BUILT_SITE", ROOT / "site")))
         cls.playwright = sync_playwright().start()
         cls.browser = cls.playwright.chromium.launch()
 
@@ -164,3 +166,36 @@ class ChatMobileCase(unittest.TestCase):
         self.assertTrue(self.panel.locator(".aipm-chat__welcome").is_visible())
         self.assertTrue(self.panel.locator(".aipm-chat__disclaimer").is_visible())
         self.assertEqual(self.panel.get_by_role("group", name="推荐问题").get_by_role("button").count(), 3)
+
+    def test_model_and_search_controls(self):
+        model = self.panel.locator(".aipm-chat__model select")
+        search = self.panel.get_by_role("combobox", name="联网搜索")
+        self.assertEqual(search.input_value(), "auto")
+        for value in ("always", "off", "auto"):
+            search.select_option(value)
+            self.assertEqual(self.page.evaluate("window.AipmAI.getSearch()"), value)
+        self.page.evaluate("window.AipmAI.setSearch('off')")
+        self.assertEqual(search.input_value(), "off")
+        for width, height in ((320, 844), (667, 375), (1024, 768), (1280, 800)):
+            with self.subTest(width=width, height=height):
+                self.page.set_viewport_size({"width": width, "height": height})
+                self.page.wait_for_function("""() => {
+                    const widget = document.querySelector('#aipm-chat');
+                    return widget.clientWidth > 0 && widget.getBoundingClientRect().right <= innerWidth + 1;
+                }""")
+                self.settled()
+                self.assertTrue(model.is_visible())
+                self.assertTrue(search.is_visible())
+                self.assertGreaterEqual(model.bounding_box()["width"], 48)
+                self.assertLessEqual(model.bounding_box()["x"] + model.bounding_box()["width"],
+                                     search.bounding_box()["x"] + 1)
+                self.assertTrue(self.panel.evaluate("""panel => {
+                    const card = panel.querySelector('.aipm-chat__composer');
+                    const bounds = panel.getBoundingClientRect();
+                    return card.scrollWidth <= card.clientWidth + 1 &&
+                      [...card.querySelectorAll('select,button,textarea')].every(control => {
+                        const box = control.getBoundingClientRect();
+                        return box.top >= bounds.top && box.bottom <= bounds.bottom + 1 &&
+                          box.left >= bounds.left && box.right <= bounds.right + 1;
+                      });
+                }"""))

@@ -8,6 +8,7 @@ import os
 from pathlib import Path
 import re
 import socket
+import sqlite3
 import subprocess
 import tempfile
 import threading
@@ -15,7 +16,7 @@ import time
 import unittest
 import urllib.error
 import urllib.request
-from contextlib import ExitStack
+from contextlib import ExitStack, closing
 
 import check_agent_confirmation
 from playwright.sync_api import sync_playwright
@@ -33,11 +34,6 @@ from harness import (
     assert_no_page_errors,
     build_site,
 )
-
-
-PINNED_SERVICE_COMMIT = subprocess.check_output(
-    ["git", "rev-parse", "HEAD:annotation-server"], cwd=ROOT, text=True,
-).strip()
 
 
 class ForwardingAnnotationApi(http.server.BaseHTTPRequestHandler):
@@ -169,8 +165,6 @@ class RealAnnotationStack:
     def initialize(self, startup):
         self.model = RealModel()
         startup.callback(self.model.close)
-        self.vendor = RealModel()
-        startup.callback(self.vendor.close)
         self.runtime = WORK / "real-agent-protocol"
         self.runtime.mkdir(parents=True, exist_ok=True)
         evidence_env = os.environ.get("AIPM_PROTOCOL_EVIDENCE")
@@ -212,14 +206,16 @@ class RealAnnotationStack:
             TMPDIR=str(self.runtime),
             HIGHLIGHT_JUDGE_PRIMARY="llm",
             HIGHLIGHT_JUDGE_FALLBACK="none",
-            ANTHROPIC_API_KEY=self.vendor.api_key,
-            ANTHROPIC_BASE_URL=self.vendor.base,
-            HIGHLIGHT_MODEL=self.vendor.name,
+            ANTHROPIC_API_KEY=self.model.api_key,
+            ANTHROPIC_BASE_URL=self.model.upstream.geturl(),
+            MODEL=self.model.name,
+            SUMMARY_MODEL=self.model.name,
+            HIGHLIGHT_MODEL=self.model.name,
             HIGHLIGHT_LLM_MODE="json",
         )
         self.service = subprocess.Popen(
-            ["node", "--import", "tsx", "src/server.ts"],
-            cwd=ROOT / "annotation-server",
+            ["node", str(ROOT / "aipm-server" / "main.ts")],
+            cwd=self.runtime,
             env=env,
             stdout=self.service_log,
             stderr=subprocess.STDOUT,
@@ -315,21 +311,26 @@ class RealAnnotationStack:
             if event["path"] in {"/api/annotation-permits", "/api/reply-permits"}:
                 event_view["permitIssued"] = bool(response.get("permit"))
             events.append(event_view)
+        database = self.data / "platform" / "platform.sqlite"
+        with closing(sqlite3.connect(database.as_uri() + "?mode=ro", uri=True)) as connection:
+            connection.row_factory = sqlite3.Row
+            calls = [dict(row) for row in connection.execute(
+                "SELECT * FROM calls WHERE feature='highlight' AND cached=0 ORDER BY rowid")]
         evidence = {
             "mainCommit": subprocess.run(
                 ["git", "rev-parse", "HEAD"], cwd=ROOT, check=True,
                 capture_output=True, text=True,
             ).stdout.strip(),
             "annotationServiceCommit": subprocess.run(
-                ["git", "rev-parse", "HEAD"], cwd=ROOT / "annotation-server", check=True,
+                ["git", "rev-parse", "HEAD"], cwd=ROOT / "aipm-server", check=True,
                 capture_output=True, text=True,
             ).stdout.strip(),
             "modelBoundary": {
                 "agent": self.model.name,
-                "annotationJudge": self.vendor.name,
+                "annotationJudge": self.model.name,
                 "realComponents": ["AgentServer", "Anthropic SDK", "annotation service", "annotation tools"],
             },
-            "annotationJudgeVendorRequests": self.vendor.snapshot(),
+            "annotationJudgeCalls": calls,
             "events": events,
             "persisted": self.persisted_view(state),
             "persistedByTest": self.persisted_snapshots,
@@ -345,14 +346,17 @@ class RealAnnotationStack:
 class RealServiceConfirmationAcceptance(check_agent_confirmation.AgentConfirmationAcceptance):
     @classmethod
     def setUpClass(cls):
-        cls.stack = RealAnnotationStack()
-        cls.addClassCleanup(cls.stack.close)
+        pinned = subprocess.check_output(
+            ["git", "rev-parse", "HEAD:aipm-server"], cwd=ROOT, text=True,
+        ).strip()
         actual = subprocess.run(
-            ["git", "rev-parse", "HEAD"], cwd=ROOT / "annotation-server",
+            ["git", "rev-parse", "HEAD"], cwd=ROOT / "aipm-server",
             check=True, capture_output=True, text=True,
         ).stdout.strip()
-        if actual != PINNED_SERVICE_COMMIT:
-            raise AssertionError(f"annotation service commit {actual} != {PINNED_SERVICE_COMMIT}")
+        if actual != pinned:
+            raise AssertionError(f"aipm-server commit {actual} != {pinned}")
+        cls.stack = RealAnnotationStack()
+        cls.addClassCleanup(cls.stack.close)
 
     def setUp(self):
         self.stack.api.reset()

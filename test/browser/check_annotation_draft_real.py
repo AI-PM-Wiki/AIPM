@@ -93,8 +93,8 @@ class RealDraftCase(unittest.TestCase):
         cls.service_origin = f"http://127.0.0.1:{cls.proxy.service_port}"
         cls.env["PORT"] = str(cls.proxy.service_port)
         cls.log = (cls.runtime / "service.log").open("a")
-        cls.service = subprocess.Popen(["node", "--import", "tsx", "src/server.ts"],
-                                       cwd=ROOT / "annotation-server", env=cls.env,
+        cls.service = subprocess.Popen(["node", str(ROOT / "aipm-server" / "main.ts")],
+                                       cwd=cls.runtime, env=cls.env,
                                        stdout=cls.log, stderr=subprocess.STDOUT)
         for _ in range(150):
             if cls.service.poll() is not None:

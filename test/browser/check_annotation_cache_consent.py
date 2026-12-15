@@ -1,6 +1,6 @@
 """同源旧 SW 缓存升级后的手写公开批注确认与关键资源故障。
 
-运行时批注服务子模块使用主仓库记录的提交。
+运行时统一后端子模块使用主仓库记录的提交。
 """
 import base64
 import hashlib
@@ -24,7 +24,6 @@ from service_ports import configured_port
 
 OLD_REF = "b53084cdb700f513a4767065251036254f370105"
 BASE_REF = "2e44ae006abf906fa455bd94ddfbd5f99dcfe0d8"
-SERVICE_REF = subprocess.check_output(["git", "rev-parse", "HEAD:annotation-server"], cwd=ROOT, text=True).strip()
 LEGACY_ANNO_ORIGIN = "http://127.0.0.1:" + os.environ.get("AIPM_TEST_LEGACY_ANNOTATION_PORT", "8788")
 PAGE = "/ai/rag/"
 
@@ -69,9 +68,11 @@ class AnnotationCacheConsent(unittest.TestCase):
         if missing:
             raise RuntimeError("authorized GitHub OAuth configuration missing: " + ", ".join(missing))
         cls.github_id = os.environ["AIPM_REAL_GITHUB_ID"]
+        pinned = subprocess.check_output(["git", "rev-parse", "HEAD:aipm-server"], cwd=ROOT, text=True).strip()
         service_ref = subprocess.check_output(
-            ["git", "rev-parse", "HEAD"], cwd=ROOT / "annotation-server", text=True).strip()
-        assert service_ref == SERVICE_REF, f"annotation service revision: {service_ref}"
+            ["git", "rev-parse", "HEAD"], cwd=ROOT / "aipm-server", text=True).strip()
+        if service_ref != pinned:
+            raise AssertionError(f"aipm-server commit {service_ref} != {pinned}")
         evidence = WORK / "annotation-cache-consent"
         evidence.mkdir(parents=True, exist_ok=True)
         cls.work = Path(tempfile.mkdtemp(prefix="run-", dir=evidence))
@@ -107,7 +108,7 @@ class AnnotationCacheConsent(unittest.TestCase):
                    SEARCH_INDEX_URL=cls.base + "/search/search_index.json", TMPDIR=str(cls.work))
         cls.service_log = (cls.work / "service.log").open("w")
         cls.addClassCleanup(cls.service_log.close)
-        cls.service = subprocess.Popen(["node", "dist/server.js"], cwd=ROOT / "annotation-server",
+        cls.service = subprocess.Popen(["node", str(ROOT / "aipm-server" / "main.ts")], cwd=cls.work,
                                        env=env, stdout=cls.service_log, stderr=subprocess.STDOUT)
         cls.addClassCleanup(cls.service.wait, timeout=15)
         cls.addClassCleanup(cls.service.terminate)
@@ -123,6 +124,12 @@ class AnnotationCacheConsent(unittest.TestCase):
             raise AssertionError("annotation service unavailable")
         cls.pw = sync_playwright().start()
         cls.addClassCleanup(cls.pw.stop)
+
+    def browser_context(self, browser):
+        context = browser.new_context()
+        config = json.dumps({"annotation": self.backend})
+        context.add_init_script(f"if (location.origin === {json.dumps(self.base)}) window.__aipmLocalApi = {config};")
+        return context
 
     def snapshot(self, page, entries, stage):
         browser = page.evaluate("""async () => {
@@ -200,7 +207,7 @@ class AnnotationCacheConsent(unittest.TestCase):
             for label, target, fail_auth in (("baseline", self.baseline, False),
                                              ("failure", self.candidate, True),
                                              ("candidate", self.candidate, False)):
-                context = browser.new_context()
+                context = self.browser_context(browser)
                 context.route("**/*", lambda route: route.continue_() if
                               urlsplit(route.request.url).hostname in {"127.0.0.1", "github.com", "api.github.com"} else route.abort())
                 context.route(LEGACY_ANNO_ORIGIN + "/**", lambda route:
@@ -308,7 +315,7 @@ class AnnotationCacheConsent(unittest.TestCase):
         old_panel = (self.old / "_static/js/annotation.js").read_bytes()
         try:
             for label, target in (("frozen", self.frozen), ("protected", self.candidate)):
-                context = browser.new_context()
+                context = self.browser_context(browser)
                 context.route("**/*", lambda route: route.continue_() if
                               urlsplit(route.request.url).hostname in {"127.0.0.1", "github.com", "api.github.com"} else route.abort())
                 context.route(LEGACY_ANNO_ORIGIN + "/**", lambda route:
@@ -404,7 +411,7 @@ class AnnotationCacheConsent(unittest.TestCase):
         payload = b"export const unexpected = true;\n"
         try:
             for name in modules:
-                context = browser.new_context()
+                context = self.browser_context(browser)
                 context.route("**/*", lambda route: route.continue_() if
                               urlsplit(route.request.url).hostname in {"127.0.0.1", "github.com", "api.github.com"} else route.abort())
                 path = "/_static/js/" + name
@@ -459,7 +466,7 @@ class AnnotationCacheConsent(unittest.TestCase):
                 self.assertFalse(record["annotationPosts"])
                 context.close()
             self.site.faults = {}
-            context = browser.new_context()
+            context = self.browser_context(browser)
             context.route("**/*", lambda route: route.continue_() if
                           urlsplit(route.request.url).hostname in {"127.0.0.1", "github.com", "api.github.com"} else route.abort())
             page = context.new_page()
@@ -485,7 +492,7 @@ class AnnotationCacheConsent(unittest.TestCase):
             for name in paths:
                 for label, payload in (("missing", None),
                                        ("mixed", (self.old / "_static/js" / name).read_bytes())):
-                    context = browser.new_context()
+                    context = self.browser_context(browser)
                     context.route("**/*", lambda route: route.continue_() if
                                   urlsplit(route.request.url).hostname in {"127.0.0.1", "github.com", "api.github.com"} else route.abort())
                     context.route(LEGACY_ANNO_ORIGIN + "/**", lambda route:
@@ -540,7 +547,7 @@ class AnnotationCacheConsent(unittest.TestCase):
                    "annotation-confirm-view.js")
         try:
             for name in modules:
-                context = browser.new_context()
+                context = self.browser_context(browser)
                 context.route("**/*", lambda route: route.continue_() if
                               urlsplit(route.request.url).hostname in {"127.0.0.1", "github.com", "api.github.com"} else route.abort())
                 path = "/_static/js/" + name

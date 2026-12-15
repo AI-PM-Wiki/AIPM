@@ -57,8 +57,8 @@ class SmartAnnotationCase(unittest.TestCase):
         self.page.get_by_role("button", name="关闭站点设置", exact=True).click()
         self.page.get_by_role("dialog", name="站点设置", exact=True).wait_for(state="hidden")
 
-    def test_saved_smart_annotations_require_current_visit_activation(self):
-        """Replay a ds-flash record captured from the real service on 2026-10-22."""
+    def test_full_block_legacy_output_is_hidden_but_reader_edits_survive(self):
+        """Check the migration against a saved full-block record from the service."""
         record = json.loads((Path(__file__).parent / "data/smart-annotation-record.json").read_text())
         self.page.evaluate("""() => {
             const range = document.createRange();
@@ -87,8 +87,8 @@ class SmartAnnotationCase(unittest.TestCase):
             self.page.get_by_role("button", name="智能批注", exact=True).click()
         self.assertEqual(first_request.value.status, 503)
         first_request.value.body()
-        expect(marks).to_have_count(1)
-        expect(cards).to_have_count(1)
+        expect(marks).to_have_count(0)
+        expect(cards).to_have_count(0)
 
         self.load(record["page"])
         expect(marks).to_have_count(0)
@@ -99,7 +99,7 @@ class SmartAnnotationCase(unittest.TestCase):
             self.page.get_by_role("button", name="智能批注", exact=True).click()
         self.assertEqual(second_request.value.status, 503)
         second_request.value.body()
-        expect(marks).to_have_count(1)
+        expect(marks).to_have_count(0)
 
         self.page.evaluate("window.smartAnnotationDocument = document")
         self.page.locator('.md-sidebar--primary a[href$="/product-manager/02/02/"]').click()
@@ -117,8 +117,8 @@ class SmartAnnotationCase(unittest.TestCase):
 
         self.open_settings().get_by_text("开启", exact=True).click()
         self.close_settings()
-        expect(marks).to_have_count(1)
-        expect(cards).to_have_count(1)
+        expect(marks).to_have_count(0)
+        expect(cards).to_have_count(0)
         self.open_settings().get_by_text("关闭", exact=True).click()
         self.close_settings()
         expect(marks).to_have_count(0)
@@ -131,6 +131,37 @@ class SmartAnnotationCase(unittest.TestCase):
         expect(manual_marks).not_to_have_count(0)
         self.assertEqual(self.page.evaluate(
             "page => window.__aipmAnnoStore.localList(page)", record["page"]), [manual, record])
+        self.page.evaluate("""record => window.__aipmAnnoStore.localUpdate(
+            record.page, record.id, { body: '这是一段定义，后文逐项解释了关键词。' })""", record)
+        self.load(record["page"])
+        expect(marks).to_have_count(1)
+        self.page.get_by_role("button", name="打开批注面板", exact=True).click()
+        expect(cards).to_contain_text("后文逐项解释了关键词")
+        self.page.evaluate("() => window.__aipmAnnoStore.replaceSmart(location.pathname, [])")
+        self.load(record["page"])
+        expect(marks).to_have_count(1)
+        expect(manual_marks).not_to_have_count(0)
+
+    def test_highlight_settings_across_screen_sizes(self):
+        self.page.get_by_role("button", name="打开批注面板").click()
+        button = self.page.get_by_role("button", name="智能高亮设置")
+        settings = self.page.locator("#aipm-highlight-settings")
+        button.click()
+        expect(settings).to_be_visible()
+        density = settings.get_by_role("combobox", name="高亮密度")
+        expect(density).to_have_value("sparse")
+        for width, value in [(320, "balanced"), (390, "sparse"), (760, "detailed"), (1380, "balanced")]:
+            with self.subTest(width=width):
+                self.page.set_viewport_size({"width": width, "height": 900})
+                density.select_option(value)
+                expect(settings.get_by_role("combobox", name="智能高亮模型")).to_be_visible()
+                self.assertEqual(self.page.evaluate("window.AipmAI.request('highlight').density"), value)
+                self.assertTrue(settings.evaluate("""el => [el, el.parentNode.querySelector('.aipm-anno__filters')]
+                  .every(node => node.scrollWidth <= node.clientWidth + 1)"""))
+        density.press("Escape")
+        expect(settings).to_be_hidden()
+        expect(button).to_be_focused()
+        self.assertEqual(self.requests(), [])
 
     def test_manual_action_applies_to_current_page_only(self):
         self.assertEqual(self.requests(), [])
@@ -143,6 +174,7 @@ class SmartAnnotationCase(unittest.TestCase):
         self.page.locator('.aipm-anno__smartbar[data-kind="warn"]').wait_for()
         self.assertEqual(len(self.requests()), 1)
         self.assertEqual(self.requests()[0]["body"]["page"], "/product-manager/02/01/")
+        self.assertEqual(self.requests()[0]["body"]["density"], "sparse")
         self.assertFalse(self.requests()[0]["body"]["refresh"])
         self.page.locator('.md-sidebar--primary a[href$="/product-manager/02/02/"]').click()
         self.page.wait_for_url("**/product-manager/02/02/")
