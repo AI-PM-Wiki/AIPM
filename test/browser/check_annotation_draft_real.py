@@ -15,11 +15,8 @@ import urllib.error
 
 from playwright.sync_api import sync_playwright
 
-from harness import ROOT, WORK, ANNO_PORT, ANNO_ORIGIN, AGENT_ORIGIN, StaticSite, AgentServer, build_site, configured_port
+from harness import ROOT, WORK, StaticSite, AgentServer, build_site, configured_port, requested_port, free_port
 from model_provider import RealModel
-
-SERVICE_PORT = configured_port("AIPM_TEST_DRAFT_SERVICE_PORT")
-SERVICE_ORIGIN = f"http://127.0.0.1:{SERVICE_PORT}"
 
 
 class ResponseDropProxy(http.server.BaseHTTPRequestHandler):
@@ -32,9 +29,9 @@ class ResponseDropProxy(http.server.BaseHTTPRequestHandler):
 
     def forward(self):
         payload = self.rfile.read(int(self.headers.get("Content-Length", "0")))
-        upstream = http.client.HTTPConnection("127.0.0.1", SERVICE_PORT, timeout=20)
+        upstream = http.client.HTTPConnection("127.0.0.1", self.server.service_port, timeout=20)
         headers = dict(self.headers)
-        headers["Host"] = f"127.0.0.1:{SERVICE_PORT}"
+        headers["Host"] = f"127.0.0.1:{self.server.service_port}"
         upstream.request(self.command, self.path, body=payload, headers=headers)
         response = upstream.getresponse()
         body = response.read()
@@ -68,22 +65,33 @@ class RealDraftCase(unittest.TestCase):
     def setUpClass(cls):
         cls.runtime = WORK / "real-draft"
         cls.runtime.mkdir(parents=True, exist_ok=True)
-        cls.data = tempfile.mkdtemp(dir=cls.runtime)
         cls.site = StaticSite(build_site(cls.runtime / "site"))
-        cls.proxy = http.server.ThreadingHTTPServer(("127.0.0.1", ANNO_PORT), ResponseDropProxy)
+        cls.addClassCleanup(cls.site.close)
+        port = requested_port("AIPM_TEST_ANNOTATION_PORT")
+        cls.proxy = http.server.ThreadingHTTPServer(("127.0.0.1", port), ResponseDropProxy)
+        cls.addClassCleanup(cls.proxy.server_close)
+        cls.annotation = f"http://127.0.0.1:{cls.proxy.server_port}"
         cls.proxy_thread = threading.Thread(target=cls.proxy.serve_forever)
         cls.proxy_thread.start()
-        cls.env = dict(os.environ, HOST="127.0.0.1", PORT=str(SERVICE_PORT), DEV_AUTH_BYPASS="true",
-                       DEV_AUTH_LOGIN="draft-review", DATA_DIR=cls.data,
+        cls.addClassCleanup(cls.proxy_thread.join)
+        cls.addClassCleanup(cls.proxy.shutdown)
+        cls.service = None
+        cls.log = None
+        cls.env = dict(os.environ, HOST="127.0.0.1", DEV_AUTH_BYPASS="true", DEV_AUTH_LOGIN="draft-review",
                        SITE_BASE=cls.site.base, ALLOWED_ORIGINS=cls.site.base,
                        RETURN_ORIGINS=cls.site.base,
                        SEARCH_INDEX_URL=cls.site.base + "/search/search_index.json",
                        TMPDIR=str(cls.runtime))
-        cls.start_service()
         cls.playwright = sync_playwright().start()
+        cls.addClassCleanup(cls.playwright.stop)
+        cls.engine = cls.playwright.chromium.launch()
+        cls.addClassCleanup(cls.engine.close)
 
     @classmethod
     def start_service(cls):
+        cls.proxy.service_port = configured_port("AIPM_TEST_DRAFT_SERVICE_PORT")
+        cls.service_origin = f"http://127.0.0.1:{cls.proxy.service_port}"
+        cls.env["PORT"] = str(cls.proxy.service_port)
         cls.log = (cls.runtime / "service.log").open("a")
         cls.service = subprocess.Popen(["node", "--import", "tsx", "src/server.ts"],
                                        cwd=ROOT / "annotation-server", env=cls.env,
@@ -92,7 +100,7 @@ class RealDraftCase(unittest.TestCase):
             if cls.service.poll() is not None:
                 raise AssertionError((cls.runtime / "service.log").read_text())
             try:
-                with urllib.request.urlopen(SERVICE_ORIGIN + "/healthz", timeout=1):
+                with urllib.request.urlopen(cls.service_origin + "/healthz", timeout=1):
                     return
             except (urllib.error.URLError, TimeoutError):
                 time.sleep(0.1)
@@ -100,48 +108,59 @@ class RealDraftCase(unittest.TestCase):
 
     @classmethod
     def stop_service(cls):
-        cls.service.terminate()
-        cls.service.wait(timeout=15)
-        cls.log.close()
+        if cls.service is not None:
+            cls.service.terminate()
+            cls.service.wait(timeout=15)
+            cls.service = None
+        if cls.log is not None:
+            cls.log.close()
+            cls.log = None
 
-    @classmethod
-    def tearDownClass(cls):
-        cls.playwright.stop()
-        cls.stop_service()
-        cls.proxy.shutdown()
-        cls.proxy.server_close()
-        cls.proxy_thread.join()
-        cls.site.close()
-
-    def new_context(self, browser):
-        context = browser.new_context()
-        context.add_init_script("window.__aipmLocalApi = " + json.dumps({"agent": AGENT_ORIGIN, "annotation": ANNO_ORIGIN}))
+    def new_context(self, *, with_agent=False, session=None):
+        if with_agent:
+            model = RealModel()
+            self.addCleanup(model.close)
+            agent = AgentServer(self.site, model)
+            self.addCleanup(agent.close)
+            origin = agent.base
+        else:
+            origin = f"http://127.0.0.1:{free_port()}"
+        storage = None
+        if session:
+            storage = {"cookies": [], "origins": [{"origin": self.site.base, "localStorage": [
+                {"name": "aipm-anno-auth", "value": json.dumps(session)}
+            ]}]}
+        context = self.engine.new_context(storage_state=storage)
+        context.add_init_script("window.__aipmLocalApi = " + json.dumps({"agent": origin, "annotation": self.annotation}))
         return context
 
     def setUp(self):
         ResponseDropProxy.lookups.clear()
-        self.stop_service()
         self.__class__.data = tempfile.mkdtemp(dir=self.runtime)
         self.env["DATA_DIR"] = self.data
+        self.addCleanup(self.stop_service)
         self.start_service()
 
-    def open_editor(self, page, session, body, visibility="public"):
-        page.goto(self.site.base + "/ai/rag/", wait_until="load")
-        if session:
-            page.evaluate("auth => localStorage.setItem('aipm-anno-auth', JSON.stringify(auth))", session)
-            page.reload(wait_until="load")
+    def open_editor(self, page, session, body):
+        with page.expect_response(self.annotation + "/api/auth/me") as me, \
+                page.expect_response("**/api/annotations?*scope=mine") as mine:
+            page.goto(self.site.base + "/ai/rag/", wait_until="domcontentloaded")
+        self.assertEqual(me.value.status, 200)
+        self.assertEqual(me.value.json()["user"]["githubId"], session["user"]["githubId"])
+        self.assertEqual(mine.value.status, 200)
+        self.assertIsInstance(mine.value.json()["annotations"], list)
+        page.wait_for_function("window.__aipmIntegrityReady && window.__aipmAnnoAuth.isLoggedIn()")
         page.locator(".aipm-anno-entry").click()
+        page.wait_for_function("document.querySelector('#aipm-annotations').getAnimations().length === 0")
         page.locator(".aipm-anno__title").click()
         page.locator(".aipm-anno__newbtn").click()
         page.locator(".aipm-anno__input--comment").fill(body)
         page.locator(".aipm-anno__visbtn").click()
-        page.locator(f"button[data-vis={visibility}]").click()
+        page.locator("button[data-vis=public]").click()
+        self.assertEqual(page.locator(".aipm-anno__visbtn").get_attribute("aria-label"), "可见范围：公开")
+        self.assertEqual(page.locator(".aipm-anno__input--comment").input_value(), body)
 
     def request_proposal(self, page, proposal):
-        model = RealModel()
-        self.addCleanup(model.close)
-        agent = AgentServer(self.site, model)
-        self.addCleanup(agent.close)
         page.locator(".aipm-chat__fab").click()
         page.locator(".aipm-chat__input").fill(
             "请调用 propose_annotation，使用以下参数：" + json.dumps(proposal, ensure_ascii=False))
@@ -152,21 +171,16 @@ class RealDraftCase(unittest.TestCase):
     def test_unknown_draft_keeps_scope_and_retries_original_write(self):
         ResponseDropProxy.drop_next = True
         ResponseDropProxy.writes.clear()
-        request = urllib.request.Request(SERVICE_ORIGIN + "/api/auth/dev",
+        request = urllib.request.Request(self.service_origin + "/api/auth/dev",
                                          data=b"{}", headers={"Content-Type": "application/json"})
         with urllib.request.urlopen(request) as response:
             session = json.load(response)
         before_count = len(json.loads((Path(self.data) / "store.json").read_text())["annotations"])
-        browser = self.playwright.chromium.launch()
-        context = self.new_context(browser)
+        context = self.new_context(session=session)
         page = context.new_page()
         try:
-            page.goto(self.site.base + "/ai/rag/", wait_until="load")
-            draft = {"requestId": "real-draft-unknown-2026-09-23", "page": "/ai/rag/",
-                     "color": "yellow", "style": "highlight", "body": "真实服务响应中断",
-                     "visibility": "public", "resumeKind": "create", "resumeId": None,
-                     "scope": "page", "selectors": None, "quote": ""}
-            self.open_editor(page, session, draft["body"])
+            body = "真实服务响应中断"
+            self.open_editor(page, session, body)
             with page.expect_event("requestfailed", predicate=lambda r: r.method == "POST" and r.url.endswith("/api/annotations")):
                 page.locator(".aipm-anno__save").click()
             page.wait_for_function("() => JSON.parse(localStorage.getItem('aipm-anno-manual-draft-v1') || '{}').resultUnknown === true")
@@ -189,35 +203,28 @@ class RealDraftCase(unittest.TestCase):
             self.assertEqual(ResponseDropProxy.lookups[-1]["body"]["operation"]["status"], "succeeded")
             state = json.loads((Path(self.data) / "store.json").read_text())
             self.assertEqual(len(state["annotations"]), before_count + 1)
-            self.assertEqual(sum(a["body"] == draft["body"] for a in state["annotations"]), 1)
+            self.assertEqual(sum(a["body"] == body for a in state["annotations"]), 1)
             self.stop_service()
             self.start_service()
-            with urllib.request.urlopen(SERVICE_ORIGIN + "/api/annotations?page=/ai/rag/&scope=public") as response:
+            with urllib.request.urlopen(self.service_origin + "/api/annotations?page=/ai/rag/&scope=public") as response:
                 annotations = json.load(response)["annotations"]
                 self.assertEqual(len(annotations), before_count + 1)
-                self.assertEqual(sum(a["body"] == draft["body"] for a in annotations), 1)
+                self.assertEqual(sum(a["body"] == body for a in annotations), 1)
         finally:
             context.close()
-            browser.close()
 
     def test_manual_retry_after_storage_failure_keeps_unknown_scope(self):
         ResponseDropProxy.drop_next = False
         ResponseDropProxy.writes.clear()
-        request = urllib.request.Request(SERVICE_ORIGIN + "/api/auth/dev",
+        request = urllib.request.Request(self.service_origin + "/api/auth/dev",
                                          data=b"{}", headers={"Content-Type": "application/json"})
         with urllib.request.urlopen(request) as response:
             session = json.load(response)
-        browser = self.playwright.chromium.launch()
-        context = self.new_context(browser)
+        context = self.new_context(session=session)
         page = context.new_page()
         obstruction = Path(self.data) / "store.json.tmp"
         try:
-            page.goto(self.site.base + "/ai/rag/", wait_until="load")
-            draft = {"requestId": "manual-retry-storage-failure", "page": "/ai/rag/",
-                     "color": "yellow", "style": "highlight", "body": "Manual retry durability review",
-                     "visibility": "public", "resumeKind": "create", "resumeId": None,
-                     "scope": "page", "selectors": None, "quote": ""}
-            self.open_editor(page, session, draft["body"])
+            self.open_editor(page, session, "Manual retry durability review")
             obstruction.mkdir()
             with page.expect_response(lambda response: response.url.endswith("/api/annotations") and response.request.method == "POST") as initial:
                 page.locator(".aipm-anno__save").click()
@@ -242,34 +249,24 @@ class RealDraftCase(unittest.TestCase):
             self.assertEqual(len(json.loads((Path(self.data) / "store.json").read_text())["annotations"]), 1)
             self.stop_service()
             self.start_service()
-            with urllib.request.urlopen(SERVICE_ORIGIN + "/api/annotations?page=/ai/rag/&scope=public") as response:
+            with urllib.request.urlopen(self.service_origin + "/api/annotations?page=/ai/rag/&scope=public") as response:
                 self.assertEqual(len(json.load(response)["annotations"]), 1)
         finally:
             if obstruction.is_dir():
                 obstruction.rmdir()
             context.close()
-            browser.close()
 
     def test_new_editor_submission_preserves_unknown_result(self):
         ResponseDropProxy.drop_next = False
         ResponseDropProxy.writes.clear()
-        request = urllib.request.Request(SERVICE_ORIGIN + "/api/auth/dev",
+        request = urllib.request.Request(self.service_origin + "/api/auth/dev",
                                          data=b"{}", headers={"Content-Type": "application/json"})
         with urllib.request.urlopen(request) as response:
             session = json.load(response)
-        browser = self.playwright.chromium.launch()
-        context = self.new_context(browser)
+        context = self.new_context(session=session)
         page = context.new_page()
         try:
-            page.goto(self.site.base + "/ai/rag/", wait_until="load")
-            page.evaluate("auth => localStorage.setItem(\"aipm-anno-auth\", JSON.stringify(auth))", session)
-            page.reload(wait_until="load")
-            page.locator(".aipm-anno-entry").click()
-            page.locator(".aipm-anno__title").click()
-            page.locator(".aipm-anno__newbtn").click()
-            page.locator(".aipm-anno__input--comment").fill("New editor interrupted response")
-            page.locator(".aipm-anno__visbtn").click()
-            page.locator("button[data-vis=public]").click()
+            self.open_editor(page, session, "New editor interrupted response")
             ResponseDropProxy.drop_next = True
             with page.expect_event("requestfailed", predicate=lambda req: req.url.endswith("/api/annotations") and req.method == "POST"):
                 page.locator(".aipm-anno__save").click()
@@ -292,33 +289,23 @@ class RealDraftCase(unittest.TestCase):
             self.assertEqual(sum(a["body"] == "New editor interrupted response" for a in state), 1)
             self.stop_service()
             self.start_service()
-            with urllib.request.urlopen(SERVICE_ORIGIN + "/api/annotations?page=/ai/rag/&scope=public") as response:
+            with urllib.request.urlopen(self.service_origin + "/api/annotations?page=/ai/rag/&scope=public") as response:
                 self.assertEqual(sum(a["body"] == "New editor interrupted response" for a in json.load(response)["annotations"]), 1)
         finally:
             context.close()
-            browser.close()
 
     def test_unknown_login_logout_and_refresh_reuse_original_request(self):
         ResponseDropProxy.writes.clear()
         ResponseDropProxy.drop_next = True
-        request = urllib.request.Request(SERVICE_ORIGIN + "/api/auth/dev", data=b"{}",
+        request = urllib.request.Request(self.service_origin + "/api/auth/dev", data=b"{}",
                                          headers={"Content-Type": "application/json"})
         with urllib.request.urlopen(request) as response:
             session = json.load(response)
-        browser = self.playwright.chromium.launch()
-        context = self.new_context(browser)
+        context = self.new_context(session=session)
         page = context.new_page()
         body = "Unknown login lifecycle"
         try:
-            page.goto(self.site.base + "/ai/rag/", wait_until="load")
-            page.evaluate("auth => localStorage.setItem('aipm-anno-auth', JSON.stringify(auth))", session)
-            page.reload(wait_until="load")
-            page.locator(".aipm-anno-entry").click()
-            page.locator(".aipm-anno__title").click()
-            page.locator(".aipm-anno__newbtn").click()
-            page.locator(".aipm-anno__input--comment").fill(body)
-            page.locator(".aipm-anno__visbtn").click()
-            page.locator("button[data-vis=public]").click()
+            self.open_editor(page, session, body)
             with page.expect_event("requestfailed", predicate=lambda r: r.method == "POST" and r.url.endswith("/api/annotations")):
                 page.locator(".aipm-anno__save").click()
             page.wait_for_function("() => !document.querySelector('.aipm-anno__save').disabled")
@@ -352,30 +339,23 @@ class RealDraftCase(unittest.TestCase):
             self.assertEqual(ResponseDropProxy.lookups[-1]["path"], "/api/annotation-requests/" + before["requestId"])
             self.stop_service()
             self.start_service()
-            with urllib.request.urlopen(SERVICE_ORIGIN + "/api/annotations?page=/ai/rag/&scope=public") as response:
+            with urllib.request.urlopen(self.service_origin + "/api/annotations?page=/ai/rag/&scope=public") as response:
                 self.assertEqual(sum(a["body"] == body for a in json.load(response)["annotations"]), 1)
         finally:
             context.close()
-            browser.close()
 
     def test_definite_failure_local_save_consumes_matching_draft(self):
         ResponseDropProxy.writes.clear()
         ResponseDropProxy.drop_next = False
-        request = urllib.request.Request(SERVICE_ORIGIN + "/api/auth/dev", data=b"{}",
+        request = urllib.request.Request(self.service_origin + "/api/auth/dev", data=b"{}",
                                          headers={"Content-Type": "application/json"})
         with urllib.request.urlopen(request) as response:
             session = json.load(response)
-        browser = self.playwright.chromium.launch()
-        context = self.new_context(browser)
+        context = self.new_context(session=session)
         page = context.new_page()
         obstruction = Path(self.data) / "store.json.tmp"
         body = "Definite failure local choice"
-        draft = {"requestId": "draft-local-choice-20260923", "page": "/ai/rag/",
-                 "color": "yellow", "style": "highlight", "body": body,
-                 "visibility": "public", "resumeKind": "create", "resumeId": None,
-                 "scope": "page", "selectors": None, "quote": ""}
         try:
-            page.goto(self.site.base + "/ai/rag/", wait_until="load")
             self.open_editor(page, session, body)
             obstruction.mkdir()
             with page.expect_response(lambda r: r.request.method == "POST" and r.url.endswith("/api/annotations")) as failed:
@@ -393,35 +373,25 @@ class RealDraftCase(unittest.TestCase):
             self.assertEqual([write["status"] for write in ResponseDropProxy.writes], [503])
             self.stop_service()
             self.start_service()
-            with urllib.request.urlopen(SERVICE_ORIGIN + "/api/annotations?page=/ai/rag/&scope=public") as response:
+            with urllib.request.urlopen(self.service_origin + "/api/annotations?page=/ai/rag/&scope=public") as response:
                 self.assertEqual(sum(a["body"] == body for a in json.load(response)["annotations"]), 0)
         finally:
             if obstruction.is_dir():
                 obstruction.rmdir()
             context.close()
-            browser.close()
 
     def test_manual_success_does_not_schedule_another_write(self):
         ResponseDropProxy.writes.clear()
         ResponseDropProxy.drop_next = True
-        request = urllib.request.Request(SERVICE_ORIGIN + "/api/auth/dev", data=b"{}",
+        request = urllib.request.Request(self.service_origin + "/api/auth/dev", data=b"{}",
                                          headers={"Content-Type": "application/json"})
         with urllib.request.urlopen(request) as response:
             session = json.load(response)
-        browser = self.playwright.chromium.launch()
-        context = self.new_context(browser)
+        context = self.new_context(session=session)
         page = context.new_page()
         body = "Manual success exactly once"
         try:
-            page.goto(self.site.base + "/ai/rag/", wait_until="load")
-            page.evaluate("auth => localStorage.setItem('aipm-anno-auth', JSON.stringify(auth))", session)
-            page.reload(wait_until="load")
-            page.locator(".aipm-anno-entry").click()
-            page.locator(".aipm-anno__title").click()
-            page.locator(".aipm-anno__newbtn").click()
-            page.locator(".aipm-anno__input--comment").fill(body)
-            page.locator(".aipm-anno__visbtn").click()
-            page.locator("button[data-vis=public]").click()
+            self.open_editor(page, session, body)
             with page.expect_event("requestfailed", predicate=lambda r: r.method == "POST" and r.url.endswith("/api/annotations")):
                 page.locator(".aipm-anno__save").click()
             page.wait_for_function("() => !document.querySelector('.aipm-anno__save').disabled")
@@ -435,17 +405,15 @@ class RealDraftCase(unittest.TestCase):
             self.assertEqual(ResponseDropProxy.lookups[-1]["status"], 200)
             self.stop_service()
             self.start_service()
-            with urllib.request.urlopen(SERVICE_ORIGIN + "/api/annotations?page=/ai/rag/&scope=public") as response:
+            with urllib.request.urlopen(self.service_origin + "/api/annotations?page=/ai/rag/&scope=public") as response:
                 self.assertEqual(sum(a["body"] == body for a in json.load(response)["annotations"]), 1)
         finally:
             context.close()
-            browser.close()
 
     def test_local_save_preserves_unrelated_draft(self):
         ResponseDropProxy.writes.clear()
         ResponseDropProxy.drop_next = False
-        browser = self.playwright.chromium.launch()
-        context = self.new_context(browser)
+        context = self.new_context()
         page = context.new_page()
         other = {"requestId": "other-draft-20260923", "page": "/ai/rag/",
                  "body": "Keep the other draft", "visibility": "public", "resultUnknown": True,
@@ -463,13 +431,11 @@ class RealDraftCase(unittest.TestCase):
             self.assertEqual(len(ResponseDropProxy.writes), 0)
         finally:
             context.close()
-            browser.close()
 
     def test_unsent_proposal_with_request_id_remains_editable_after_login_failure(self):
         ResponseDropProxy.writes.clear()
         ResponseDropProxy.drop_next = False
-        browser = self.playwright.chromium.launch()
-        context = self.new_context(browser)
+        context = self.new_context(with_agent=True)
         page = context.new_page()
         proposal = {"id": "unsent-proposal", "requestId": "unsent-proposal-id",
                     "page": "/ai/rag/", "scope": "page", "quote": "", "body": "Unsent proposal",
@@ -500,17 +466,15 @@ class RealDraftCase(unittest.TestCase):
             self.assertEqual(ResponseDropProxy.writes, [])
         finally:
             context.close()
-            browser.close()
 
     def test_unknown_proposal_login_failure_retains_original_request(self):
         ResponseDropProxy.writes.clear()
         ResponseDropProxy.drop_next = True
-        request = urllib.request.Request(SERVICE_ORIGIN + "/api/auth/dev", data=b"{}",
+        request = urllib.request.Request(self.service_origin + "/api/auth/dev", data=b"{}",
                                          headers={"Content-Type": "application/json"})
         with urllib.request.urlopen(request) as response:
             session = json.load(response)
-        browser = self.playwright.chromium.launch()
-        context = self.new_context(browser)
+        context = self.new_context(with_agent=True)
         page = context.new_page()
         body = "Proposal unknown login lifecycle"
         proposal = {"id": "unknown-proposal", "page": "/ai/rag/", "scope": "page",
@@ -564,21 +528,19 @@ class RealDraftCase(unittest.TestCase):
             self.assertEqual(ResponseDropProxy.writes[0]["request"]["target"], {"scope": "page", "selectors": []})
             self.stop_service()
             self.start_service()
-            with urllib.request.urlopen(SERVICE_ORIGIN + "/api/annotations?page=/ai/rag/&scope=public") as response:
+            with urllib.request.urlopen(self.service_origin + "/api/annotations?page=/ai/rag/&scope=public") as response:
                 self.assertEqual(sum(a["body"] == body for a in json.load(response)["annotations"]), 1)
         finally:
             context.close()
-            browser.close()
 
     def test_unknown_proposal_retry_login_failure_keeps_text_selection(self):
         ResponseDropProxy.writes.clear()
         ResponseDropProxy.drop_next = True
-        request = urllib.request.Request(SERVICE_ORIGIN + "/api/auth/dev", data=b"{}",
+        request = urllib.request.Request(self.service_origin + "/api/auth/dev", data=b"{}",
                                          headers={"Content-Type": "application/json"})
         with urllib.request.urlopen(request) as response:
             session = json.load(response)
-        browser = self.playwright.chromium.launch()
-        context = self.new_context(browser)
+        context = self.new_context(with_agent=True)
         page = context.new_page()
         quote = "检索增强生成"
         body = "Proposal anchored text after login"
@@ -624,8 +586,7 @@ class RealDraftCase(unittest.TestCase):
             self.assertEqual(ResponseDropProxy.writes[0]["request"], ResponseDropProxy.writes[1]["request"])
             self.stop_service()
             self.start_service()
-            with urllib.request.urlopen(SERVICE_ORIGIN + "/api/annotations?page=/ai/rag/&scope=public") as response:
+            with urllib.request.urlopen(self.service_origin + "/api/annotations?page=/ai/rag/&scope=public") as response:
                 self.assertEqual(sum(a["body"] == body for a in json.load(response)["annotations"]), 1)
         finally:
             context.close()
-            browser.close()

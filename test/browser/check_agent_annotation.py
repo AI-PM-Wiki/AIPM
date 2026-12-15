@@ -24,8 +24,6 @@ import unittest
 from playwright.sync_api import sync_playwright
 
 from harness import (
-    AGENT_ORIGIN,
-    ANNO_ORIGIN,
     WORK,
     AgentServer,
     AnnotationApi,
@@ -57,8 +55,10 @@ class _Stack:
         self.server = AgentServer(self.site, self.model, max_turns=3)
         self.api = AnnotationApi(self.site)
         self.pw = sync_playwright().start()
+        self.engine = self.pw.chromium.launch()
 
     def close(self) -> None:
+        self.engine.close()
         self.server.close()
         self.model.close()
         self.api.close()
@@ -93,21 +93,19 @@ class AgentAnnotationCase(unittest.TestCase):
         self.model = self.stack.model
         self.api.reset()
         self.browser = Browser(
-            self.stack.pw,
+            self.stack.engine,
             self.site.base,
             # 这个文件里批注服务是这条通路自己的一段:它上面的报错计入失败,
             # 不被当成第三方的记录挡下(见 harness.Browser)。
-            also_ours=(ANNO_ORIGIN,),
+            agent=self.stack.server.base, annotation=self.api.base, also_ours=(self.api.base,),
         )
+        self.addCleanup(self.browser.close)
         self.page = self.browser.page
         self.page.goto(self.site.base + PAGE, wait_until="load")
         self.login()
         self.wait_annos_loaded()
         # 开助手面板 —— 与真实用户点 FAB 是同一条路(输入条在面板里,不开就填不进去)
         self.open_chat()
-
-    def tearDown(self):
-        self.browser.close()
 
     # ---- 页面上这几件工具 ----
 
@@ -260,7 +258,7 @@ class AgentAnnotationCase(unittest.TestCase):
                     self.assertFalse(state["open"])
                 self.page.wait_for_selector(".aipm-anno-flash-layer", state="detached")
         assert_no_page_errors(self, self.browser,
-                              expected_load_failures=(ANNO_ORIGIN + "/api/highlight/suggest",))
+                              expected_load_failures=(self.api.base + "/api/highlight/suggest",))
 
     def send(self, text: str) -> dict:
         """发一句问话,等这一轮跑完,返回这一轮的请求体。"""
@@ -636,9 +634,10 @@ class IndexUnavailableBrowserTest(unittest.TestCase):
         api = AnnotationApi(site)
         browser = None
         pw = sync_playwright().start()
+        engine = pw.chromium.launch()
         try:
             server = AgentServer(site, model, search_index_url=site.base + "/search/index-empty.json")
-            browser = Browser(pw, site.base, also_ours=(ANNO_ORIGIN,))
+            browser = Browser(engine, site.base, agent=server.base, annotation=api.base, also_ours=(api.base,))
             page = browser.page
             page.goto(site.base + PAGE, wait_until="load")
             page.click(".aipm-chat__fab")
@@ -654,11 +653,12 @@ class IndexUnavailableBrowserTest(unittest.TestCase):
             self.assertIn("文章索引暂不可用", bubble.inner_text())
             self.assertEqual(model.messages(), [])
             assert_no_page_errors(
-                self, browser, expected_load_failures=(AGENT_ORIGIN + "/api/chat",)
+                self, browser, expected_load_failures=(server.base + "/api/chat",)
             )
         finally:
             if browser is not None:
                 browser.close()
+            engine.close()
             if server is not None:
                 server.close()
             api.close()

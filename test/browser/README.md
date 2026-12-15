@@ -2,6 +2,61 @@
 
 用例使用真实构建产物、Chromium、Agent 服务和批注服务。模型请求经记录代理发送到明确授权的 HTTPS 端点，响应按原始字节转发。工具参数要求通过用户消息提交给模型，断言检查模型的实际行为。
 
+## 发布检查
+
+在已提交改动的独立工作树中使用 `--plan` 查看本次 PR 的文件、命中原因、用例名称、子模块及环境变量名称。仅查看清单时不会构建、调用模型或登录。目标为 `main` 时把命令中的 `dev` 改为 `main`。
+
+```bash
+git fetch origin
+uv run --frozen --group browser python scripts/release_check.py dev --plan
+uv run --frozen --group browser python scripts/release_check.py dev
+```
+
+站点构建需要 `mkdocs-material`。按清单初始化需要的服务，服务使用 Node.js 22 或更高版本。比较 `annotation.js` 需要 `annotation-server` 或仓库根目录安装的 TypeScript。批注界面与点赞用例还需要 `ego-browser`。准备全部依赖时执行以下命令。
+
+```bash
+git submodule update --init --recursive --jobs 3
+npm --prefix agent-server ci
+npm --prefix annotation-server ci
+uv sync --frozen --group browser
+uv run --frozen --group browser playwright install chromium
+```
+
+清单中有模型或 OAuth 配置且当前环境未提供时，使用以下命令加载本机授权文件。脚本只向各个浏览器模块传递它需要的测试凭据。
+
+```bash
+git fetch origin
+uv run --frozen --group browser --env-file ~/.config/ai-pm-wiki/test.env python scripts/release_check.py dev
+uv run --frozen --group browser --env-file ~/.config/ai-pm-wiki/test.env python scripts/release_check.py main
+```
+
+### 选择范围
+
+脚本从 `origin/dev` 或 `origin/main` 与当前提交的共同祖先计算完整差异。重命名同时检查原路径和新路径，多个改动取并集。站点改动保留空白、构建、字符、上游引用、导航和站内链接检查。只修改仓库说明时执行空白与上游引用检查，单元测试文件单独改动时执行相关单元测试。
+
+| PR 内容 | 浏览器检查 |
+| --- | --- |
+| 普通正文或插图 | 根据用例直接引用的页面、书籍、公式、导航等选择。普通正文无需浏览器 |
+| 批注卡片样式、署名、短引文 | 批注界面、点赞、手写草稿、智能批注及相关设置和搜索交互 |
+| 批注登录、存储、许可或服务 | 扩展到涉及的登录、缓存、Agent 确认和真实服务检查 |
+| 仅修改 `mkdocs.yml` 的 `nav` | 文章导航、站点切换、书籍导航、阅读设置、搜索和智能批注 |
+| 主题、共享构建、测试运行器或无法识别的路径 | 全部浏览器检查 |
+
+从 `scripts/release_scope.py` 维护对应关系。新增浏览器模块在登记依赖前每次都会执行。使用 `--plan --base <基准提交> --head <目标提交>` 可以用当前测试清单核对历史差异，两个参数仅限查看范围。GitHub Actions 的 Check Scripts 根据 `scripts/ci_scope.py` 选择 Python 单测、JavaScript 单测、TypeScript 编译和格式检查。手动触发时执行全部脚本检查。
+
+浏览器模块共用本次构建，需要写入资源的模块使用独立副本。历史版本单独构建。依赖特定回环网址的导航、公式和智能批注测试可与主站构建并行。macOS 默认最多并行三个模块，其他平台默认四个。其中真实模型模块最多两个，使用 ego-browser 的模块依次执行。指定固定服务端口时使用 `--jobs 1`。
+
+在主仓库 `meta/development/release-checks/` 中查看各项日志、浏览器报告与 `summary.json`。同一仓库的多个工作树可以共享通过记录。
+
+- `dev` 有浏览器模块失败并生成报告后，重新执行原命令时，提交、目标分支基准与检查范围完全相同即可复用已通过的模块。
+- `main` 只复用来自 `dev` 检查、属于当前提交或其祖先且文件树相同的结果。
+- 两种情况都要求运行环境和测试组一致，原始报告在 24 小时内有效，模块用例清单完全一致且逐项通过。`reused_from` 记录原始报告目录和时间。重复检查不延长有效期。缺失、跳过、失败或范围不符时重新执行。
+- `--fresh` 强制重新执行选中的检查，`--full` 选择全部浏览器用例，`--full --fresh` 同时禁用复用。
+
+`--group independent`、`--group model` 和 `--group oauth` 用于诊断，结果与全量检查分开保存。任一必需配置缺失、命令失败、模块缺少结果或有跳过项时，发布检查返回非零退出码。
+
+## 单独执行浏览器用例
+
 ```bash
 uv sync --group browser
 uv run playwright install chromium
@@ -59,7 +114,7 @@ TMPDIR="$PWD/meta/browser/summary-runtime" node --import ./agent-server/node_mod
 
 ## 端口与数据
 
-静态站点通过操作系统分配回环端口。Agent、批注记录代理与服务端口均可由环境变量指定，缺省使用操作系统分配的端口。绑定失败即终止，测试不停止已有服务。
+静态站点和批注代理在开始监听时由操作系统分配回环端口。Node 服务需要在启动前确定端口，macOS 在 20000–29999 之间选择可用端口，其他平台由操作系统分配。指定的服务端口被占用时立即终止，测试不停止已有服务。
 
 | 环境变量 | 用途 |
 | --- | --- |

@@ -35,7 +35,7 @@ from bs4 import BeautifulSoup
 
 from playwright.sync_api import sync_playwright
 
-from harness import WORK, ANNO_ORIGIN, AnnotationApi, Browser, StaticSite, REASON_FOREIGN_RESOURCE, assert_no_page_errors, build_site
+from harness import WORK, AnnotationApi, Browser, StaticSite, REASON_FOREIGN_RESOURCE, assert_no_page_errors, build_site
 
 #: 「旧」取的是把 chat-widget.js 改掉却没 +1 版本号的那个提交 —— 也就是原审查
 #: 意见里复现出来的那个状态(`chat-widget.js?v=31` 一直命中旧缓存)。
@@ -80,9 +80,11 @@ class CacheUpgradeTest(unittest.TestCase):
         cls.site = StaticSite(cls.old_dir)
         cls.api = AnnotationApi(cls.site)
         cls.pw = sync_playwright().start()
+        cls.engine = cls.pw.chromium.launch()
 
     @classmethod
     def tearDownClass(cls):
+        cls.engine.close()
         cls.api.close()
         cls.site.close()
         cls.pw.stop()
@@ -116,20 +118,23 @@ class CacheUpgradeTest(unittest.TestCase):
         self.assertNotEqual(old_asset, new_asset)
         self.assertTrue(parse_qs(urlsplit(new_asset).query).get("v"))
 
-        browser = Browser(self.pw, self.site.base)
+        browser = Browser(self.engine, self.site.base, annotation=self.api.base)
         try:
             browser.context.route(LEGACY_ANNO_ORIGIN + "/**", lambda route:
-                                  route.continue_(url=ANNO_ORIGIN + urlsplit(route.request.url).path +
+                                  route.continue_(url=self.api.base + urlsplit(route.request.url).path +
                                                   ("?" + urlsplit(route.request.url).query if urlsplit(route.request.url).query else "")))
             page = browser.page
-            page.goto(self.site.base + PAGE, wait_until="domcontentloaded")
-            page.wait_for_function("() => navigator.serviceWorker.controller !== null")
-            # 首次加载时页面还没被 SW 接管,它请求的那些资源不过 SW;再加载一次,
-            # 这一遍才走 SW 的 cache-first,旧脚本这才真正进了缓存。
-            # 这几处 reload 等的是文档与页面自己的入口,不等 `load`:旧构建的 MathJax
-            # 由 jsdelivr 提供,两份构建也都加载字体等外部资源,`load` 事件因此挂在
-            # 与本案无关的外部请求上。
-            page.reload(wait_until="domcontentloaded")
+            # 旧站两次加载都会请求智能批注，刷新前核验各自的响应。
+            for first_load in (True, False):
+                with page.expect_response(lambda response: response.request.method == "POST" and
+                                          urlsplit(response.url).path == "/api/highlight/suggest") as suggestion:
+                    if first_load:
+                        page.goto(self.site.base + PAGE, wait_until="domcontentloaded")
+                    else:
+                        page.reload(wait_until="domcontentloaded")
+                self.assertEqual(suggestion.value.status, 503)
+                suggestion.value.body()
+                page.wait_for_function("() => navigator.serviceWorker.controller !== null")
             stale = self.cached(page, f"chat-widget.js?v={old_version}")
             self.assertIsNotNone(stale, "旧脚本没有进缓存 —— 这条用例的前提不成立")
 
@@ -196,14 +201,16 @@ class ServiceWorkerUpdateFailureTest(unittest.TestCase):
             (cls.nosw_dir / entry.name).symlink_to(entry)
         cls.site = StaticSite(cls.site_dir)
         cls.pw = sync_playwright().start()
+        cls.engine = cls.pw.chromium.launch()
 
     @classmethod
     def tearDownClass(cls):
+        cls.engine.close()
         cls.site.close()
         cls.pw.stop()
 
     def test_a_failed_update_leaves_a_record_that_says_what_failed(self):
-        browser = Browser(self.pw, self.site.base)
+        browser = Browser(self.engine, self.site.base)
         try:
             # 本用例只验证站点的更新通道；隔离统计脚本及 recorder 的外部连接。
             browser.context.route("https://umami.nvc.ac/**", lambda route: route.abort())

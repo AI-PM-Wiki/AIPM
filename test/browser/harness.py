@@ -25,10 +25,12 @@ import re
 import shutil
 import socket
 import subprocess
+import sys
 import threading
 import time
 import unittest
 import urllib.request
+from contextlib import ExitStack
 from http import HTTPStatus
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
@@ -37,6 +39,7 @@ from bs4 import BeautifulSoup
 
 from model_provider import RealModel
 from annotation_service import RealAnnotationApi
+from service_ports import configured_port, requested_port
 
 ROOT = Path(__file__).resolve().parents[2]
 WORK = Path(os.environ.get("AIPM_TEST_WORK_DIR", ROOT / "meta" / "browser")).resolve()
@@ -50,23 +53,6 @@ def trace_http(event: str, **fields) -> None:
             stream.write(json.dumps({"event": event, "time": time.time(),
                                      "pid": os.getpid(), **fields}) + "\n")
 
-def configured_port(name: str) -> int:
-    value = os.environ.get(name)
-    if value is not None:
-        port = int(value)
-        if not 1 <= port <= 65535:
-            raise ValueError(f"invalid loopback port: {name}")
-        with socket.socket() as listener:
-            listener.bind(("127.0.0.1", port))
-            return listener.getsockname()[1]
-    with socket.socket() as listener:
-        listener.bind(("127.0.0.1", 0))
-        return listener.getsockname()[1]
-
-
-AGENT_PORT = configured_port("AIPM_TEST_AGENT_PORT")
-AGENT_ORIGIN = f"http://127.0.0.1:{AGENT_PORT}"
-
 
 def run(cmd: list[str], cwd: Path = ROOT, **kwargs) -> subprocess.CompletedProcess:
     """跑一条命令,非零退出就地抛出 —— 建站失败要立刻看见。"""
@@ -79,6 +65,17 @@ def build_site(out: Path, ref: str | None = None) -> Path:
     ref 为空时建当前工作区;给了 ref(提交号或分支)就先把那个提交的源码树取出来
     另建一份 —— 缓存升级那条用例要先造出「用户升级前已经缓存过的那一版」。
     """
+    # 发布检查提供本轮的新构建。每组保留独立副本，测试写入的资源只在组内可见。
+    if ref is None and os.environ.get("AIPM_TEST_BUILT_SITE"):
+        site = Path(os.environ["AIPM_TEST_BUILT_SITE"]).resolve()
+        if not (site / "index.html").is_file() or not (site / "search/search_index.json").is_file():
+            raise RuntimeError(f"Incomplete site build: {site}")
+        if out.resolve() == site or out.resolve() in site.parents or site in out.resolve().parents:
+            raise ValueError(f"Overlapping build directories: {site}, {out}")
+        if out.exists():
+            shutil.rmtree(out)
+        return shutil.copytree(site, out)
+
     config = ROOT / "mkdocs.yml"
     if ref is not None:
         src = WORK / f"src-{ref[:8]}"
@@ -93,7 +90,7 @@ def build_site(out: Path, ref: str | None = None) -> Path:
         config = src / "mkdocs.yml"
 
     shutil.rmtree(out, ignore_errors=True)
-    run(["uv", "run", "mkdocs", "build", "-q", "-f", str(config), "-d", str(out)])
+    run([sys.executable, "-m", "mkdocs", "build", "-q", "-f", str(config), "-d", str(out)])
     if not (out / "index.html").is_file():
         raise RuntimeError(f"建站没有产出 index.html:{out}")
     return out
@@ -170,9 +167,16 @@ class _Handler(http.server.SimpleHTTPRequestHandler):
 
     #: 客户端中途取消时,写阻塞在这个上限上就该放手 —— 不让一条用例把整个跑挂住。
     timeout = 20
+    protocol_version = "HTTP/1.1"
 
     def __init__(self, request, client_address, server):
         super().__init__(request, client_address, server, directory=str(server.root))
+
+    def parse_request(self):
+        # 同一连接可能跨越站点升级，每个请求单独选择根目录和响应内容。
+        self.directory = str(self.server.root)
+        self.local_document_bytes = None
+        return super().parse_request()
 
     def guess_type(self, path):
         override = getattr(self.server, "content_types", {})
@@ -212,7 +216,7 @@ class _Handler(http.server.SimpleHTTPRequestHandler):
     def end_headers(self):
         if getattr(self.server, "cors", False):
             self.send_header("Access-Control-Allow-Origin", "*")
-        self.send_header("Cache-Control", "no-store" if hasattr(self, "local_document_bytes") else CACHE_CONTROL)
+        self.send_header("Cache-Control", "no-store" if self.local_document_bytes is not None else CACHE_CONTROL)
         etag = self._etag()
         if etag is not None:
             self.send_header("ETag", etag)
@@ -220,7 +224,7 @@ class _Handler(http.server.SimpleHTTPRequestHandler):
 
     def _etag(self) -> str | None:
         """这个地址此刻那一份字节的校验符(路径上没有文件就不发)。"""
-        if hasattr(self, "local_document_bytes"):
+        if self.local_document_bytes is not None:
             return '"' + hashlib.sha1(self.local_document_bytes).hexdigest() + '"'
         target = Path(self.translate_path(self.path))
         if target.is_dir():
@@ -336,10 +340,11 @@ class _StaticServer(http.server.ThreadingHTTPServer):
         trace_http("accept", port=self.server_address[1], client=address)
         return request, address
 
-    def shutdown_request(self, request):
-        trace_http("connection_close", port=self.server_address[1],
-                   client=request.getpeername())
-        super().shutdown_request(request)
+    def process_request_thread(self, request, client_address):
+        try:
+            super().process_request_thread(request, client_address)
+        finally:
+            trace_http("connection_close", port=self.server_address[1], client=client_address)
 
     def handle_error(self, request, client_address):
         trace_http("handler_error", port=self.server_address[1], client=client_address)
@@ -490,27 +495,26 @@ def free_port() -> int:
         return s.getsockname()[1]
 
 
-#: 当前验收进程使用的独立批注端点。
-ANNO_PORT = configured_port("AIPM_TEST_ANNOTATION_PORT")
-ANNO_ORIGIN = f"http://127.0.0.1:{ANNO_PORT}"
-
 class AnnotationApi(RealAnnotationApi):
     def __init__(self, site: StaticSite):
-        super().__init__(ROOT, WORK, site, ANNO_PORT)
+        super().__init__(ROOT, WORK, site, requested_port("AIPM_TEST_ANNOTATION_PORT"))
 
 
 class AgentServer:
     """Run the actual Agent service with its local index and authorized provider."""
 
     def __init__(self, site: StaticSite, model: RealModel, max_turns: int = 2,
-                 search_index_url: str | None = None):
+                 search_index_url: str | None = None, *, port: int | None = None):
+        if port is None:
+            port = configured_port("AIPM_TEST_AGENT_PORT")
+        self.base = f"http://127.0.0.1:{port}"
         self.proc = subprocess.Popen(
             ["node", "--import", "tsx", "src/server.ts"],
             cwd=str(AGENT_SERVER),
             env={
                 "PATH": _path_env(),
                 "HOME": str(Path.home()),
-                "PORT": str(AGENT_PORT),
+                "PORT": str(port),
                 "HOST": "127.0.0.1",
                 "ANTHROPIC_API_KEY": model.api_key,
                 "ANTHROPIC_BASE_URL": model.base,
@@ -530,14 +534,17 @@ class AgentServer:
             stderr=subprocess.STDOUT,
             text=True,
         )
-        self._wait_ready()
+        with ExitStack() as startup:
+            startup.callback(self.close)
+            self._wait_ready()
+            startup.pop_all()
 
     def _wait_ready(self) -> None:
         for _ in range(600):
             if self.proc.poll() is not None:
                 raise RuntimeError(f"agent-server 起不来:\n{self.proc.stdout.read()}")
             try:
-                with urllib.request.urlopen(f"http://127.0.0.1:{AGENT_PORT}/healthz", timeout=1) as res:
+                with urllib.request.urlopen(self.base + "/healthz", timeout=1) as res:
                     if res.status == 200:
                         return
             except OSError:
@@ -610,7 +617,6 @@ def origin_of(url: str | None) -> tuple[str, str, int] | None:
 AMBIENT_ORIGINS = tuple(
     origin
     for origin in (
-        origin_of(ANNO_ORIGIN),
         origin_of("https://api.github.com"),
         origin_of("https://giscus.app"),
         origin_of("https://umami.nvc.ac"),
@@ -702,18 +708,21 @@ class Browser:
     同时成立才挡下:抛出位置在主题自己的脚本里、消息里那个地址确实在别人那里、
     浏览器自己报过它没加载成。少一样就是我们的错误,照旧计入失败。"""
 
-    def __init__(self, playwright, base: str, service_workers: str = "allow", also_ours=()):
-        self.browser = playwright.chromium.launch()
-        self.context = self.browser.new_context(service_workers=service_workers)
+    def __init__(self, engine, base: str, service_workers: str = "allow", also_ours=(),
+                 *, agent: str | None = None, annotation: str | None = None):
+        agent = agent or f"http://127.0.0.1:{free_port()}"
+        annotation = annotation or f"http://127.0.0.1:{free_port()}"
+        self.annotation_origin = origin_of(annotation)
+        self.context = engine.new_context(service_workers=service_workers)
         self.context.add_init_script(path=str(ROOT / "test/browser/block_external_uploads.js"))
         self.context.add_init_script(
-            "window.__aipmLocalApi = " + json.dumps({"agent": AGENT_ORIGIN, "annotation": ANNO_ORIGIN})
+            "window.__aipmLocalApi = " + json.dumps({"agent": agent, "annotation": annotation})
         )
         self.page = self.context.new_page()
         self.base = base
         self.ours = {
             o
-            for o in (origin_of(base), origin_of(AGENT_ORIGIN), *(origin_of(u) for u in also_ours))
+            for o in (origin_of(base), origin_of(agent), *(origin_of(u) for u in also_ours))
             if o is not None
         }
         self.page_errors: list[dict] = []
@@ -739,7 +748,7 @@ class Browser:
     def is_ambient(self, url: str | None) -> bool:
         """这个地址属于底座外面还会被碰到的那些服务(见 AMBIENT_ORIGINS)。"""
         origin = origin_of(url)
-        return origin is not None and origin in AMBIENT_ORIGINS
+        return origin is not None and (origin == self.annotation_origin or origin in AMBIENT_ORIGINS)
 
     def is_theme_script(self, url: str | None) -> bool:
         """这个地址是不是主题自己那几份脚本。
@@ -853,7 +862,6 @@ class Browser:
 
     def close(self) -> None:
         self.context.close()
-        self.browser.close()
 
 
 def _path_env() -> str:

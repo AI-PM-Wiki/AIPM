@@ -8,7 +8,7 @@ from mkdocs.commands.build import build
 from mkdocs.config import load_config
 from playwright.sync_api import expect, sync_playwright
 
-from harness import ANNO_ORIGIN, ROOT, WORK, AnnotationApi, Browser, StaticSite
+from harness import ROOT, WORK, AnnotationApi, Browser, StaticSite
 
 
 class SmartAnnotationCase(unittest.TestCase):
@@ -26,10 +26,12 @@ class SmartAnnotationCase(unittest.TestCase):
         cls.addClassCleanup(cls.api.close)
         cls.playwright = sync_playwright().start()
         cls.addClassCleanup(cls.playwright.stop)
+        cls.engine = cls.playwright.chromium.launch()
+        cls.addClassCleanup(cls.engine.close)
 
     def setUp(self):
         self.api.reset()
-        self.browser = Browser(self.playwright, self.site.base, also_ours=(ANNO_ORIGIN,))
+        self.browser = Browser(self.engine, self.site.base, annotation=self.api.base, also_ours=(self.api.base,))
         self.addCleanup(self.browser.close)
         self.page = self.browser.page
         self.load("/product-manager/02/01/")

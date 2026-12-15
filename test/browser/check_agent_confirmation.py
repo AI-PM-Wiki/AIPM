@@ -6,21 +6,19 @@ import unittest
 from playwright.sync_api import sync_playwright
 
 from check_agent_annotation import PAGE, TOOL, _Stack, _js
-from harness import ANNO_ORIGIN, Browser, assert_no_page_errors
+from harness import Browser, assert_no_page_errors
 
 
 class AgentConfirmationAcceptance(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.stack = _Stack()
-
-    @classmethod
-    def tearDownClass(cls):
-        cls.stack.close()
+        cls.addClassCleanup(cls.stack.close)
 
     def setUp(self):
         self.stack.api.reset()
-        self.browser = Browser(self.stack.pw, self.stack.site.base, also_ours=(ANNO_ORIGIN,))
+        self.browser = Browser(self.stack.engine, self.stack.site.base, agent=self.stack.server.base,
+                               annotation=self.stack.api.base, also_ours=(self.stack.api.base,))
         self.addCleanup(self.browser.close)
         self.page = self.browser.page
         self.page.goto(self.stack.site.base + PAGE, wait_until="domcontentloaded")
@@ -105,7 +103,7 @@ class AgentConfirmationAcceptance(unittest.TestCase):
 
     def assert_clean_page(self):
         assert_no_page_errors(self, self.browser,
-                              expected_load_failures=(ANNO_ORIGIN + "/api/highlight/suggest",))
+                              expected_load_failures=(self.stack.api.base + "/api/highlight/suggest",))
 
     def test_local_confirmation_stays_on_device(self):
         self.propose("local", "只保存在本机的建议")

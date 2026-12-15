@@ -93,9 +93,11 @@ class ErrorFilterCase(unittest.TestCase):
 
         cls.site = StaticSite(cls.root)
         cls.pw = sync_playwright().start()
+        cls.engine = cls.pw.chromium.launch()
 
     @classmethod
     def tearDownClass(cls):
+        cls.engine.close()
         cls.site.close()
         cls.cdn.close()
         cls.pw.stop()
@@ -105,7 +107,7 @@ class ErrorFilterCase(unittest.TestCase):
         (self.root / f"{name}.html").write_text(
             PAGE.replace("__BODY__", body), encoding="utf-8"
         )
-        browser = Browser(self.pw, self.site.base, service_workers="block")
+        browser = Browser(self.engine, self.site.base, service_workers="block")
         self.addCleanup(browser.close)
         browser.goto(f"/{name}.html")
         browser.page.wait_for_timeout(700)
@@ -262,7 +264,7 @@ class ErrorFilterCase(unittest.TestCase):
         两个地址是前缀比较会认错的那种:一个的前半段正好是我们的 origin 再加个 `@`
         (前缀对得上、主机其实是别人的),还有相对地址、空串、`blob:` 这种说不出出处
         的 —— 它们都不是「别人的地址」,拿不准的一律不计入挡下。"""
-        browser = Browser(self.pw, self.site.base, service_workers="block")
+        browser = Browser(self.engine, self.site.base, service_workers="block")
         self.addCleanup(browser.close)
         port = self.site.port
 
@@ -330,14 +332,16 @@ class ThemeHintOnTheRealSiteCase(unittest.TestCase):
     def setUpClass(cls):
         cls.site = StaticSite(build_site(WORK / "site-hint"))
         cls.pw = sync_playwright().start()
+        cls.engine = cls.pw.chromium.launch()
 
     @classmethod
     def tearDownClass(cls):
+        cls.engine.close()
         cls.site.close()
         cls.pw.stop()
 
     def test_the_theme_hint_is_thrown_by_the_theme_bundle(self):
-        browser = Browser(self.pw, self.site.base, service_workers="block")
+        browser = Browser(self.engine, self.site.base, service_workers="block")
         self.addCleanup(browser.close)
         browser.page.route("**/unpkg.com/**", lambda route: route.abort())
         with browser.page.expect_event(

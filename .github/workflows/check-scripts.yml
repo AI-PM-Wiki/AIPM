@@ -12,6 +12,12 @@ on:
       # 批注前端的源码:test/js 下那一套跑的就是它们
       - docs/_static/js/**
       - docs/_static/css/**
+      - docs/service-worker.js
+      - mkdocs.yml
+      - mkdocs-material
+      - pyproject.toml
+      - uv.lock
+      - netlify.toml
       - .remarkrc
       - package.json
       - yarn.lock
@@ -21,6 +27,12 @@ on:
       - annotation-server
   workflow_dispatch:
 
+permissions:
+  contents: read
+
+env:
+  PR_BASE: ${{ github.event.pull_request.base.sha }}
+
 jobs:
   check-node-scripts:
     name: Check Node.js Scripts
@@ -28,10 +40,16 @@ jobs:
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          fetch-depth: 2
+      - id: scope
+        run: python3 scripts/ci_scope.py >> "$GITHUB_OUTPUT"
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        if: steps.scope.outputs.node == 'true'
         with:
           node-version: '20.20.2'
       - name: Cache Node.js dependencies
+        if: steps.scope.outputs.node == 'true'
         uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5
         id: cache-node
         with:
@@ -39,13 +57,16 @@ jobs:
           key: ${{ runner.os }}-node-dev-${{ hashFiles('yarn.lock') }}
           restore-keys: ${{ runner.os }}-node-dev-
       - name: Install Node.js dependencies
-        if: steps.cache-node.outputs.cache-hit != 'true'
+        if: steps.scope.outputs.node == 'true' && steps.cache-node.outputs.cache-hit != 'true'
         run: yarn --frozen-lockfile
       - name: Check Prettier Format
+        if: steps.scope.outputs.typescript == 'true'
         run: yarn scripts:format:check
       - name: Check TypeScript Compile
+        if: steps.scope.outputs.typescript == 'true'
         run: yarn tsc
       - name: Check Annotation Front-end Behaviour
+        if: steps.scope.outputs.javascript == 'true'
         run: yarn test:js
 
   check-python-scripts:
@@ -54,21 +75,36 @@ jobs:
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          fetch-depth: 2
+      - id: scope
+        run: python3 scripts/ci_scope.py >> "$GITHUB_OUTPUT"
       - name: Initialize Python test source dependencies
+        if: steps.scope.outputs.submodules != ''
+        env:
+          SUBMODULES: ${{ steps.scope.outputs.submodules }}
         run: |
-          git submodule update --init --depth 1 mkdocs-material
-          git submodule update --init --recursive agent-server annotation-server
+          read -ra modules <<< "$SUBMODULES"
+          git submodule update --init --recursive --depth 1 --jobs 3 -- "${modules[@]}"
       - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+        if: steps.scope.outputs.python == 'true'
         with:
           python-version: '3.12'
       - name: Install uv
+        if: steps.scope.outputs.python == 'true'
         uses: astral-sh/setup-uv@11f9893b081a58869d3b5fccaea48c9e9e46f990 # v8.1.0
         with:
           version: "0.12.5"
       - name: Install Python dependencies
-        run: uv sync --group dev
+        if: steps.scope.outputs.python == 'true'
+        run: uv sync --frozen --group dev
       - name: Check Python Syntax
-        run: python -m py_compile hooks/*.py scripts/check-characters.py scripts/doc_links.py
-      - name: Run All Python Unit Tests
+        if: steps.scope.outputs.python == 'true'
+        run: python -m py_compile hooks/*.py scripts/*.py
+      - name: Run Python Unit Tests
+        if: steps.scope.outputs.python == 'true'
+        env:
+          TESTS: ${{ steps.scope.outputs.tests }}
         run: |
-          uv run python3 -m unittest
+          read -ra tests <<< "$TESTS"
+          uv run --frozen python3 -m unittest "${tests[@]}"
