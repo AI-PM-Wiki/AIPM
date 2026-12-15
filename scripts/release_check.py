@@ -183,7 +183,8 @@ def next_module(waiting, running, variables):
     # 先启动耗时长的检查。某组达到并行上限时，让其他组使用剩余名额。
     priority = ["check_chart_flow", "check_agent_annotation", "check_annotation_cache_consent",
                 "check_article_navigation", "check_annotation_draft_real", "check_agent_confirmation_real",
-                "check_agent_confirmation", "check_reading_style", "check_mathjax", "check_cache_upgrade",
+                "check_agent_confirmation", "check_annotation_ui", "check_annotation_likes",
+                "check_reading_style", "check_mathjax", "check_cache_upgrade",
                 "check_smart_annotation", "check_book_navigation", "check_error_filter"]
     model = {name for name, keys in variables.items() if keys.intersection(browser.MODEL_CONFIG)}
     ego = {"check_annotation_likes", "check_annotation_ui"}

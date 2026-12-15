@@ -17,7 +17,7 @@ import urllib.request
 
 
 class RealAnnotationApi:
-    def __init__(self, root: Path, work: Path, site, port: int):
+    def __init__(self, root: Path, work: Path, site, port: int, *, login: str = "browser-check"):
         self.root = root
         self.site = site
         self.work = work / "annotation-api"
@@ -31,7 +31,7 @@ class RealAnnotationApi:
         self.service = None
         self.log = None
         self.http = urllib.request.build_opener(urllib.request.ProxyHandler({}))
-        self.reset()
+        self.reset(login)
         self._httpd = http.server.ThreadingHTTPServer(("127.0.0.1", port), _AnnotationForwarder)
         self._httpd.owner = self
         self.thread = threading.Thread(target=self._httpd.serve_forever, daemon=True)
@@ -45,10 +45,10 @@ class RealAnnotationApi:
     def stored(self) -> list[dict]:
         return json.loads((self.data / "store.json").read_text(encoding="utf-8"))["annotations"]
 
-    def reset(self) -> None:
+    def reset(self, login: str = "browser-check") -> None:
         self.stop_service()
         self.data = Path(tempfile.mkdtemp(dir=self.work))
-        self.start_service()
+        self.start_service(login)
         self.requests.clear()
         self.drop_next_write_response = False
 
@@ -90,6 +90,7 @@ class RealAnnotationApi:
         deadline = time.monotonic() + 30
         while time.monotonic() < deadline:
             if self.service.poll() is not None:
+                self.stop_service()
                 raise RuntimeError((self.data / "service.log").read_text(encoding="utf-8"))
             try:
                 with self.http.open(f"http://127.0.0.1:{self.service_port}/healthz", timeout=1):

@@ -124,14 +124,17 @@ class CacheUpgradeTest(unittest.TestCase):
                                   route.continue_(url=ANNO_ORIGIN + urlsplit(route.request.url).path +
                                                   ("?" + urlsplit(route.request.url).query if urlsplit(route.request.url).query else "")))
             page = browser.page
-            page.goto(self.site.base + PAGE, wait_until="domcontentloaded")
-            page.wait_for_function("() => navigator.serviceWorker.controller !== null")
-            # 首次加载时页面还没被 SW 接管,它请求的那些资源不过 SW;再加载一次,
-            # 这一遍才走 SW 的 cache-first,旧脚本这才真正进了缓存。
-            # 这几处 reload 等的是文档与页面自己的入口,不等 `load`:旧构建的 MathJax
-            # 由 jsdelivr 提供,两份构建也都加载字体等外部资源,`load` 事件因此挂在
-            # 与本案无关的外部请求上。
-            page.reload(wait_until="domcontentloaded")
+            # 旧站两次加载都会请求智能批注，刷新前核验各自的响应。
+            for first_load in (True, False):
+                with page.expect_response(lambda response: response.request.method == "POST" and
+                                          urlsplit(response.url).path == "/api/highlight/suggest") as suggestion:
+                    if first_load:
+                        page.goto(self.site.base + PAGE, wait_until="domcontentloaded")
+                    else:
+                        page.reload(wait_until="domcontentloaded")
+                self.assertEqual(suggestion.value.status, 503)
+                suggestion.value.body()
+                page.wait_for_function("() => navigator.serviceWorker.controller !== null")
             stale = self.cached(page, f"chat-widget.js?v={old_version}")
             self.assertIsNotNone(stale, "旧脚本没有进缓存 —— 这条用例的前提不成立")
 

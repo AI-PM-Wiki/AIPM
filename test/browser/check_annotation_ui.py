@@ -14,9 +14,8 @@ class AnnotationUiCase(unittest.TestCase):
         runtime.mkdir(parents=True, exist_ok=True)
         site = StaticSite(ROOT / "site")
         self.addCleanup(site.close)
-        api = RealAnnotationApi(ROOT, runtime, site, configured_port("AIPM_TEST_UI_PORT"))
+        api = RealAnnotationApi(ROOT, runtime, site, configured_port("AIPM_TEST_UI_PORT"), login="bRowser-Check")
         self.addCleanup(api.close)
-        api.restart("bRowser-Check")
         site.set_local_api({"annotation": api.base, "agent": api.base})
         config = runtime / "config.json"
         config.write_text(json.dumps({"site": site.base, "api": api.base, "directory": str(runtime)}),
