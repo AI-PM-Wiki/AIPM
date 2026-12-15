@@ -12,7 +12,9 @@ import urllib.error
 import urllib.request
 from pathlib import Path
 
-from harness import ROOT, WORK, StaticSite, build_site
+from playwright.sync_api import expect, sync_playwright
+
+from harness import ROOT, WORK, Browser, StaticSite, build_site
 from service_ports import configured_port
 
 
@@ -70,6 +72,66 @@ class ReadingPlatformCase(unittest.TestCase):
                 self.http.open(request, timeout=5)
             self.assertEqual(rejected.exception.code, 403)
             rejected.exception.close()
+
+    def test_account_menu_and_private_notes(self):
+        with self.http.open(self.origin + "/api/auth/dev", data=b"{}", timeout=5) as response:
+            session = json.load(response)
+        site = self.env["PREVIEW_SITE"]
+        with sync_playwright() as runner:
+            engine = runner.chromium.launch()
+            browser = Browser(engine, site, agent=self.origin, annotation=self.origin, also_ours=(self.origin,))
+            page = browser.page
+            try:
+                page.goto(site + "/account/#profile")
+                page.evaluate("auth => localStorage.setItem('aipm-anno-auth', JSON.stringify(auth))", session)
+                page.goto(site + "/ai/rag/")
+                page.wait_for_function("window.__aipmIntegrityReady && window.__aipmAnnoAuth.isVerified()")
+                page.get_by_role("button", name="打开批注面板").click()
+                panel = page.locator("#aipm-annotations")
+                panel.locator(".aipm-anno__title").click()
+                panel.locator(".aipm-anno__newbtn").click()
+                note = "复习 RAG 检索权限"
+                panel.locator(".aipm-anno__input--comment").fill(note)
+                panel.locator(".aipm-anno__visbtn").click()
+                panel.locator("button[data-vis=private]").click()
+                with page.expect_response(lambda r: r.url == self.origin + "/api/annotations" and
+                                          r.request.method == "POST") as saved:
+                    panel.locator(".aipm-anno__save").click()
+                self.assertEqual(saved.value.status, 201)
+                record = saved.value.json()["annotation"]
+                self.assertEqual(record["visibility"], "private")
+                self.assertEqual(record["author"]["githubId"], session["user"]["githubId"])
+                panel.locator(".aipm-anno__account").click()
+                menu = panel.locator("#aipm-account-menu")
+                expect(menu.locator('[href="/account/#admin"]')).to_be_hidden()
+                expect(menu.get_by_role("link", name="AI 设置")).to_be_visible()
+                menu.get_by_role("link", name="用户中心").click()
+                page.wait_for_url(site + "/account/#profile")
+                expect(page.locator(".uc-profile")).to_contain_text("普通用户")
+                expect(page.locator(".uc-nav [href='#admin']")).to_have_count(0)
+                page.locator(".uc-nav [href='#annotations']").click()
+                page.get_by_role("searchbox", name="搜索我的批注").fill("检索权限")
+                page.locator(".uc-tools select").select_option("private")
+                card = page.locator(".uc-note").filter(has_text=note)
+                expect(card).to_have_count(1)
+                expect(card.locator(".uc-source")).to_have_attribute("href", site + "/ai/rag/")
+                card.get_by_role("button", name="删除", exact=True).click()
+                card.get_by_role("button", name="取消", exact=True).click()
+                card.get_by_role("button", name="删除", exact=True).click()
+                with page.expect_response(lambda r: r.request.method == "DELETE" and
+                                          r.url == self.origin + "/api/annotations/" + record["id"]) as removed:
+                    card.get_by_role("button", name="确认删除", exact=True).click()
+                self.assertTrue(removed.value.ok)
+                expect(card).to_have_count(0)
+                page.reload()
+                expect(page.locator(".uc-note-list .uc-empty")).to_be_visible()
+                page.locator(".uc-nav [href='#profile']").click()
+                page.locator(".uc-profile").get_by_role("button", name="退出登录").click()
+                expect(page.locator(".uc-profile")).to_contain_text("尚未登录")
+                self.assertFalse(browser.page_errors)
+            finally:
+                browser.close()
+                engine.close()
 
     def test_reading_features(self):
         subprocess.run([sys.executable, "test/browser/platform_acceptance.py"], cwd=ROOT,

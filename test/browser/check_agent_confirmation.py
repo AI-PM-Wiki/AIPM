@@ -102,8 +102,7 @@ class AgentConfirmationAcceptance(unittest.TestCase):
                 if r["method"] == "POST" and r["path"] == "/api/annotation-permits"]
 
     def assert_clean_page(self):
-        assert_no_page_errors(self, self.browser,
-                              expected_load_failures=(self.stack.api.base + "/api/highlight/suggest",))
+        assert_no_page_errors(self, self.browser)
 
     def test_local_confirmation_stays_on_device(self):
         self.propose("local", "只保存在本机的建议")

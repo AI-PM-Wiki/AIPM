@@ -12,6 +12,7 @@ import time
 import unittest
 import urllib.request
 import urllib.error
+from urllib.parse import parse_qs, urlsplit
 
 from playwright.sync_api import sync_playwright
 
@@ -21,6 +22,7 @@ from model_provider import RealModel
 
 class ResponseDropProxy(http.server.BaseHTTPRequestHandler):
     drop_next = True
+    permits = []
     writes = []
     lookups = []
 
@@ -37,6 +39,8 @@ class ResponseDropProxy(http.server.BaseHTTPRequestHandler):
         body = response.read()
         if self.command == "GET" and self.path.startswith("/api/annotation-requests/"):
             self.lookups.append({"path": self.path, "status": response.status, "body": json.loads(body)})
+        if self.command == "POST" and self.path == "/api/annotation-permits":
+            self.permits.append({"request": json.loads(payload), "status": response.status})
         drop = self.command == "POST" and self.path == "/api/annotations" and self.drop_next
         if self.command == "POST" and self.path == "/api/annotations":
             self.writes.append({"request": json.loads(payload), "status": response.status})
@@ -135,6 +139,7 @@ class RealDraftCase(unittest.TestCase):
         return context
 
     def setUp(self):
+        ResponseDropProxy.permits.clear()
         ResponseDropProxy.lookups.clear()
         self.__class__.data = tempfile.mkdtemp(dir=self.runtime)
         self.env["DATA_DIR"] = self.data
@@ -160,13 +165,64 @@ class RealDraftCase(unittest.TestCase):
         self.assertEqual(page.locator(".aipm-anno__visbtn").get_attribute("aria-label"), "可见范围：公开")
         self.assertEqual(page.locator(".aipm-anno__input--comment").input_value(), body)
 
-    def request_proposal(self, page, proposal):
-        page.locator(".aipm-chat__fab").click()
+    def dev_session(self):
+        request = urllib.request.Request(self.service_origin + "/api/auth/dev", data=b"{}",
+                                         headers={"Content-Type": "application/json"})
+        with urllib.request.urlopen(request) as response:
+            return json.load(response)
+
+    def open_chat(self, page):
+        page.wait_for_function("() => window.__aipmIntegrityReady && window.__aipmChat")
+        if page.locator(".aipm-chat__fab").get_attribute("aria-expanded") != "true":
+            page.locator(".aipm-chat__fab").click()
+        page.locator(".aipm-chat__input").wait_for(state="visible")
+
+    def saved_proposal(self, page, identity):
+        proposals = page.evaluate("""identity => JSON.parse(
+            localStorage.getItem('aipm-chat-history:' + identity) || '[]'
+        ).flatMap(turn => turn.proposals || [])""", identity)
+        self.assertEqual(len(proposals), 1)
+        return proposals[0]
+
+    def request_proposal(self, page, *, body, visibility, quote=""):
+        self.open_chat(page)
+        args = {"scope": "text" if quote else "page", "quote": quote, "body": body, "visibility": visibility}
         page.locator(".aipm-chat__input").fill(
-            "请调用 propose_annotation，使用以下参数：" + json.dumps(proposal, ensure_ascii=False))
+            "请在当前文章调用一次 propose_annotation，严格使用下列参数，正文和引文均逐字保留。"
+            + json.dumps(args, ensure_ascii=False))
         page.locator(".aipm-chat__send").click()
-        page.locator(".aipm-chat__proposal-accept").wait_for(timeout=180_000)
-        return page.evaluate("() => JSON.parse(localStorage.getItem('aipm-chat-history')).flatMap(turn => turn.proposals || []).at(-1)")
+        card = page.locator(".aipm-chat__proposal")
+        card.get_by_role("button", name="采纳", exact=True).wait_for(timeout=180_000)
+        page.locator(".aipm-chat__send:not(.is-stop)").wait_for(timeout=180_000)
+        identity = page.evaluate("() => window.__aipmAnnoAuth.user()?.githubId ?? 'guest'")
+        proposal = self.saved_proposal(page, identity)
+        self.assertEqual(proposal["page"], "/ai/rag/")
+        self.assertRegex(proposal["requestId"], r"^[A-Za-z0-9_-]{8,128}$")
+        self.assertEqual({key: proposal[key] for key in args}, args)
+        self.assertTrue(card.locator(".aipm-chat__proposal-vis").is_enabled())
+        self.assertEqual(card.locator(".aipm-chat__proposal-vis").input_value(), visibility)
+        self.assertEqual(ResponseDropProxy.permits, [])
+        self.assertEqual(ResponseDropProxy.writes, [])
+        return proposal
+
+    def open_confirmation(self, page, proposal):
+        card = page.locator(".aipm-chat__proposal")
+        card.get_by_role("button", name="采纳", exact=True).click()
+        frame = card.frame_locator('iframe[title="受保护内容"]')
+        frame.get_by_role("button", name="确认保存", exact=True).wait_for()
+        self.assertEqual(frame.locator("#body").inner_text(), proposal["body"])
+        self.assertEqual(frame.locator("#target").text_content(), proposal["quote"])
+        label = {"public": "公开", "private": "仅自己可见"}[proposal["visibility"]]
+        self.assertEqual(frame.locator("#visibility").inner_text(), label)
+        self.assertTrue(card.locator(".aipm-chat__proposal-vis").is_disabled())
+        return frame
+
+    def consent_record(self, page, proposal):
+        records = page.evaluate("""requestId => JSON.parse(
+            localStorage.getItem('aipm-anno-consent-v1')
+        ).records.filter(record => record.requestId === requestId)""", proposal["requestId"])
+        self.assertEqual(len(records), 1)
+        return records[0]
 
     def test_unknown_draft_keeps_scope_and_retries_original_write(self):
         ResponseDropProxy.drop_next = True
@@ -437,156 +493,202 @@ class RealDraftCase(unittest.TestCase):
         ResponseDropProxy.drop_next = False
         context = self.new_context(with_agent=True)
         page = context.new_page()
-        proposal = {"id": "unsent-proposal", "requestId": "unsent-proposal-id",
-                    "page": "/ai/rag/", "scope": "page", "quote": "", "body": "Unsent proposal",
-                    "color": "yellow", "style": "highlight", "visibility": "public"}
         try:
             page.goto(self.site.base + "/ai/rag/", wait_until="load")
-            proposal = self.request_proposal(page, proposal)
-            self.assertTrue(page.locator(".aipm-chat__proposal-vis").first.is_enabled())
-            with page.expect_response(lambda r: "/api/auth/github/start" in r.url) as login:
-                page.locator(".aipm-chat__proposal-accept").click()
-            self.assertEqual(login.value.status, 503)
-            page.goto(self.site.base + "/ai/rag/", wait_until="load")
-            entry = page.locator(".aipm-anno-entry")
-            if entry.get_attribute("aria-expanded") != "true":
-                entry.click()
-            page.locator(".aipm-anno__input--comment").wait_for(state="visible")
-            self.assertTrue(page.locator(".aipm-anno__input--comment").is_editable())
-            draft = page.evaluate("() => JSON.parse(localStorage.getItem('aipm-anno-draft'))")
-            self.assertEqual(draft["requestId"], proposal["requestId"])
-            self.assertFalse(draft["resultUnknown"])
-            self.assertTrue(page.locator(".aipm-anno__visbtn").is_enabled())
-            self.assertTrue(page.locator(".aipm-anno__input--comment").is_editable())
-            page.locator(".aipm-anno__input--comment").fill("Edited unsent proposal")
-            page.evaluate("() => document.querySelector('.aipm-anno__visbtn').click()")
-            page.evaluate("() => document.querySelector('button[data-vis=local]').click()")
-            self.assertEqual(page.locator(".aipm-anno__input--comment").input_value(), "Edited unsent proposal")
-            self.assertTrue(page.locator(".aipm-anno__vislist button[data-vis=local]").evaluate("button => button.classList.contains('is-active')"))
+            proposal = self.request_proposal(page, body="Unsent proposal", visibility="public")
+            card = page.locator(".aipm-chat__proposal")
+            card.get_by_role("button", name="采纳", exact=True).click()
+            recover = card.get_by_role("button", name="登录后手动恢复", exact=True)
+            recover.wait_for()
+            self.assertTrue(card.locator(".aipm-chat__proposal-vis").is_disabled())
+            self.assertEqual(card.locator(".aipm-confirmation-frame").count(), 0)
+            self.assertEqual(ResponseDropProxy.permits, [])
             self.assertEqual(ResponseDropProxy.writes, [])
+            with page.expect_response(lambda r: "/api/auth/github/start" in r.url) as login:
+                recover.click()
+            self.assertEqual(login.value.status, 503)
+            self.assertEqual(login.value.json()["error"], "auth_unavailable")
+            return_url, = parse_qs(urlsplit(login.value.url).query)["return"]
+            destination = urlsplit(return_url)
+            self.assertEqual(destination._replace(query="", fragment="").geturl(), self.site.base + proposal["page"])
+            self.assertIn("aipm_agent_draft", parse_qs(destination.query))
+            page.goto(self.site.base + "/ai/rag/", wait_until="load")
+            self.open_chat(page)
+            draft = page.evaluate("() => JSON.parse(localStorage.getItem('aipm-agent-login-draft-v1'))")
+            self.assertEqual(draft["site"], self.site.base)
+            self.assertEqual(draft["proposal"], proposal)
+            self.assertEqual(self.saved_proposal(page, "guest"), proposal)
+            self.assertIsNone(page.evaluate("() => window.__aipmAnnoAuth.user()"))
+            self.assertIsNone(page.evaluate("() => localStorage.getItem('aipm-anno-manual-draft-v1')"))
+            self.assertIsNone(page.evaluate("() => localStorage.getItem('aipm-anno-consent-v1')"))
+            self.assertEqual(card.locator(".aipm-chat__proposal-vis").input_value(), "public")
+            self.assertTrue(card.locator(".aipm-chat__proposal-vis").is_disabled())
+            card.get_by_role("button", name="采纳", exact=True).click()
+            recover.wait_for()
+            self.assertTrue(recover.is_enabled())
+            self.assertEqual(page.evaluate("() => JSON.parse(localStorage.getItem('aipm-agent-login-draft-v1'))"), draft)
+            self.assertEqual(ResponseDropProxy.permits, [])
+            self.assertEqual(ResponseDropProxy.writes, [])
+            self.assertEqual(ResponseDropProxy.lookups, [])
+            self.assertEqual(page.request.get(self.annotation + "/api/annotations?page=/ai/rag/&scope=mine").status, 401)
+
+            session = self.dev_session()
+            identity = session["user"]["githubId"]
+            page.evaluate("auth => localStorage.setItem('aipm-anno-auth', JSON.stringify(auth))", session)
+            with page.expect_response(self.annotation + "/api/auth/me") as me:
+                page.reload(wait_until="load")
+            self.assertEqual(me.value.json()["user"]["githubId"], identity)
+            self.open_chat(page)
+            self.assertEqual(card.count(), 0)
+            self.assertEqual(page.evaluate("() => JSON.parse(localStorage.getItem('aipm-agent-login-draft-v1'))"), draft)
+            page.goto(return_url, wait_until="load")
+            self.open_chat(page)
+            restored = page.evaluate("""id => JSON.parse(
+                localStorage.getItem('aipm-agent-login-draft-v1:' + id)
+            )""", identity)
+            self.assertEqual(restored, {**draft, "identity": str(identity)})
+            self.assertIsNone(page.evaluate("() => localStorage.getItem('aipm-agent-login-draft-v1')"))
+            self.assertIsNone(page.evaluate("() => sessionStorage.getItem('aipm-agent-login-intent-v1')"))
+            self.assertEqual(page.evaluate("id => JSON.parse(localStorage.getItem('aipm-chat-history:' + id) || '[]')",
+                                           identity), [])
+            self.assertEqual(self.saved_proposal(page, "guest"), proposal)
+            frame = self.open_confirmation(page, proposal)
+            frame.locator("#agree:enabled").wait_for()
+            frame.locator("#cancel").click()
+            frame.get_by_text("已取消，未写入。").wait_for()
+            self.assertEqual(ResponseDropProxy.permits, [])
+            self.assertEqual(ResponseDropProxy.writes, [])
+            self.assertEqual(ResponseDropProxy.lookups, [])
         finally:
             context.close()
 
     def test_unknown_proposal_login_failure_retains_original_request(self):
+        self.reconcile_proposal(body="Proposal unknown login lifecycle", visibility="public")
+
+    def test_unknown_proposal_retry_login_failure_keeps_text_selection(self):
+        self.reconcile_proposal(body="Proposal anchored text after login", visibility="private", quote="检索增强生成")
+
+    def reconcile_proposal(self, *, body, visibility, quote=""):
         ResponseDropProxy.writes.clear()
         ResponseDropProxy.drop_next = True
-        request = urllib.request.Request(self.service_origin + "/api/auth/dev", data=b"{}",
-                                         headers={"Content-Type": "application/json"})
-        with urllib.request.urlopen(request) as response:
-            session = json.load(response)
-        context = self.new_context(with_agent=True)
+        session = self.dev_session()
+        identity = session["user"]["githubId"]
+        context = self.new_context(with_agent=True, session=session)
         page = context.new_page()
-        body = "Proposal unknown login lifecycle"
-        proposal = {"id": "unknown-proposal", "page": "/ai/rag/", "scope": "page",
-                    "quote": "", "prefix": "", "suffix": "", "body": body,
-                    "color": "yellow", "style": "highlight", "visibility": "public"}
         try:
-            page.goto(self.site.base + "/ai/rag/", wait_until="load")
-            page.evaluate("auth => localStorage.setItem('aipm-anno-auth', JSON.stringify(auth))", session)
-            page.reload(wait_until="load")
-            proposal = self.request_proposal(page, proposal)
+            with page.expect_response(self.annotation + "/api/auth/me") as me:
+                page.goto(self.site.base + "/ai/rag/", wait_until="load")
+            self.assertEqual(me.value.json()["user"]["githubId"], identity)
+            page.wait_for_function("() => window.__aipmAnnoAuth.isVerified()")
+            proposal = self.request_proposal(page, body=body, visibility=visibility, quote=quote)
+            self.assertEqual(self.saved_proposal(page, identity), proposal)
+            frame = self.open_confirmation(page, proposal)
+            frame.locator("#agree:enabled").wait_for()
+            self.assertEqual(ResponseDropProxy.permits, [])
+            self.assertEqual(ResponseDropProxy.writes, [])
             with page.expect_event("requestfailed", predicate=lambda r: r.method == "POST" and r.url.endswith("/api/annotations")):
-                page.locator(".aipm-chat__proposal-accept").click()
-            page.wait_for_function("() => document.querySelector('.aipm-chat__proposal').dataset.state === 'unknown'")
-            before = page.evaluate("() => JSON.parse(localStorage.getItem('aipm-chat-history'))[0].proposals[0]")
-            self.assertTrue(before["resultUnknown"])
-            self.assertEqual([w["status"] for w in ResponseDropProxy.writes], [201])
+                frame.locator("#agree").click()
+            frame.get_by_text("结果未知；只能查询原请求，不能再次提交。").wait_for()
+            self.assertTrue(frame.locator("#agree").is_disabled())
+            self.assertTrue(frame.locator("#check").is_enabled())
+            self.assertFalse(frame.locator("#retry").is_visible())
+            before = self.consent_record(page, proposal)
+            self.assertEqual(before["status"], "unknown")
+            self.assertEqual(before["identity"], str(identity))
+            self.assertEqual(before["site"], self.site.base)
+            self.assertEqual(before["request"]["proposalId"], proposal["id"])
+            self.assertEqual(before["request"]["scope"], proposal["scope"])
+            self.assertEqual(before["request"].get("quote", ""), quote)
+            target = {"scope": "page", "selectors": []} if not quote else {"selectors": [
+                {"type": "TextQuoteSelector", "exact": quote, "prefix": proposal["prefix"], "suffix": proposal["suffix"]}
+            ]}
+            payload = {key: proposal[key] for key in ("requestId", "page", "body", "visibility", "color", "style")}
+            payload["target"] = target
+            recorded = [{"request": payload, "status": 201}]
+            self.assertEqual(ResponseDropProxy.permits, recorded)
+            self.assertEqual(ResponseDropProxy.writes, recorded)
+            self.assertEqual(ResponseDropProxy.lookups, [])
             page.locator(".aipm-anno-entry").click()
             page.locator(".aipm-anno__account").click()
-            page.locator(".aipm-anno__logout").click()
-            page.wait_for_function("() => !localStorage.getItem('aipm-anno-auth')")
-            page.locator(".aipm-chat__fab").click()
+            with page.expect_response(self.annotation + "/api/auth/logout") as logout:
+                page.locator(".aipm-anno__logout").click()
+            self.assertTrue(logout.value.json()["revoked"])
+            page.wait_for_function("() => !localStorage.getItem('aipm-anno-auth') && !window.__aipmAnnoAuth.user()")
+            self.assertEqual(page.locator(".aipm-chat__proposal").count(), 0)
+            mine = self.annotation + "/api/annotations?page=/ai/rag/&scope=mine"
+            self.assertEqual(page.request.get(mine).status, 401)
+            self.assertEqual(page.request.get(mine, headers={"Authorization": "Bearer " + session["token"]}).status, 401)
+            if visibility == "private":
+                public = page.request.get(self.annotation + "/api/annotations?page=/ai/rag/&scope=public")
+                self.assertEqual(public.json()["annotations"], [])
+                stored, = json.loads((Path(self.data) / "store.json").read_text())["annotations"]
+                self.assertEqual(page.request.get(self.annotation + "/api/annotations/" + stored["id"]).status, 404)
             with page.expect_response(lambda r: "/api/auth/github/start" in r.url) as login:
-                page.locator(".aipm-chat__proposal-accept").click()
+                page.locator(".aipm-anno__account").click()
             self.assertEqual(login.value.status, 503)
             for _ in range(2):
                 page.goto(self.site.base + "/ai/rag/", wait_until="load")
-                page.locator(".aipm-anno-entry").click()
-                page.wait_for_selector(".aipm-anno__save", state="attached")
-                draft = page.evaluate("() => JSON.parse(localStorage.getItem('aipm-anno-draft'))")
-                self.assertEqual(draft["requestId"], before["requestId"])
-                self.assertEqual(draft["body"], body)
-                self.assertEqual(draft["visibility"], "public")
-                self.assertEqual(draft["scope"], "page")
-                self.assertTrue(draft["resultUnknown"])
-                self.assertTrue(page.locator(".aipm-anno__visbtn").is_disabled())
-                self.assertFalse(page.locator(".aipm-anno__input--comment").is_editable())
-                self.assertEqual([w["status"] for w in ResponseDropProxy.writes], [201])
-            with urllib.request.urlopen(request) as response:
-                renewed = json.load(response)
+                self.open_chat(page)
+                self.assertEqual(page.locator(".aipm-chat__proposal").count(), 0)
+                self.assertEqual(page.locator(".aipm-anno__input--comment").count(), 0)
+                self.assertNotIn(body, page.evaluate("() => localStorage.getItem('aipm-chat-history:guest') || ''"))
+                self.assertEqual(self.saved_proposal(page, identity), proposal)
+                self.assertEqual(self.consent_record(page, proposal), before)
+                self.assertEqual(ResponseDropProxy.writes, recorded)
+                self.assertEqual(ResponseDropProxy.lookups, [])
+            renewed = self.dev_session()
+            self.assertEqual(renewed["user"]["githubId"], identity)
+            self.assertTrue(renewed["token"] != session["token"])
             page.evaluate("auth => localStorage.setItem('aipm-anno-auth', JSON.stringify(auth))", renewed)
-            with page.expect_response(lambda r: r.request.method == "POST" and r.url.endswith("/api/annotations")) as retry:
+            with page.expect_response(self.annotation + "/api/auth/me") as me:
                 page.reload(wait_until="load")
-            self.assertEqual(retry.value.status, 200)
-            page.wait_for_function("() => !localStorage.getItem('aipm-anno-draft')")
-            page.reload(wait_until="networkidle")
-            self.assertEqual([w["status"] for w in ResponseDropProxy.writes], [201, 200])
-            self.assertEqual(ResponseDropProxy.writes[0]["request"], ResponseDropProxy.writes[1]["request"])
-            self.assertEqual(ResponseDropProxy.writes[0]["request"]["requestId"], before["requestId"])
-            self.assertEqual(ResponseDropProxy.writes[0]["request"]["body"], body)
-            self.assertEqual(ResponseDropProxy.writes[0]["request"]["visibility"], "public")
-            self.assertEqual(ResponseDropProxy.writes[0]["request"]["target"], {"scope": "page", "selectors": []})
-            self.stop_service()
-            self.start_service()
-            with urllib.request.urlopen(self.service_origin + "/api/annotations?page=/ai/rag/&scope=public") as response:
-                self.assertEqual(sum(a["body"] == body for a in json.load(response)["annotations"]), 1)
-        finally:
-            context.close()
-
-    def test_unknown_proposal_retry_login_failure_keeps_text_selection(self):
-        ResponseDropProxy.writes.clear()
-        ResponseDropProxy.drop_next = True
-        request = urllib.request.Request(self.service_origin + "/api/auth/dev", data=b"{}",
-                                         headers={"Content-Type": "application/json"})
-        with urllib.request.urlopen(request) as response:
-            session = json.load(response)
-        context = self.new_context(with_agent=True)
-        page = context.new_page()
-        quote = "检索增强生成"
-        body = "Proposal anchored text after login"
-        proposal = {"id": "text-proposal", "page": "/ai/rag/", "scope": "text",
-                    "quote": quote, "prefix": "", "suffix": "", "body": body,
-                    "color": "yellow", "style": "highlight", "visibility": "public"}
-        try:
-            page.goto(self.site.base + "/ai/rag/", wait_until="load")
-            page.evaluate("auth => localStorage.setItem('aipm-anno-auth', JSON.stringify(auth))", session)
+            self.assertEqual(me.value.json()["user"]["githubId"], identity)
+            self.open_chat(page)
+            self.assertEqual(self.saved_proposal(page, identity), proposal)
+            frame = self.open_confirmation(page, proposal)
+            frame.get_by_text("结果未知；只能查询原请求，不能再次提交。").wait_for()
+            self.assertTrue(frame.locator("#agree").is_disabled())
+            self.assertFalse(frame.locator("#retry").is_visible())
+            self.assertEqual(self.consent_record(page, proposal), before)
+            self.assertEqual(ResponseDropProxy.lookups, [])
+            self.assertEqual(ResponseDropProxy.permits, recorded)
+            self.assertEqual(ResponseDropProxy.writes, recorded)
+            path = "/api/annotation-requests/" + proposal["requestId"]
+            with page.expect_response(self.annotation + path) as result:
+                frame.locator("#check").click()
+            self.assertEqual(result.value.request.method, "GET")
+            self.assertTrue(result.value.request.header_value("authorization") == "Bearer " + renewed["token"])
+            self.assertEqual(result.value.status, 200)
+            operation = result.value.json()["operation"]
+            self.assertEqual(operation["status"], "succeeded")
+            self.assertEqual(operation["visibility"], visibility)
+            self.assertEqual(operation["page"], proposal["page"])
+            label = "公开" if visibility == "public" else "仅自己可见"
+            frame.get_by_text("已写入：" + label).wait_for()
+            after = self.consent_record(page, proposal)
+            self.assertEqual(after["status"], "succeeded")
+            self.assertEqual(after["annotationId"], operation["annotationId"])
+            for field in ("request", "digest", "identity", "session", "permits"):
+                self.assertEqual(after[field], before[field])
             page.reload(wait_until="load")
-            proposal = self.request_proposal(page, proposal)
-            with page.expect_event("requestfailed", predicate=lambda r: r.method == "POST" and r.url.endswith("/api/annotations")):
-                page.locator(".aipm-chat__proposal-accept").click()
-            page.wait_for_function("() => document.querySelector('.aipm-chat__proposal').dataset.state === 'unknown'")
-            original = ResponseDropProxy.writes[0]["request"]
-            self.assertEqual(original["target"]["selectors"][0]["exact"], quote)
-            page.locator(".aipm-anno-entry").click()
-            page.locator(".aipm-anno__account").click()
-            page.locator(".aipm-anno__logout").click()
-            page.wait_for_function("() => !localStorage.getItem('aipm-anno-auth')")
-            page.locator(".aipm-chat__fab").click()
-            with page.expect_response(lambda r: "/api/auth/github/start" in r.url) as login:
-                page.locator(".aipm-chat__proposal-accept").click()
-            self.assertEqual(login.value.status, 503)
-            page.goto(self.site.base + "/ai/rag/", wait_until="load")
-            draft = page.evaluate("() => JSON.parse(localStorage.getItem('aipm-anno-draft'))")
-            self.assertTrue(draft["resultUnknown"])
-            self.assertEqual(draft["quote"], quote)
-            self.assertEqual(draft["selectors"], original["target"]["selectors"])
-            self.assertEqual(draft["body"], body)
-            self.assertEqual(draft["visibility"], "public")
-            self.assertEqual(draft["requestId"], original["requestId"])
-            self.assertEqual([w["status"] for w in ResponseDropProxy.writes], [201])
-            with urllib.request.urlopen(request) as response:
-                renewed = json.load(response)
-            page.evaluate("auth => localStorage.setItem('aipm-anno-auth', JSON.stringify(auth))", renewed)
-            with page.expect_response(lambda r: r.request.method == "POST" and r.url.endswith("/api/annotations")) as retry:
-                page.reload(wait_until="load")
-            self.assertEqual(retry.value.status, 200)
-            page.wait_for_function("() => !localStorage.getItem('aipm-anno-draft')")
-            page.reload(wait_until="networkidle")
-            self.assertEqual([w["status"] for w in ResponseDropProxy.writes], [201, 200])
-            self.assertEqual(ResponseDropProxy.writes[0]["request"], ResponseDropProxy.writes[1]["request"])
+            self.open_chat(page)
+            frame = self.open_confirmation(page, proposal)
+            frame.get_by_text("已写入：" + label).wait_for()
+            self.assertTrue(frame.locator("#agree").is_disabled())
+            self.assertFalse(frame.locator("#check").is_visible())
+            self.assertEqual([(r["path"], r["status"]) for r in ResponseDropProxy.lookups], [(path, 200)])
+            self.assertEqual(ResponseDropProxy.permits, recorded)
+            self.assertEqual(ResponseDropProxy.writes, recorded)
             self.stop_service()
             self.start_service()
-            with urllib.request.urlopen(self.service_origin + "/api/annotations?page=/ai/rag/&scope=public") as response:
-                self.assertEqual(sum(a["body"] == body for a in json.load(response)["annotations"]), 1)
+            saved = page.request.get(mine, headers={"Authorization": "Bearer " + renewed["token"]})
+            self.assertEqual(saved.status, 200)
+            annotations = saved.json()["annotations"]
+            self.assertEqual(len(annotations), 1)
+            self.assertEqual(annotations[0]["id"], operation["annotationId"])
+            self.assertEqual(annotations[0]["author"]["githubId"], identity)
+            self.assertEqual(annotations[0]["body"], body)
+            self.assertEqual(annotations[0]["target"], target)
+            self.assertEqual(annotations[0]["visibility"], visibility)
         finally:
             context.close()

@@ -39,7 +39,7 @@ export async function checkReviewAcceptance({ directory, phase, taskSpace, space
   }
   async function mount({ visibility = 'local', body = '', proposal, historical = false } = {}) {
     return page.evaluate(async input => {
-      const { createAgentEntry } = await import('/_static/js/annotation-agent-entry.js?v=46');
+      const { createAgentEntry } = await import('/_static/js/annotation-agent-entry.js?v=' + window.__aipmAnnoStore.assetVersion);
       document.querySelector('#review-confirmation')?.remove();
       const host = document.createElement('section');
       host.id = 'review-confirmation';
@@ -56,7 +56,7 @@ export async function checkReviewAcceptance({ directory, phase, taskSpace, space
   }
   async function restore(proposal) {
     return page.evaluate(async proposal => {
-      const { createAgentEntry } = await import('/_static/js/annotation-agent-entry.js?v=46');
+      const { createAgentEntry } = await import('/_static/js/annotation-agent-entry.js?v=' + window.__aipmAnnoStore.assetVersion);
       const entry = createAgentEntry();
       const host = document.createElement('section');
       document.querySelector('.md-content__inner').prepend(host);

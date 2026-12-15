@@ -46,7 +46,16 @@ def exercise(engine):
         clean_tab.goto(SITE + "/account/#providers")
         expect(clean_tab.locator(".ais-list .ais-badge")).to_have_text("需要密钥")
         assert clean_tab.evaluate("key => !JSON.stringify(sessionStorage).includes(key)", key)
-        clean_tab.close()
+        clean_tab.get_by_role("button", name="填写密钥").click()
+        clean_tab.locator(".ais-editor").get_by_label("API Key").fill(key)
+        clean_tab.get_by_role("button", name="保存服务").click()
+        expect(clean_tab.locator(".ais-list .ais-badge")).to_have_text("本次会话已配置")
+        first = page.evaluate("() => window.AipmAI.request('highlight').fingerprint")
+        other = clean_tab.evaluate("() => window.AipmAI.request('highlight').fingerprint")
+        assert first != other and key not in first and key not in other
+        page.reload()
+        page.wait_for_function("window.__aipmIntegrityReady && window.AipmAI.ready()")
+        assert page.evaluate("() => window.AipmAI.request('highlight').fingerprint") == first
         page.goto(SITE + "/ai/evaluation/")
         page.wait_for_function("window.__aipmIntegrityReady && window.AipmAI.ready()")
         page.get_by_role("button", name="打开批注面板").click()
@@ -70,7 +79,10 @@ def exercise(engine):
         page.get_by_role("button", name="删除", exact=True).click()
         page.get_by_role("button", name="确认删除", exact=True).click()
         expect(page.locator(".ais-list .ais-empty")).to_be_visible()
-        assert page.evaluate("key => !JSON.stringify(sessionStorage).includes(key)", key)
+        expect(clean_tab.locator(".ais-list .ais-empty")).to_be_visible()
+        for tab in (page, clean_tab):
+            assert tab.evaluate("key => !JSON.stringify([sessionStorage, localStorage]).includes(key)", key)
+        clean_tab.close()
         assert not browser.page_errors
         print("Verified personal API, credential isolation, density reuse and removal", counts)
     finally:

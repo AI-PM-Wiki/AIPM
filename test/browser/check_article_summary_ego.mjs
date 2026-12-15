@@ -25,12 +25,12 @@ export async function checkArticleSummary({ directory, taskSpace, spaceId, phase
     await page.fill('.aipm-chat__input', '根据以上总结，说明为什么引用不能替代事实核对，80字以内。');
     await page.press('.aipm-chat__input', 'Enter');
     await page.waitForFunction(() => {
-      const history = JSON.parse(localStorage.getItem('aipm-chat-history') || '[]');
+      const history = JSON.parse(localStorage.getItem('aipm-chat-history:guest') || '[]');
       return history.at(-1)?.role === 'assistant' && history.at(-1)?.terminal === 'done';
     }, undefined, { timeout: 180000 });
     const state = await (await fetch(config.control)).json();
     assert.equal(state.summaryInFollowup, true);
-    const last = await page.evaluate(() => JSON.parse(localStorage.getItem('aipm-chat-history')).at(-1));
+    const last = await page.evaluate(() => JSON.parse(localStorage.getItem('aipm-chat-history:guest')).at(-1));
     assert.ok(last.content.length > 20);
     assert.equal(last.terminal, 'done');
     const result = { completeSummaryPassedToRealModel: true, modelRequests: state.modelRequests,
@@ -176,7 +176,7 @@ export async function checkArticleSummary({ directory, taskSpace, spaceId, phase
   await page.press('.aipm-summary__fullscreen[open] button[aria-label="退出全屏"]', 'Escape');
   await page.waitForSelector('#aipm-chat .aipm-summary__diagram svg', { state: 'attached' });
   assert.equal(await page.evaluate(() => window.__aipmPanels.active()), 'chat');
-  const stored = await page.evaluate(() => JSON.parse(localStorage.getItem('aipm-chat-history')));
+  const stored = await page.evaluate(() => JSON.parse(localStorage.getItem('aipm-chat-history:guest')));
   assert.equal(stored.at(-1).summary.revision, summary.revision);
   assert.ok(stored.at(-1).content.includes(summary.reading.overview));
   await page.reload();

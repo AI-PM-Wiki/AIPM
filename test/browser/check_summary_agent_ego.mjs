@@ -5,7 +5,7 @@ export async function checkSummaryAgent({ directory, taskSpace, spaceId, phase }
   const config = JSON.parse(await readFile(directory + '/runtime-config.json', 'utf8'));
   const task = await taskSpace(spaceId);
   const page = task.page('p1');
-  const state = () => page.evaluate(() => JSON.parse(localStorage.getItem('aipm-chat-history') || '[]'));
+  const state = () => page.evaluate(() => JSON.parse(localStorage.getItem('aipm-chat-history:guest') || '[]'));
   const activate = async selector => {
     await page.focus(selector);
     if (phase === 'pointer') {
@@ -31,7 +31,7 @@ export async function checkSummaryAgent({ directory, taskSpace, spaceId, phase }
     await page.fill('.aipm-chat__input', question);
     await page.press('.aipm-chat__input', 'Enter');
     await page.waitForFunction(count => {
-      const records = JSON.parse(localStorage.getItem('aipm-chat-history') || '[]');
+      const records = JSON.parse(localStorage.getItem('aipm-chat-history:guest') || '[]');
       return records.length > count && !document.querySelector('button[aria-label="停止生成"]');
     }, count, { timeout: 180000 });
     const last = (await state()).at(-1);
@@ -166,7 +166,7 @@ export async function checkSummaryAgent({ directory, taskSpace, spaceId, phase }
     assert.equal(await page.evaluate(() => window.__summaryNavigationIdentity), identity);
     assert.equal(await page.evaluate(() => document.querySelectorAll('.aipm-chat__ctx-chip[data-kind="summary"]').length), 0);
     const invalid = await page.evaluate(() => {
-      const old = JSON.parse(localStorage.getItem('aipm-chat-history')).find(turn => turn.summary?.page === '/ai/rag/');
+      const old = JSON.parse(localStorage.getItem('aipm-chat-history:guest')).find(turn => turn.summary?.page === '/ai/rag/');
       return window.__aipmChat.openSummary(old.summary, { view: 'reading', index: 0 });
     });
     assert.equal(invalid.ok, false);

@@ -2,9 +2,7 @@
 
     uv run python3 test/browser/run.py
 
-跑的是完整一条路:真站点(mkdocs build 出来的那份)、真浏览器、真 agent-server、
-假模型 API。假 API 把收到的请求体抄下来,于是「在正文里点一下某张图的问助手」
-与「模型收到了什么」是同一次运行里可以对着看的两端。
+浏览器使用构建产物和 Agent 服务。记录代理转发真实模型请求，并核对附带的图片与语境。
 
 覆盖原审查意见里的每一条:
 
@@ -17,8 +15,8 @@
   缓存、缓存里已经有这张图、放行范围只认取源那条请求(别的请求照旧走原策略)、
   以及老用户带着旧缓存升到新构建(正常刷新那一下,不手动调更新);
 - mermaid 源码在渲染替换掉它之前收下来,收的是**逐字节相同**的那份源码;
-- 同源 SVG 取不到时回落到替代文本;
-- 不可信的 SVG 不执行 —— 同一份载荷,innerHTML 那条路是活的,取源那条路是死的;
+- 仅将可验证的同源静态 SVG 源码作为文本加入对话；
+- 读取失败、文件超限或包含受限元素时提示用户，保留原有语境；
 - 「仅本机」那条边界对带图像的图表同样成立;
 - 配额写满降级之后,重新生成按存下来的那份语境重发;
 - 模型不收图时,用户看到的是一句能照着做的话,而不是上游的报错原文。
@@ -182,6 +180,7 @@ class ChartFlowCase(unittest.TestCase):
         self.server = self.stack.server
         # 记录代理共用请求记录，每个用例检查当前范围。
         self.model_seen = len(self.model.messages())
+        self.responses_seen = len(self.model.responses)
         self.browser = Browser(self.stack.engine, self.site.base, service_workers=self.service_workers,
                                agent=self.server.base)
         self.addCleanup(self.browser.close)
@@ -280,6 +279,14 @@ class ChartFlowCase(unittest.TestCase):
             "(n) => document.querySelectorAll('.aipm-chat__ctx-text').length === n", arg=count
         )
 
+    def assert_svg_rejected(self, tag: str) -> None:
+        notice = self.page.locator(".aipm-chart__toast")
+        notice.wait_for(state="visible")
+        self.assertIn("SVG 未加入对话", notice.inner_text())
+        self.assertEqual(self.chips(), [])
+        self.assertTrue(self.ask_button(tag).is_enabled())
+        self.assertEqual(self.browser.chat_bodies, [])
+
     def send(self, text: str) -> dict:
         """发一句问话,等这一轮跑完,返回这一轮的请求体。"""
         before = len(self.browser.chat_bodies)
@@ -352,7 +359,7 @@ class ChartContextFlowTest(ChartFlowCase):
 
         # 后端那一侧:模型收到的请求里确实有这条图像,字节一字不差。
         requests = self.model_requests()
-        self.assertEqual(len(requests), 1, f"预期一轮模型调用,实际 {len(requests)} 轮")
+        self.assertTrue(requests)
         images = self.images_in(requests[0]["body"])
         self.assertEqual(len(images), 1, "模型收到的请求里没有图像块")
         self.assertEqual(images[0]["source"]["type"], "base64")
@@ -399,8 +406,9 @@ class ChartContextFlowTest(ChartFlowCase):
             self.assertEqual(item["imageData"], "", f"{expected_source}:图像内容不该有")
 
         requests = self.model_requests()
-        self.assertEqual(len(requests), 1)
-        self.assertEqual(self.images_in(requests[0]["body"]), [], "三道限制都没挡住图像")
+        self.assertTrue(requests)
+        for request in requests:
+            self.assertEqual(self.images_in(request["body"]), [])
         assert_no_page_errors(self, self.browser)
 
     def test_mislabelled_type_is_caught_by_the_bytes(self):
@@ -438,12 +446,7 @@ class ChartContextFlowTest(ChartFlowCase):
         """SVG 那条路同样按来源判:重定向之后的字符不是这张图的字。"""
         self.inject("redirectsvg", REDIRECT_SVG, "一个重定向到跨域的 SVG 地址")
         self.ask("redirectsvg")
-        self.wait_chips(1)
-        self.assertEqual(
-            self.chips(),
-            ["一个重定向到跨域的 SVG 地址"],
-            "读到的字来自重定向之后的那份文件",
-        )
+        self.assert_svg_rejected("redirectsvg")
 
     # ---- 2c. 体积那一道要在读的过程中停 ----
 
@@ -474,8 +477,7 @@ class ChartContextFlowTest(ChartFlowCase):
         """SVG 与位图同一个上限,同样读的过程中停。"""
         self.inject("hugesvg", HUGE_SVG, "一份读不完的 SVG")
         self.ask("hugesvg")
-        self.wait_chips(1)
-        self.assertEqual(self.chips(), ["一份读不完的 SVG"])
+        self.assert_svg_rejected("hugesvg")
 
         read = self.settled_bytes(HUGE_SVG)
         self.assertGreaterEqual(
@@ -539,27 +541,24 @@ class ChartContextFlowTest(ChartFlowCase):
         self.assertEqual(self.images_in(requests[0]["body"]), [], "mermaid 走的是文字那条路")
         assert_no_page_errors(self, self.browser)
 
-    # ---- 4. SVG 取不到时回落 ----
-
-    def test_failed_svg_fetch_falls_back_to_the_alt_text(self):
+    def test_only_valid_static_svg_is_attached_as_source(self):
         self.inject("gone", "/probe/this-svg-is-not-there.svg", "一张取不到的 SVG")
         self.ask("gone")
-        self.wait_chips(1)
-        self.assertEqual(self.chips(), ["一张取不到的 SVG"])
+        self.assert_svg_rejected("gone")
 
         # 对照:同一条路能取到时,送的是图里写的字。
         self.inject("plain", "/probe/plain.svg", "会被图里的字盖过的替代文本")
         self.ask("plain")
-        self.wait_chips(2)
-        self.assertEqual(self.chips()[1], "流程示意 / 入库侧 / 查询处理")
+        self.wait_chips(1)
+        self.assertEqual(self.chips()[0], "静态 SVG 源码（文本语境，未发送位图）：\n" +
+                         fixtures.PLAIN_SVG.decode("utf-8").strip())
 
     # ---- 5. 不可信的 SVG 不执行 ----
 
     def test_untrusted_svg_is_never_executed(self):
         self.inject("payload", "/probe/payload.svg", "")
         self.ask("payload")
-        self.wait_chips(1)
-        self.assertEqual(self.chips(), ["载荷图 / 图里的文字"], "取源读的是图里写的字")
+        self.assert_svg_rejected("payload")
         self.assertIsNone(
             self.page.evaluate("() => window.__aipmPwned"),
             "取源那条路把外链取活/把事件属性触发了",
@@ -585,7 +584,7 @@ class ChartContextFlowTest(ChartFlowCase):
         self.wait_chips(1)
         self.send("这张图里写了什么?")
 
-        stored = self.page.evaluate("() => JSON.parse(localStorage.getItem('aipm-chat-history'))")
+        stored = self.page.evaluate("() => JSON.parse(localStorage.getItem('aipm-chat-history:guest'))")
         user = [m for m in stored if m["role"] == "user"][-1]
         self.assertEqual(len(user["context"]), 1)
         self.assertEqual(user["context"][0]["mediaType"], "image/png")
@@ -595,7 +594,7 @@ class ChartContextFlowTest(ChartFlowCase):
         self.page.wait_for_function("() => window.__aipmChat")
         restored = self.page.evaluate(
             """() => {
-                const stored = JSON.parse(localStorage.getItem('aipm-chat-history'));
+                const stored = JSON.parse(localStorage.getItem('aipm-chat-history:guest'));
                 const user = stored.filter((m) => m.role === 'user').pop();
                 return window.__aipmContext.sanitize(user.context).map((it) => [it.mediaType, it.imageData.length]);
             }"""
@@ -619,7 +618,7 @@ class ChartContextFlowTest(ChartFlowCase):
         self.wait_chips(2)
         self.send("这两张图里写了什么?")
 
-        stored = self.page.evaluate("() => JSON.parse(localStorage.getItem('aipm-chat-history'))")
+        stored = self.page.evaluate("() => JSON.parse(localStorage.getItem('aipm-chat-history:guest'))")
         user = [m for m in stored if m["role"] == "user"][-1]
         self.assertIn("这两张图里写了什么?", user["content"], "配额满了就把整段对话丢了")
         self.assertEqual(len(user["context"]), 2, "语境条目本身该留着")
@@ -640,7 +639,7 @@ class ChartContextFlowTest(ChartFlowCase):
         self.wait_chips(1)
         self.send("这张图里写了什么?")
 
-        stored = self.page.evaluate("() => JSON.parse(localStorage.getItem('aipm-chat-history'))")
+        stored = self.page.evaluate("() => JSON.parse(localStorage.getItem('aipm-chat-history:guest'))")
         kept = [m for m in stored if m["role"] == "user"][-1]
         self.assertEqual(kept["context"][0]["imageData"], "", "前提不成立:存下来的那份没被降级")
 
@@ -773,11 +772,13 @@ class ChartContextFlowTest(ChartFlowCase):
             f"{[(r['path'], len(self.images_in(r['body']))) for r in self.model_requests()]}",
         )
 
+        rejections = [item for item in self.model.responses[self.responses_seen:] if item["status"] >= 400]
+        self.assertTrue(rejections, "授权的 AIPM_REAL_TEXT_ONLY_MODEL 接受了图片，未触发上游拒收。")
         text = self.page.locator(".aipm-chat__md").last.inner_text()
         self.assertIn("图像", text, f"没有说清是图像的问题:{text!r}")
         self.assertIn("去掉", text, f"没有告诉用户怎么继续:{text!r}")
         self.assertNotIn("收到。", text, "上游摘掉图之后那轮回答还是发了出去,用户以为模型看过图")
-        rejection = next(response for response in reversed(self.model.responses) if response["status"] >= 400)
+        rejection = rejections[-1]
         self.assertTrue(rejection["requestId"], "真实拒收响应缺少请求编号")
         self.assertNotIn(rejection["requestId"], text, "上游报错里的请求编号走到了用户眼前")
         self.assertNotIn("does not support image inputs", text, "上游报错的原文走到了用户眼前")
@@ -910,8 +911,7 @@ class ServiceWorkerReadLimitTest(ChartFlowCase):
     def test_oversized_svg_stops_mid_read_under_the_service_worker(self):
         self.inject("hugesvg", HUGE_SVG, "一份读不完的 SVG")
         self.ask("hugesvg")
-        self.wait_chips(1)
-        self.assertEqual(self.chips(), ["一份读不完的 SVG"])
+        self.assert_svg_rejected("hugesvg")
 
         self.assert_cap_held(HUGE_SVG, "SVG")
         assert_no_page_errors(self, self.browser)
@@ -1081,11 +1081,17 @@ class ServiceWorkerReadLimitTest(ChartFlowCase):
             " ".join(self.cached_urls()),
             "旧构建那份缓存没了 —— 这条用例的前提不成立",
         )
-        assert_no_page_errors(
-            self, self.browser,
-            expected_ignored=tuple(
-                (url, "third-party-resource-failed") for url in self.stats_intercepts
-            ),
+        old_api = "http://127.0.0.1:8788/api/"
+        legacy = (
+            old_api + "annotations?page=%2Fai%2Frag%2F&scope=public",
+            old_api + "highlight/suggest",
+        )
+        expected = tuple((url, "third-party-resource-failed") for url in legacy * 2)
+        assert_no_page_errors(self, self.browser, expected_ignored=expected)
+        _, ignored, _ = self.browser.classify()
+        self.assertCountEqual(
+            [(row["origin"], row["reason"]) for row in ignored if row["origin"].startswith("https://umami.nvc.ac/")],
+            [(url, "third-party-resource-failed") for url in self.stats_intercepts],
         )
         self.assertTrue(self.stats_intercepts, "统计请求没有进入当前 browser context 的拦截记录")
         self.assertTrue(

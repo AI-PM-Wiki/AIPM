@@ -1,5 +1,7 @@
 """Smart annotation settings and manual actions against the real service."""
 
+import base64
+import hashlib
 import json
 from pathlib import Path
 import unittest
@@ -183,6 +185,54 @@ class SmartAnnotationCase(unittest.TestCase):
         expect(self.page.locator(".aipm-anno__smartbar")).to_be_hidden()
         self.load("/product-manager/02/02/")
         self.assertEqual(len(self.requests()), 1)
+
+    def test_unavailable_highlights_are_retryable_and_content_hash_tracks_article(self):
+        self.page.get_by_role("button", name="打开批注面板", exact=True).click()
+        self.page.get_by_role("button", name="智能高亮设置").click()
+        density = self.page.locator("#aipm-highlight-settings").get_by_role("combobox", name="高亮密度")
+        trigger = self.page.get_by_role("button", name="智能批注", exact=True)
+        for index, mode in enumerate(("sparse", "sparse", "balanced"), 1):
+            with self.page.expect_response("**/api/highlight/suggest") as response:
+                if mode == "balanced":
+                    density.select_option(mode)
+                else:
+                    trigger.click()
+            self.assertEqual(response.value.status, 503)
+            self.page.locator('.aipm-anno__smartbar[data-kind="warn"]').wait_for()
+            self.assertEqual(len(self.requests()), index)
+            self.assertEqual(self.requests()[-1]["body"]["density"], mode)
+            self.assertIsNone(self.page.evaluate("localStorage.getItem('aipm-anno-smart')"))
+        body = self.requests()[0]["body"]
+        original = [body["title"], body["palette"], body["blocks"]]
+        raw = json.dumps(original, ensure_ascii=False, separators=(",", ":")).encode()
+        expected = base64.b64encode(hashlib.sha256(raw).digest()).decode()
+        signature = "data => window.__aipmAnnoStore.smartContentDigest(...data)"
+        self.assertEqual(self.page.evaluate(signature, original), expected)
+        self.assertGreater(len(body["blocks"]), 1)
+        shortened = [body["title"], body["palette"], body["blocks"][:-1]]
+        self.assertNotEqual(self.page.evaluate(signature, shortened), expected)
+
+    def test_density_changes_during_a_request_only_send_the_latest_selection(self):
+        self.page.wait_for_function("window.__aipmIntegrityReady && window.AipmAI.ready()")
+        self.page.get_by_role("button", name="打开批注面板", exact=True).click()
+        self.page.get_by_role("button", name="智能高亮设置").click()
+        density = self.page.locator("#aipm-highlight-settings").get_by_role("combobox", name="高亮密度")
+        target = self.api.base + "/api/highlight/suggest"
+        pending = []
+        self.page.route(target, lambda route: pending.append(route), times=1)
+        with self.page.expect_request(target):
+            self.page.get_by_role("button", name="智能批注", exact=True).click()
+        density.select_option("balanced")
+        density.select_option("detailed")
+        self.assertEqual(self.requests(), [])
+        self.assertEqual(len(pending), 1)
+        with self.page.expect_response(lambda res: res.url == target and res.request.method == "POST"
+                                       and res.request.post_data_json["density"] == "detailed") as result:
+            pending[0].continue_()
+        self.assertEqual(result.value.status, 503)
+        self.page.locator('.aipm-anno__smartbar[data-kind="warn"]').wait_for()
+        self.assertEqual([row["body"]["density"] for row in self.requests()], ["sparse", "detailed"])
+        expect(density).to_have_value("detailed")
 
     def test_setting_controls_requests_across_navigation_and_reload(self):
         group = self.open_settings()

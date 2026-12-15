@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import json
 import unittest
+from urllib.parse import parse_qs, urlsplit
 
 from playwright.sync_api import sync_playwright
 
@@ -123,10 +124,11 @@ class AgentAnnotationCase(unittest.TestCase):
         self.page.wait_for_function("() => window.__aipmChat && window.__aipmAnno")
 
     def logout(self) -> None:
-        """摘掉会话再重新加载 —— 未登录的人打开这一页就是这个状态。"""
-        self.page.evaluate("() => localStorage.removeItem('aipm-anno-auth')")
-        self.page.reload(wait_until="load")
-        self.page.wait_for_function("() => window.__aipmChat && window.__aipmAnno")
+        with self.page.expect_response(self.api.base + "/api/auth/logout") as result:
+            self.page.evaluate("() => window.__aipmAnnoAuth.logout()")
+        self.assertTrue(result.value.ok)
+        self.page.wait_for_function("() => !window.__aipmAnnoAuth.user()")
+        self.assertEqual(self.page.locator(".aipm-chat__proposal").count(), 0)
 
     def open_chat(self) -> None:
         """开助手面板 —— 与真实用户点 FAB 是同一条路。
@@ -257,8 +259,7 @@ class AgentAnnotationCase(unittest.TestCase):
                 elif width < 1200:
                     self.assertFalse(state["open"])
                 self.page.wait_for_selector(".aipm-anno-flash-layer", state="detached")
-        assert_no_page_errors(self, self.browser,
-                              expected_load_failures=(self.api.base + "/api/highlight/suggest",))
+        assert_no_page_errors(self, self.browser)
 
     def send(self, text: str) -> dict:
         """发一句问话,等这一轮跑完,返回这一轮的请求体。"""
@@ -288,6 +289,14 @@ class AgentAnnotationCase(unittest.TestCase):
         card.locator(".aipm-chat__proposal-accept").click()
         frame = card.frame_locator('iframe[title="受保护内容"]')
         frame.locator("#agree").click()
+
+    def assert_wrong_page(self) -> None:
+        card = self.card()
+        card.get_by_role("button", name="采纳", exact=True).click()
+        self.assertIn("不在当前页面", card.locator(".aipm-chat__proposal-state").inner_text())
+        self.assertEqual(card.locator('iframe[title="受保护内容"]').count(), 0)
+        self.assertTrue(card.locator(".aipm-chat__proposal-vis").is_enabled())
+        self.assertFalse(any(r["path"] == "/api/annotation-permits" for r in self.api.requests))
 
     def settle(self, index: int = 0) -> str:
         """等卡片给出结果(写完 / 失败 / 存成草稿),返回它写下的那句话。"""
@@ -325,7 +334,9 @@ class AgentAnnotationCase(unittest.TestCase):
         self.assertEqual(body["page"], PAGE)
         self.assertNotIn("context", body)
         self.wait_card()
-        self.assertIn("整页", self.card().inner_text())
+        preview = self.card().frame_locator('iframe[title="批注预览"]')
+        self.assertEqual(preview.locator("#title").inner_text(), "评论草稿")
+        self.assertTrue(preview.locator("#quote").is_hidden())
         self.assertIn(self.site.base + PAGE, json.dumps(self.model.messages()[-2:], ensure_ascii=False))
         self.adopt(visibility="local")
         self.assertIn("已写入", self.settle())
@@ -368,8 +379,7 @@ class AgentAnnotationCase(unittest.TestCase):
         self.assertEqual(len(self.browser.chat_bodies), before + 1)
         self.assertEqual(self.browser.chat_bodies[-1]["page"], PAGE)
         self.wait_card()
-        self.adopt()
-        self.assertIn("不在当前页面", self.settle())
+        self.assert_wrong_page()
         self.assertEqual(self.api.writes(), [])
         assert_no_page_errors(self, self.browser)
 
@@ -475,12 +485,14 @@ class AgentAnnotationCase(unittest.TestCase):
         self.wait_card()
         self.logout()
         self.open_chat()
+        self.assertEqual(self.page.locator(".aipm-chat__msg--user").count(), 0)
+        self.assertEqual(self.api.writes(), [])
+        self.login()
+        self.open_chat()
         self.wait_card()
+        self.assertEqual(self.api.writes(), [])
         self.adopt()
-        self.page.wait_for_function("""() => {
-            const auth = JSON.parse(localStorage.getItem('aipm-anno-auth') || '{}');
-            return !!auth.token && !localStorage.getItem('aipm-anno-draft');
-        }""", timeout=8000)
+        self.assertEqual(self.settle(), "已写入：公开")
         writes = self.api.writes()
         self.assertEqual(len(writes), 1)
         self.assertEqual(writes[0]["body"]["target"], {"selectors": [], "scope": "page"})
@@ -517,14 +529,14 @@ class AgentAnnotationCase(unittest.TestCase):
         self.wait_card()
         self.page.context.set_offline(True)
         self.adopt()
-        self.assertIn("结果未知", self.settle())
+        self.assertIn("请求未保存", self.settle())
         self.assertEqual(self.api.writes(), [])
         self.page.context.set_offline(False)
         self.page.reload(wait_until="load")
         self.open_chat()
         self.wait_card()
         self.adopt()
-        self.assertIn("已写入:公开", self.settle())
+        self.assertIn("已写入：公开", self.settle())
         self.assertEqual(len(self.api.writes()), 1)
         self.assertEqual(self.api.writes()[0]["body"]["body"], "网络恢复后保存")
 
@@ -532,25 +544,32 @@ class AgentAnnotationCase(unittest.TestCase):
     # ---- 4. 未登录选公开/私有:不静默出网 ----
 
     def test_a_public_proposal_without_login_goes_through_the_login_round_trip(self):
-        """未登录的人采纳一条公开的建议:不静默出网 —— 存成草稿、去登录、
-        回跳之后由既有的草稿通路补发,那一条这才进到服务端。"""
-        anchor = self.propose(visibility="public", body="要发出去的")
-        self.wait_card()
-
-        # 把登录态摘掉再点采纳 —— 与「本来就是未登录」是同一条路
+        """访客选择公开建议，隔离服务签发会话后在原页面手动确认。"""
         self.logout()
         self.open_chat()
+        anchor = self.propose(visibility="public", body="要发出去的")
         self.wait_card()
-        self.assertEqual(self.api.writes(), [], "还没点采纳,服务端不该收到写入")
-
+        self.card().get_by_role("button", name="采纳", exact=True).click()
+        with self.page.expect_response(lambda r: "/api/auth/github/start" in r.url) as start:
+            self.card().get_by_role("button", name="登录后手动恢复", exact=True).click()
+        self.assertEqual(start.value.status, 503)
+        self.assertEqual(start.value.json()["error"], "auth_unavailable")
+        return_url, = parse_qs(urlsplit(start.value.url).query)["return"]
+        self.assertEqual(urlsplit(return_url)._replace(query="", fragment="").geturl(), self.site.base + PAGE)
+        self.assertEqual(self.api.writes(), [])
+        self.page.goto(self.site.base + PAGE)
+        self.login()
+        self.assertEqual(self.page.locator(".aipm-chat__proposal").count(), 0)
+        self.page.goto(return_url)
+        self.open_chat()
+        self.wait_card()
+        self.assertEqual(self.api.writes(), [])
+        self.assertFalse(any(r["path"] == "/api/annotation-permits" for r in self.api.requests))
         self.adopt()
-
-        # 这一趟会离开页面(夹具把 GitHub 那一半跳过去,直接带着一次性 code 回到
-        # 本页),回来之后草稿自动补发 —— 卡片在导航里没了,所以这里等的是**结果**:
-        # 正文里画出那一笔,而不是卡片上那句话。
+        self.assertEqual(self.settle(), "已写入：公开")
         self.wait_marks()
         self.assertIn(anchor["quote"], "".join(self.marks()))
-        assert_no_page_errors(self, self.browser)
+        assert_no_page_errors(self, self.browser, expected_load_failures=(start.value.url,))
 
         writes = self.api.writes()
         self.assertEqual(len(writes), 1, f"服务端收到的写入不是一条:{writes}")
@@ -568,11 +587,12 @@ class AgentAnnotationCase(unittest.TestCase):
             writes,
             "服务端收到的写入请求不止这一条:未登录那一下也在写",
         )
-        # 草稿被用掉:登录前那一份不该留在本地等到下次又发一遍
-        self.assertIsNone(
-            self.page.evaluate("() => localStorage.getItem('aipm-anno-draft')"),
-            "草稿发出去之后没有清掉",
-        )
+        self.page.reload()
+        self.page.wait_for_function("() => window.__aipmChat && window.__aipmAnnoAuth.isVerified()")
+        self.assertIsNone(self.page.evaluate("() => localStorage.getItem('aipm-agent-login-draft-v1')"))
+        self.assertIsNone(self.page.evaluate("""() => localStorage.getItem(
+            'aipm-agent-login-draft-v1:' + window.__aipmAnnoAuth.user().githubId)"""))
+        self.assertEqual(len(self.api.writes()), 1)
         logins = self.api.logins()
         self.assertEqual(len(logins), 1, f"登录跳转不是一次:{logins}")
         self.assertIn(PAGE, logins[0]["params"]["return"], "登录回来回不到原来那一页")
@@ -580,13 +600,32 @@ class AgentAnnotationCase(unittest.TestCase):
     # ---- 5. 引文不在正文里就不写 ----
 
     def test_a_quote_that_is_not_on_the_page_is_refused(self):
-        """模型编了一句页面上没有的话:锚不到就不写,卡片上直说。"""
-        self.propose(quote="这句话在这一页上根本不存在,是模型编的", body="锚不上的批注")
-        self.wait_card()
-        self.adopt()
-
-        state = self.settle()
-        self.assertIn("不在本页正文里", state)
+        """将另一篇文章的引文提交给确认组件，任何可见范围均不得写入。"""
+        other = self.browser.context.new_page()
+        other.goto(self.site.base + "/ai/evaluation/", wait_until="domcontentloaded")
+        quote = other.locator(".md-content__inner > p").nth(1).text_content().strip()
+        other.close()
+        self.assertTrue(quote)
+        self.assertNotIn(quote, self.page.locator(".md-content__inner").text_content())
+        for visibility in ("local", "private", "public"):
+            with self.subTest(visibility=visibility):
+                frame_element = self.page.evaluate_handle("""async ({quote, visibility}) => {
+                    const {createAgentEntry} = await import(
+                        '/_static/js/annotation-agent-entry.js?v=' + window.__aipmAnnoStore.assetVersion);
+                    return createAgentEntry().mount({proposal: {
+                        id: crypto.randomUUID(), requestId: crypto.randomUUID(), page: location.pathname,
+                        scope: 'text', quote, prefix: '', suffix: '', body: '核对文章引文', visibility
+                    }});
+                }""", {"quote": quote, "visibility": visibility})
+                frame = frame_element.as_element().content_frame()
+                frame.locator("#target").wait_for(state="visible")
+                self.assertEqual(frame.locator("#target").text_content(), quote)
+                frame.get_by_role("button", name="确认保存", exact=True).click()
+                frame.locator('section[data-status="error"]').wait_for()
+                self.assertIn("不在本页正文里", frame.locator("#state").inner_text())
+                frame.locator("#cancel").click()
+                frame_element.dispose()
+        self.assertFalse(any(r["path"] == "/api/annotation-permits" for r in self.api.requests))
         self.assertEqual(self.api.writes(), [])
         self.assertEqual(self.local_annotations(), [])
         self.assertEqual(self.marks(), [])
@@ -604,8 +643,7 @@ class AgentAnnotationCase(unittest.TestCase):
         # 卡片属于会话、不属于页面:换页之后它还在(这一点是刻意的)
         self.open_chat()
         self.wait_card()
-        self.adopt()
-        self.assertIn("不在当前页面", self.settle())
+        self.assert_wrong_page()
         self.assertEqual(self.api.writes(), [], "换页之后把批注写到了别的页上")
         self.assertEqual(self.local_annotations(), [])
         assert_no_page_errors(self, self.browser)

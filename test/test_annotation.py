@@ -344,24 +344,27 @@ class TestHeadIconClick(unittest.TestCase):
         self.assertIn("{ refreshed: refresh }", caller)
 
     def test_a_click_during_the_automatic_pass_is_queued_not_dropped(self):
-        """自动判分要跑几秒,这几秒里页头那颗图标仍然点得动。那一下不能丢(站长点
-        了却什么都没发生),也不能并着发第二笔(旧那一份结果会落在新的上面):排一笔
-        待办,等手上那一笔收尾再发,连点几下合并成一次。"""
+        """自动高亮进行期间，普通点击复用当前请求，管理员可以排队重新生成。"""
         block = _block(self.js, "function smartHighlight(")
-        self.assertIn('if (!refresh || smartInFlight !== "auto") return;', block)
-        self.assertIn("pendingRefresh = { page: pagePath(), revision: smartRevision };", block)
-        self.assertIn(".then(drainPendingRefresh);", block)
-        queue = _block(self.js, "function drainPendingRefresh()")
-        self.assertIn("smartHighlight({ refresh: true });", queue)
-        # 排的是哪一页就冲哪一页发:等的过程里翻页,那一笔不再替他花出去
+        current = _block(block, "if (smartInFlight.revision === revision)")
+        self.assertIn("if (!refresh || !smartInFlight.auto)", current)
+        self.assertIn("smartInFlight.manual = true;", current)
+        self.assertIn("pendingSmart = { page: page, revision: revision, opts: opts };", block)
+        self.assertIn("if (auto && pendingSmart) return;", block)
+        self.assertIn("drainPendingSmart();", _block(block, "finally {"))
+        queue = _block(self.js, "function drainPendingSmart()")
+        self.assertIn("smartHighlight(pending.opts);", queue)
         self.assertIn("pagePath() !== pending.page", queue)
         self.assertIn("smartRevision !== pending.revision", queue)
+        self.assertIn("resetSmartQueue();", _block(self.js, "function onPageChange()"))
 
     def test_smart_annotation_does_not_double_spend(self):
-        """重新生成通过进行中的请求状态防止重复调用。"""
-        block = _block(self.js, "function setSmartBusy(")
-        self.assertIn("smartInFlight = kind;", block)
-        self.assertIn("if (smartInFlight !== null) {", _block(self.js, "function smartHighlight("))
+        """计算正文指纹期间也要合并重复请求。"""
+        block = _block(self.js, "function smartHighlight(")
+        self.assertLess(block.index("if (smartInFlight !== null) {"), block.index("smartInFlight = job;"))
+        self.assertLess(block.index("smartInFlight = job;"), block.index("await store.smartContentDigest("))
+        cleanup = _block(block, "finally {")
+        self.assertLess(cleanup.index("smartInFlight = null;"), cleanup.index("drainPendingSmart();"))
 
     def test_the_admin_flag_comes_from_the_server(self):
         self.assertIn("isAdmin: isAdmin", self.auth)
@@ -428,18 +431,40 @@ class TestAutomaticSmartHighlight(unittest.TestCase):
         self.assertIn("autoSmart();", _block(self.js, "function onPageChange("))
         auto = _block(self.js, "function autoSmart()")
         self.assertIn("smartHighlight({ auto: true })", auto)
-        # 页内已有这一页的结果就直接复用,不再问服务端
-        self.assertIn("applySmart(withLiveBlocks(suggestCache[page]));", auto)
+        request = _block(self.js, "function smartHighlight(")
+        self.assertLess(request.index("applySmart(withLiveBlocks(suggestCache[page]));"),
+                        request.index("requestSmartQuotes(blocks,"))
 
     def test_automatic_generation_is_scoped_to_the_model_and_density(self):
-        auto = _block(self.js, "function autoSmart()")
-        self.assertIn("store.smartDone(page, config.fingerprint)", auto)
-        settings = _block(self.js, "function highlightSettings()")
-        self.assertIn("options.fingerprint, options.density", settings)
+        run = _block(self.js, "function smartHighlight(")
+        self.assertIn("store.smartContentDigest(title, palette, blocks)", run)
+        self.assertIn("config.modelFingerprint, config.density, config.contentDigest", run)
+        self.assertLess(run.index("await store.smartContentDigest("), run.index("store.smartDone(page, config.fingerprint)"))
+        self.assertLess(run.index("store.smartDone(page, config.fingerprint)"), run.index("requestSmartQuotes(blocks,"))
+        digest = _block(self.store, "function smartContentDigest(")
+        self.assertIn('crypto.subtle.digest("SHA-256"', digest)
+        self.assertIn("JSON.stringify([title, palette, blocks])", digest)
         self.assertIn("store.markSmartDone(page, payload.fingerprint)", _block(self.js, "function applySmart("))
         self.assertIn(
             "store.markSmartDone(pagePath(), payload.fingerprint, true)", _block(self.js, "function revertSmart(payload)")
         )
+
+    def test_incomplete_highlights_remain_retryable(self):
+        complete = _block(self.js, "function completeSuggestions(")
+        self.assertIn("payload.degraded.every(", complete)
+        self.assertIn("DELIBERATE_SKIP", complete)
+        self.assertNotIn("payload.suggestions.length", complete)
+        request = _block(self.js, "function requestSmartQuotes(")
+        self.assertLess(request.index("completeSuggestions(response.body)"), request.index("sessionStorage.setItem("))
+        run = _block(self.js, "function smartHighlight(")
+        self.assertIn("if (completeSuggestions(res.body)) suggestCache[page] = res.body;", run)
+        self.assertIn("auto && attemptedAuto === config.fingerprint", run)
+        apply = _block(self.js, "function applySmart(")
+        self.assertIn("if (completeSuggestions(payload)) store.markSmartDone(page, payload.fingerprint);", apply)
+        self.assertIn("else store.markSmartIncomplete(page);", apply)
+        incomplete = _block(self.store, "function markSmartIncomplete(")
+        self.assertIn("excluded", incomplete)
+        self.assertNotIn("fingerprint", incomplete)
 
     def test_the_record_outlives_the_annotations(self):
         """用户把自动写下的高亮删光之后,「删光了」与「从没判过」必须分得出来 ——
@@ -463,7 +488,8 @@ class TestAutomaticSmartHighlight(unittest.TestCase):
         """点 ✨ 才动界面、才把失败念出来;自动那条是后台动作。"""
         block = _block(self.js, "function smartHighlight(")
         self.assertIn("var auto = !!(opts && opts.auto);", block)
-        self.assertIn("if (!auto && pagePath() === page && smartRevision === revision && smartVisible())", block)
+        self.assertIn("manual: !auto", block)
+        self.assertIn("if (job.manual && current()) setSmartbar(text, kind);", block)
         # 面板切模式、叫出面板、撤选区都只对点击成立
         ui = block[block.index("if (!auto) {") : block.index("if (smartInFlight !== null) {")]
         self.assertIn("revealPanel();", ui)
@@ -472,20 +498,21 @@ class TestAutomaticSmartHighlight(unittest.TestCase):
 
     def test_the_automatic_pass_lands_what_it_found(self):
         block = _block(self.js, "function smartHighlight(")
-        self.assertIn('if (smartVisible()) applySmart(withLiveBlocks(res.body), { refreshed: refresh });', block)
+        self.assertIn("applySmart(withLiveBlocks(res.body), { refreshed: refresh });", block)
 
     def test_a_stale_answer_lands_on_no_page(self):
         """判分要几秒,回来时人可能已经在别的页面上 —— 块 id 是位置序号,
         两页的 b0 是两段文字,照着写下去就是错位的高亮。"""
         block = _block(self.js, "function smartHighlight(")
-        self.assertIn("if (pagePath() !== page) {", block)
-        self.assertLess(
-            block.index("suggestCache[page] = res.body;"),
-            block.index("if (pagePath() !== page) {"),
-            "结果先记账(回到那一页还能重绑),再判能不能往当前这份 DOM 上画",
-        )
-        # 换页比判分快的时候,新页别因为「上一页还在判」就一直空着
-        self.assertIn("autoSmart();", block)
+        self.assertIn("pagePath() === page && smartRevision === revision && smartVisible()", block)
+        cache_at = block.index("suggestCache[page] = res.body;")
+        self.assertLess(block.index("selected?.modelFingerprint !== config.modelFingerprint"), cache_at)
+        self.assertLess(block.index("selected.density !== config.density"), cache_at)
+        guard = block.index("if (!current() || pendingSmart?.opts?.refresh) return;")
+        self.assertLess(cache_at, guard)
+        self.assertLess(guard, block.index("applySmart(withLiveBlocks(res.body)"))
+        self.assertIn("anno.smartOwner === currentSmartOwner()", _block(self.js, "function annotationVisible("))
+        self.assertIn("smartOwner: currentSmartOwner()", _block(self.js, "function applySmart("))
 
     def test_the_smart_annotations_are_signed_with_the_model_id(self):
         """署名写生成它的那个模型型号,不写「本机」。"""

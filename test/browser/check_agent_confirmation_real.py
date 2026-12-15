@@ -71,7 +71,7 @@ class ForwardingAnnotationApi(http.server.BaseHTTPRequestHandler):
             "permitMatchesIssued": self.headers.get("X-Annotation-Permit", "") in owner.permits
             if self.headers.get("X-Annotation-Permit") else None,
             "body": parsed_request,
-            "responseStatus": response.status,
+            "status": response.status,
             "response": parsed_response,
             "responseDropped": dropped,
         }
@@ -304,7 +304,7 @@ class RealAnnotationStack:
                 "authenticated": event["authorization"].startswith("Bearer "),
                 "permitPresent": bool(event["permit"]),
                 "permitMatchesIssued": event["permitMatchesIssued"],
-                "status": event["responseStatus"],
+                "status": event["status"],
                 "operationStatus": operation.get("status"),
                 "responseDropped": event["responseDropped"],
             }
@@ -419,7 +419,7 @@ class RealServiceConfirmationAcceptance(check_agent_confirmation.AgentConfirmati
         self.assertEqual(len(writes), 1)
         create_response = writes[0]["response"]
         annotation_id = create_response["annotation"]["id"]
-        self.assertEqual(writes[0]["responseStatus"], 201)
+        self.assertEqual(writes[0]["status"], 201)
         self.assertEqual(writes[0]["authorization"], f"Bearer {self.session['token']}")
         self.assertIn(writes[0]["permit"], self.stack.api.permits)
         self.assertEqual(writes[0]["body"]["visibility"], "public")
@@ -450,8 +450,8 @@ class RealServiceConfirmationAcceptance(check_agent_confirmation.AgentConfirmati
         ]
         self.assertEqual(len(reply_permits), 1)
         self.assertEqual(len(reply_writes), 1)
-        self.assertEqual(reply_permits[0]["responseStatus"], 201)
-        self.assertEqual(reply_writes[0]["responseStatus"], 201)
+        self.assertEqual(reply_permits[0]["status"], 201)
+        self.assertEqual(reply_writes[0]["status"], 201)
         self.assertEqual(reply_permits[0]["authorization"], f"Bearer {self.session['token']}")
         self.assertEqual(reply_writes[0]["authorization"], f"Bearer {self.session['token']}")
         self.assertIn(reply_writes[0]["permit"], self.stack.api.permits)

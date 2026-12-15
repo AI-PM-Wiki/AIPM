@@ -32,6 +32,12 @@ def highlight(page, label, density, minimum, cached):
         assert result.get("cached") is True
     assert all(s["importance"] >= minimum for s in result["suggestions"])
     page.locator('.aipm-anno__smartbar[data-kind="result"]').wait_for()
+    assert page.evaluate("""density => {
+        const saved = JSON.parse(localStorage.getItem("aipm-anno-smart")).pages[location.pathname];
+        const [version, fingerprint, mode, digest] = JSON.parse(saved.fingerprint);
+        return version === "quote-v6" && fingerprint === window.AipmAI.request("highlight").fingerprint
+          && mode === density && atob(digest).length === 32 && !saved.revoked;
+    }""", density)
     quotes = page.evaluate("""() => window.__aipmAnnoStore.localList(location.pathname)
       .filter(a => a.origin === "smart").map(a => a.target.selectors.find(s => s.type === "TextQuoteSelector").exact)""")
     assert quotes and len(set(quotes)) == len(quotes)

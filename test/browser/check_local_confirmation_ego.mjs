@@ -95,7 +95,7 @@ export async function checkLocalConfirmation({ directory, taskSpace }) {
     const host = document.createElement('section');
     host.setAttribute('data-confirmation-regression', '');
     document.querySelector('.md-content__inner').prepend(host);
-    const { createAgentEntry } = await import('/_static/js/annotation-agent-entry.js?v=46');
+    const { createAgentEntry } = await import('/_static/js/annotation-agent-entry.js?v=' + window.__aipmAnnoStore.assetVersion);
     const proposal = { id: crypto.randomUUID(), requestId: crypto.randomUUID(), page: location.pathname,
       scope: 'text', quote, prefix: node.textContent.slice(0, 4), suffix: node.textContent.slice(22, 30),
       body, visibility: 'local', color: 'blue', style: 'underline' };

@@ -218,7 +218,7 @@ export async function checkRecorderPrivacy({ directory, taskSpace, spaceId }) {
       host.setAttribute('data-recorder-confirmation', '');
       document.querySelector('.md-content__inner').prepend(host);
       const node = document.createTreeWalker(document.querySelector('.md-content__inner p'), NodeFilter.SHOW_TEXT).nextNode();
-      const { createAgentEntry } = await import('/_static/js/annotation-agent-entry.js?v=46');
+      const { createAgentEntry } = await import('/_static/js/annotation-agent-entry.js?v=' + window.__aipmAnnoStore.assetVersion);
       createAgentEntry().mount({ host, proposal: { id: crypto.randomUUID(), requestId: crypto.randomUUID(), page: location.pathname,
         scope, body, visibility: 'local', color: 'blue', style: 'underline',
         ...(scope === 'text' ? { quote: node.textContent.slice(4, 22), prefix: node.textContent.slice(0, 4), suffix: node.textContent.slice(22, 30) } : {}) } });
