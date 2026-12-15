@@ -5,7 +5,7 @@ import subprocess
 import unittest
 
 from annotation_service import RealAnnotationApi
-from harness import ROOT, WORK, StaticSite, configured_port
+from harness import ROOT, WORK, StaticSite, requested_port
 
 
 class AnnotationUiCase(unittest.TestCase):
@@ -14,7 +14,7 @@ class AnnotationUiCase(unittest.TestCase):
         runtime.mkdir(parents=True, exist_ok=True)
         site = StaticSite(ROOT / "site")
         self.addCleanup(site.close)
-        api = RealAnnotationApi(ROOT, runtime, site, configured_port("AIPM_TEST_UI_PORT"), login="bRowser-Check")
+        api = RealAnnotationApi(ROOT, runtime, site, requested_port("AIPM_TEST_UI_PORT"), login="bRowser-Check")
         self.addCleanup(api.close)
         site.set_local_api({"annotation": api.base, "agent": api.base})
         config = runtime / "config.json"

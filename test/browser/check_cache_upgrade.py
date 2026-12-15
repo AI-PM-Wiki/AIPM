@@ -35,7 +35,7 @@ from bs4 import BeautifulSoup
 
 from playwright.sync_api import sync_playwright
 
-from harness import WORK, ANNO_ORIGIN, AnnotationApi, Browser, StaticSite, REASON_FOREIGN_RESOURCE, assert_no_page_errors, build_site
+from harness import WORK, AnnotationApi, Browser, StaticSite, REASON_FOREIGN_RESOURCE, assert_no_page_errors, build_site
 
 #: 「旧」取的是把 chat-widget.js 改掉却没 +1 版本号的那个提交 —— 也就是原审查
 #: 意见里复现出来的那个状态(`chat-widget.js?v=31` 一直命中旧缓存)。
@@ -118,10 +118,10 @@ class CacheUpgradeTest(unittest.TestCase):
         self.assertNotEqual(old_asset, new_asset)
         self.assertTrue(parse_qs(urlsplit(new_asset).query).get("v"))
 
-        browser = Browser(self.engine, self.site.base)
+        browser = Browser(self.engine, self.site.base, annotation=self.api.base)
         try:
             browser.context.route(LEGACY_ANNO_ORIGIN + "/**", lambda route:
-                                  route.continue_(url=ANNO_ORIGIN + urlsplit(route.request.url).path +
+                                  route.continue_(url=self.api.base + urlsplit(route.request.url).path +
                                                   ("?" + urlsplit(route.request.url).query if urlsplit(route.request.url).query else "")))
             page = browser.page
             # 旧站两次加载都会请求智能批注，刷新前核验各自的响应。

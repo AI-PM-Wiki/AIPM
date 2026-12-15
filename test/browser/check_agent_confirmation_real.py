@@ -22,8 +22,6 @@ from playwright.sync_api import sync_playwright
 
 from harness import (
     AGENT_SERVER,
-    ANNO_ORIGIN,
-    ANNO_PORT,
     ROOT,
     WORK,
     AgentServer,
@@ -31,13 +29,12 @@ from harness import (
     StaticSite,
     RealModel,
     configured_port,
+    requested_port,
     assert_no_page_errors,
     build_site,
 )
 
 
-SERVICE_PORT = configured_port("AIPM_TEST_CONFIRMATION_SERVICE_PORT")
-SERVICE_ORIGIN = f"http://127.0.0.1:{SERVICE_PORT}"
 PINNED_SERVICE_COMMIT = subprocess.check_output(
     ["git", "rev-parse", "HEAD:annotation-server"], cwd=ROOT, text=True,
 ).strip()
@@ -54,8 +51,8 @@ class ForwardingAnnotationApi(http.server.BaseHTTPRequestHandler):
             for name, value in self.headers.items()
             if name.lower() not in {"host", "connection", "content-length", "transfer-encoding"}
         }
-        headers["Host"] = f"127.0.0.1:{SERVICE_PORT}"
-        upstream = http.client.HTTPConnection("127.0.0.1", SERVICE_PORT, timeout=20)
+        headers["Host"] = f"127.0.0.1:{self.server.service_port}"
+        upstream = http.client.HTTPConnection("127.0.0.1", self.server.service_port, timeout=20)
         upstream.request(self.command, self.path, body=payload, headers=headers)
         response = upstream.getresponse()
         response_body = response.read()
@@ -119,7 +116,9 @@ class RecordedRealAnnotationApi:
         self.archived_requests: list[dict] = []
         self.permits: set[str] = set()
         self._lock = threading.Lock()
-        self.httpd = http.server.ThreadingHTTPServer(("127.0.0.1", ANNO_PORT), ForwardingAnnotationApi)
+        port = requested_port("AIPM_TEST_ANNOTATION_PORT")
+        self.httpd = http.server.ThreadingHTTPServer(("127.0.0.1", port), ForwardingAnnotationApi)
+        self.base = f"http://127.0.0.1:{self.httpd.server_port}"
         self.httpd.owner = self
         self.thread = threading.Thread(target=self.httpd.serve_forever, daemon=True)
         self.thread.start()
@@ -143,7 +142,7 @@ class RecordedRealAnnotationApi:
 
     def login(self) -> dict:
         request = urllib.request.Request(
-            ANNO_ORIGIN + "/api/auth/dev",
+            self.base + "/api/auth/dev",
             data=b"{}",
             headers={"Content-Type": "application/json"},
             method="POST",
@@ -196,11 +195,13 @@ class RealAnnotationStack:
         startup.callback(self.engine.close)
 
     def start_service(self):
+        port = configured_port("AIPM_TEST_CONFIRMATION_SERVICE_PORT")
+        self.api.httpd.service_port = port
         self.service_log = self.service_log_path.open("a", encoding="utf-8")
         env = dict(
             os.environ,
             HOST="127.0.0.1",
-            PORT=str(SERVICE_PORT),
+            PORT=str(port),
             DEV_AUTH_BYPASS="true",
             DEV_AUTH_LOGIN="browser-protocol-check",
             DATA_DIR=str(self.data),
@@ -228,7 +229,7 @@ class RealAnnotationStack:
             if self.service.poll() is not None:
                 raise AssertionError(self.service_log_path.read_text(encoding="utf-8"))
             try:
-                with urllib.request.urlopen(SERVICE_ORIGIN + "/healthz", timeout=1):
+                with urllib.request.urlopen(f"http://127.0.0.1:{port}/healthz", timeout=1):
                     return
             except (urllib.error.URLError, TimeoutError):
                 time.sleep(0.1)
@@ -356,7 +357,8 @@ class RealServiceConfirmationAcceptance(check_agent_confirmation.AgentConfirmati
     def setUp(self):
         self.stack.api.reset()
         self.stack.reset_storage()
-        self.browser = Browser(self.stack.engine, self.stack.site.base, also_ours=(ANNO_ORIGIN,))
+        self.browser = Browser(self.stack.engine, self.stack.site.base, agent=self.stack.agent.base,
+                               annotation=self.stack.api.base, also_ours=(self.stack.api.base,))
         self.addCleanup(self.browser.close)
         self.page = self.browser.page
         self.session = self.stack.api.login()

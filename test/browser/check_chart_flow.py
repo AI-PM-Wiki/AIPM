@@ -182,7 +182,8 @@ class ChartFlowCase(unittest.TestCase):
         self.server = self.stack.server
         # 记录代理共用请求记录，每个用例检查当前范围。
         self.model_seen = len(self.model.messages())
-        self.browser = Browser(self.stack.engine, self.site.base, service_workers=self.service_workers)
+        self.browser = Browser(self.stack.engine, self.site.base, service_workers=self.service_workers,
+                               agent=self.server.base)
         self.addCleanup(self.browser.close)
         self.configure_browser()
         self.page = self.browser.goto(RAG_PAGE)

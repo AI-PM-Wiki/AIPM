@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import http.client
 import http.server
+from contextlib import ExitStack
 import json
 import os
 from pathlib import Path
@@ -22,20 +23,21 @@ class RealAnnotationApi:
         self.site = site
         self.work = work / "annotation-api"
         self.work.mkdir(parents=True, exist_ok=True)
-        with socket.socket() as listener:
-            listener.bind(("127.0.0.1", int(os.environ.get("AIPM_TEST_ANNOTATION_SERVICE_PORT", "0"))))
-            self.service_port = listener.getsockname()[1]
-        self.port = port
         self.requests: list[dict] = []
         self.drop_next_write_response = False
         self.service = None
         self.log = None
         self.http = urllib.request.build_opener(urllib.request.ProxyHandler({}))
-        self.reset(login)
-        self._httpd = http.server.ThreadingHTTPServer(("127.0.0.1", port), _AnnotationForwarder)
-        self._httpd.owner = self
-        self.thread = threading.Thread(target=self._httpd.serve_forever, daemon=True)
-        self.thread.start()
+        with ExitStack() as startup:
+            self._httpd = http.server.ThreadingHTTPServer(("127.0.0.1", port), _AnnotationForwarder)
+            startup.callback(self._httpd.server_close)
+            self.port = self._httpd.server_port
+            self._httpd.owner = self
+            startup.callback(self.stop_service)
+            self.reset(login)
+            self.thread = threading.Thread(target=self._httpd.serve_forever, daemon=True)
+            self.thread.start()
+            startup.pop_all()
 
     @property
     def base(self) -> str:
@@ -57,6 +59,9 @@ class RealAnnotationApi:
         self.start_service(login)
 
     def start_service(self, login: str = "browser-check") -> None:
+        with socket.socket() as listener:
+            listener.bind(("127.0.0.1", int(os.environ.get("AIPM_TEST_ANNOTATION_SERVICE_PORT", "0"))))
+            self.service_port = listener.getsockname()[1]
         self.log = (self.data / "service.log").open("a", encoding="utf-8")
         # 这份环境由用例完全决定,不从启动它的 shell 继承任何变量:继承会把开发机上的
         # ANTHROPIC_API_KEY 这类凭据带进服务,让判分 provider 由「未配置」变成「可用」,

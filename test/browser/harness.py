@@ -52,22 +52,20 @@ def trace_http(event: str, **fields) -> None:
             stream.write(json.dumps({"event": event, "time": time.time(),
                                      "pid": os.getpid(), **fields}) + "\n")
 
-def configured_port(name: str) -> int:
+def requested_port(name: str) -> int:
     value = os.environ.get(name)
-    if value is not None:
-        port = int(value)
-        if not 1 <= port <= 65535:
-            raise ValueError(f"invalid loopback port: {name}")
-        with socket.socket() as listener:
-            listener.bind(("127.0.0.1", port))
-            return listener.getsockname()[1]
+    if value is None:
+        return 0
+    port = int(value)
+    if not 1 <= port <= 65535:
+        raise ValueError(f"invalid loopback port: {name}")
+    return port
+
+
+def configured_port(name: str) -> int:
     with socket.socket() as listener:
-        listener.bind(("127.0.0.1", 0))
+        listener.bind(("127.0.0.1", requested_port(name)))
         return listener.getsockname()[1]
-
-
-AGENT_PORT = configured_port("AIPM_TEST_AGENT_PORT")
-AGENT_ORIGIN = f"http://127.0.0.1:{AGENT_PORT}"
 
 
 def run(cmd: list[str], cwd: Path = ROOT, **kwargs) -> subprocess.CompletedProcess:
@@ -511,20 +509,18 @@ def free_port() -> int:
         return s.getsockname()[1]
 
 
-#: 当前验收进程使用的独立批注端点。
-ANNO_PORT = configured_port("AIPM_TEST_ANNOTATION_PORT")
-ANNO_ORIGIN = f"http://127.0.0.1:{ANNO_PORT}"
-
 class AnnotationApi(RealAnnotationApi):
     def __init__(self, site: StaticSite):
-        super().__init__(ROOT, WORK, site, ANNO_PORT)
+        super().__init__(ROOT, WORK, site, requested_port("AIPM_TEST_ANNOTATION_PORT"))
 
 
 class AgentServer:
     """Run the actual Agent service with its local index and authorized provider."""
 
     def __init__(self, site: StaticSite, model: RealModel, max_turns: int = 2,
-                 search_index_url: str | None = None, *, port: int = AGENT_PORT):
+                 search_index_url: str | None = None, *, port: int | None = None):
+        if port is None:
+            port = configured_port("AIPM_TEST_AGENT_PORT")
         self.base = f"http://127.0.0.1:{port}"
         self.proc = subprocess.Popen(
             ["node", "--import", "tsx", "src/server.ts"],
@@ -635,7 +631,6 @@ def origin_of(url: str | None) -> tuple[str, str, int] | None:
 AMBIENT_ORIGINS = tuple(
     origin
     for origin in (
-        origin_of(ANNO_ORIGIN),
         origin_of("https://api.github.com"),
         origin_of("https://giscus.app"),
         origin_of("https://umami.nvc.ac"),
@@ -727,17 +722,21 @@ class Browser:
     同时成立才挡下:抛出位置在主题自己的脚本里、消息里那个地址确实在别人那里、
     浏览器自己报过它没加载成。少一样就是我们的错误,照旧计入失败。"""
 
-    def __init__(self, engine, base: str, service_workers: str = "allow", also_ours=()):
+    def __init__(self, engine, base: str, service_workers: str = "allow", also_ours=(),
+                 *, agent: str | None = None, annotation: str | None = None):
+        agent = agent or f"http://127.0.0.1:{free_port()}"
+        annotation = annotation or f"http://127.0.0.1:{free_port()}"
+        self.annotation_origin = origin_of(annotation)
         self.context = engine.new_context(service_workers=service_workers)
         self.context.add_init_script(path=str(ROOT / "test/browser/block_external_uploads.js"))
         self.context.add_init_script(
-            "window.__aipmLocalApi = " + json.dumps({"agent": AGENT_ORIGIN, "annotation": ANNO_ORIGIN})
+            "window.__aipmLocalApi = " + json.dumps({"agent": agent, "annotation": annotation})
         )
         self.page = self.context.new_page()
         self.base = base
         self.ours = {
             o
-            for o in (origin_of(base), origin_of(AGENT_ORIGIN), *(origin_of(u) for u in also_ours))
+            for o in (origin_of(base), origin_of(agent), *(origin_of(u) for u in also_ours))
             if o is not None
         }
         self.page_errors: list[dict] = []
@@ -763,7 +762,7 @@ class Browser:
     def is_ambient(self, url: str | None) -> bool:
         """这个地址属于底座外面还会被碰到的那些服务(见 AMBIENT_ORIGINS)。"""
         origin = origin_of(url)
-        return origin is not None and origin in AMBIENT_ORIGINS
+        return origin is not None and (origin == self.annotation_origin or origin in AMBIENT_ORIGINS)
 
     def is_theme_script(self, url: str | None) -> bool:
         """这个地址是不是主题自己那几份脚本。
