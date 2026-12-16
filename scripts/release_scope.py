@@ -48,7 +48,7 @@ RULES = {
     "docs/_static/js/annotation-store.js": ANNOTATIONS,
     "docs/_static/js/ai-settings.js": PLATFORM | HEADER,
     "docs/_static/css/ai-settings.css": PLATFORM | HEADER,
-    "docs/_static/js/site-admin.js": ANNOTATIONS,
+    "docs/_static/js/site-admin.js": ANNOTATIONS | modules("check_chat_mobile"),
     "docs/_static/css/site-admin.css": ANNOTATIONS,
     "docs/_static/js/user-center.js": ANNOTATIONS | HEADER,
     "docs/_static/css/user-center.css": ANNOTATIONS | HEADER,
