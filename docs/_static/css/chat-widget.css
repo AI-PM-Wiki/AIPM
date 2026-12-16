@@ -953,8 +953,7 @@ html.aipm-chat-mode--sheet .aipm-chat__empty {
   color: var(--md-default-fg-color--light);
 }
 .aipm-chat__proposal-state:empty { display: none; }
-.aipm-chat__proposal button:focus-visible,
-.aipm-chat__proposal select:focus-visible {
+.aipm-chat__proposal button:focus-visible {
   outline: 2px solid var(--md-accent-fg-color);
   outline-offset: 3px;
 }
@@ -977,7 +976,7 @@ html.aipm-chat-mode--sheet .aipm-chat__empty {
 html.aipm-chat-mode--sheet .aipm-chat__composer {
   margin-bottom: max(.8rem, env(safe-area-inset-bottom));
 }
-.aipm-chat__composer:focus-within {
+.aipm-chat__composer:focus-within:not(:has(select:focus)) {
   border-color: var(--md-accent-fg-color);
   box-shadow: 0 0 0 2px var(--md-accent-fg-color--transparent);
 }
@@ -1200,7 +1199,7 @@ html.aipm-chat-mode--sheet .aipm-chat__composer {
   border-radius: .45rem;
 }
 .aipm-chat__web select {
-  appearance: none;
+  --select-end: 22px;
   margin: 0;
   border: 0;
   border-radius: inherit;
@@ -1210,11 +1209,7 @@ html.aipm-chat-mode--sheet .aipm-chat__composer {
   font: inherit;
   font-size: .65rem;
   color: inherit;
-  background: transparent;
-}
-.aipm-chat__web select option {
-  background: var(--md-default-bg-color);
-  color: var(--md-default-fg-color);
+  background-color: transparent;
 }
 .aipm-chat__web svg {
   position: absolute;
@@ -1228,19 +1223,10 @@ html.aipm-chat-mode--sheet .aipm-chat__composer {
   fill: none;
   pointer-events: none;
 }
-.aipm-chat__web svg:last-child {
-  left: auto;
-  right: .15rem;
-  width: .65rem;
-}
 .aipm-chat__web:hover,
 .aipm-chat__web[data-mode="always"] {
   color: var(--md-accent-fg-color);
   background: var(--md-accent-fg-color--transparent);
-}
-.aipm-chat__web select:focus-visible {
-  outline: 2px solid var(--md-accent-fg-color);
-  outline-offset: 1px;
 }
 html.aipm-chat-mode--sheet .aipm-chat[data-snap="peek"] .aipm-chat__options,
 html.aipm-chat-mode--sheet .aipm-chat[data-snap="half"] .aipm-chat__options,

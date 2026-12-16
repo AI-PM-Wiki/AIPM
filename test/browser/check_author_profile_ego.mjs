@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { waitForEditorLayout } from './editor_input_trace.mjs';
 
 const publicPath = user => '/account/#user/' + user.githubId + '/ai/rag/';
 
@@ -35,7 +36,9 @@ async function checkPersonalLists(page, config, user, resize) {
     const labels = ['public', 'private', 'local'];
     assert.deepEqual(await bodies(), [...labels.map(label => prefix + label), ...extra].sort());
     for (const label of labels) {
-      await page.selectOption(scope, label);
+      const name = { public: '公开', private: '私有', local: '仅本机' }[label];
+      await page.click(scope);
+      await page.click(`.aipm-select-list:popover-open [role="option"]:text-is("${name}")`);
       assert.deepEqual(await bodies(), [prefix + label, ...(label === 'local' ? extra : [])].sort());
     }
     await page.selectOption(scope, 'all');
@@ -92,7 +95,9 @@ export async function checkPublicProfile(page, config, user, publicCard, resize)
   await page.waitForURL(config.site + '/ai/rag/');
   await page.waitForFunction(() => document.activeElement.matches('[data-reply-id]') &&
     document.activeElement.querySelector('.aipm-anno__reply-body').innerText === 'Reply public');
-  await page.click(publicCard + ' .aipm-anno__chead .aipm-anno__cavatar');
+  const avatar = publicCard + ' .aipm-anno__chead .aipm-anno__cavatar';
+  assert.ok((await waitForEditorLayout(page, avatar)).ready);
+  await page.click(avatar);
   await page.waitForURL(config.site + path);
   await checkPublicContent(page, user);
   await page.goto(config.site + '/account/#user/0/ai/rag/');

@@ -155,11 +155,21 @@ class SmartAnnotationCase(unittest.TestCase):
         for width, value in [(320, "balanced"), (390, "sparse"), (760, "detailed"), (1380, "balanced")]:
             with self.subTest(width=width):
                 self.page.set_viewport_size({"width": width, "height": 900})
-                density.select_option(value)
+                density.click()
+                menu = self.page.get_by_role("listbox", name="高亮密度")
+                expect(menu).to_be_visible()
+                label = {"sparse": "精简", "balanced": "适中", "detailed": "详细"}[value]
+                menu.get_by_role("option", name=label).click()
+                expect(density).to_be_focused()
+                expect(density).to_have_css("outline-style", "none")
                 expect(settings.get_by_role("combobox", name="智能高亮模型")).to_be_visible()
                 self.assertEqual(self.page.evaluate("window.AipmAI.request('highlight').density"), value)
                 self.assertTrue(settings.evaluate("""el => [el, el.parentNode.querySelector('.aipm-anno__filters')]
                   .every(node => node.scrollWidth <= node.clientWidth + 1)"""))
+        density.press("Enter")
+        self.page.keyboard.press("Escape")
+        expect(settings).to_be_visible()
+        expect(density).to_be_focused()
         density.press("Escape")
         expect(settings).to_be_hidden()
         expect(button).to_be_focused()

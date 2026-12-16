@@ -710,34 +710,21 @@ html.aipm-anno-mode--dock .aipm-anno__filters {
   height: .85rem;
   pointer-events: none;
 }
-.aipm-anno__filter svg:last-child {
-  left: auto;
-  right: .22rem;
-  fill: currentColor;
-}
 .aipm-anno__filter select {
-  appearance: none;
+  --select-end: 24px;
   min-height: 1.75rem;
   padding: 0 1.18rem 0 1.5rem;
   border: 0;
   border-radius: .4rem;
   color: inherit;
-  background: var(--aipm-anno-soft);
+  background-color: var(--aipm-anno-soft);
   font-family: inherit;
   font-size: .68rem;
   font-weight: 500;
   cursor: pointer;
 }
-.aipm-anno__filter option {
-  color: var(--md-default-fg-color);
-  background: var(--md-default-bg-color);
-}
 .aipm-anno__filter:hover {
   color: var(--aipm-anno-accent);
-}
-.aipm-anno__filter select:focus-visible {
-  outline: 2px solid var(--md-accent-fg-color);
-  outline-offset: 2px;
 }
 .aipm-anno__filters [hidden] {
   display: none;
@@ -933,15 +920,12 @@ button.aipm-anno__vischip svg:last-child {
   color: var(--md-default-fg-color--light);
 }
 button.aipm-anno__vischip:hover,
+button.aipm-anno__vischip:focus-visible,
 button.aipm-anno__vischip[aria-expanded="true"] {
   background: var(--aipm-anno-soft);
 }
 button.aipm-anno__vischip[aria-expanded="true"] svg:last-child {
   transform: rotate(180deg);
-}
-button.aipm-anno__vischip:focus-visible {
-  outline: 2px solid var(--md-accent-fg-color);
-  outline-offset: 1px;
 }
 .aipm-anno__vispop,
 .aipm-anno__vislist {
@@ -983,8 +967,8 @@ button.aipm-anno__vischip:focus-visible {
   border: 1px solid var(--aipm-anno-divider);
   border-radius: 12px;
   color: var(--md-default-fg-color);
-  background: var(--aipm-anno-surface);
-  box-shadow: 0 8px 28px -6px #10182830, 0 2px 6px #1018280d;
+  background: var(--pm-menu-bg);
+  box-shadow: var(--pm-menu-shadow);
 }
 .aipm-anno__toolmenu {
   width: 144px;
@@ -1019,8 +1003,10 @@ button.aipm-anno__vischip:focus-visible {
   background: var(--aipm-anno-soft);
 }
 .aipm-anno__toolmenu .aipm-anno__ibtn:focus-visible {
-  outline-offset: -2px;
-  background: var(--aipm-anno-soft);
+  outline: none;
+  background: var(--pm-menu-hover);
+  text-decoration: underline 2px currentColor;
+  text-underline-offset: 4px;
 }
 .aipm-anno__toolmenu .aipm-anno__ibtn.is-danger {
   position: relative;
@@ -1747,16 +1733,22 @@ button.aipm-anno__vischip:focus-visible {
   display: flex;
   align-items: center;
   gap: .45rem;
-  padding: .4rem .5rem;
+  min-height: 38px;
+  padding: 6px 10px;
   border: 0;
-  border-radius: .25rem;
+  border-radius: 7px;
   color: var(--md-default-fg-color);
   background: transparent;
   font-family: inherit;
-  font-size: .75rem;
+  font-size: 14px;
+  line-height: 1.5;
   text-align: left;
   white-space: nowrap;
   cursor: pointer;
+}
+@media (any-pointer: coarse), (max-width: 840px) {
+  .aipm-anno__vislist button,
+  .aipm-anno__vispop button { min-height: 44px; }
 }
 .aipm-anno__vislist button svg,
 .aipm-anno__vispop button svg {
@@ -1770,13 +1762,15 @@ button.aipm-anno__vischip:focus-visible {
   margin-left: auto;
   visibility: hidden;
 }
-.aipm-anno__vislist button:hover,
-.aipm-anno__vispop button:hover {
-  background: var(--md-default-fg-color--lightest);
+.aipm-anno__vislist button:is(:hover, :focus-visible),
+.aipm-anno__vispop button:is(:hover, :focus-visible) {
+  outline: none;
+  background: var(--pm-menu-hover);
 }
 .aipm-anno__vislist button.is-active,
 .aipm-anno__vispop button.is-active {
   color: var(--md-accent-fg-color);
+  background: var(--pm-accent-soft);
   font-weight: 600;
 }
 .aipm-anno__vislist button.is-active svg:last-child,
@@ -1948,7 +1942,8 @@ button.aipm-anno__vischip:focus-visible {
 .aipm-anno__actions .aipm-anno__save:hover:not(:disabled) {
   background-color: color-mix(in srgb, var(--aipm-anno-accent) 85%, var(--md-default-fg-color));
 }
-.aipm-anno__actions button:focus-visible {
+.aipm-anno__actions > button:focus-visible,
+.aipm-anno__actions .aipm-anno__dot:focus-visible {
   outline: 2px solid var(--aipm-anno-accent);
   outline-offset: -1px;
 }
@@ -2070,7 +2065,6 @@ button.aipm-anno__vischip:focus-visible {
 @media (pointer: coarse), (max-width: 48em) {
   .aipm-anno__draft .aipm-anno__input { font-size: max(16px, .75rem); }
   .aipm-anno__replybox .aipm-anno__input--reply { font-size: max(16px, .75rem); }
-  .aipm-anno__vislist button, .aipm-anno__vispop button { min-height: 44px; }
   .aipm-anno__pop-row button {
     width: 44px;
     height: 44px;

@@ -1,3 +1,6 @@
+body { --uc-danger: #b32834; }
+body[data-md-color-scheme="slate"] { --uc-danger: #ff9ea6; }
+
 #aipm-account-menu:not([hidden]) {
   display: grid;
   align-items: stretch;
@@ -7,7 +10,8 @@
   padding: 6px;
   gap: 2px;
   border-radius: 12px;
-  box-shadow: 0 8px 30px rgb(0 0 0 / 14%);
+  background: var(--pm-menu-bg);
+  box-shadow: var(--pm-menu-shadow);
 }
 #aipm-account-menu .aipm-anno__acct-name {
   overflow-wrap: anywhere;
@@ -28,12 +32,20 @@
   border-radius: 7px;
   text-decoration: none;
 }
-#aipm-account-menu :is(a, button):is(:hover, :focus-visible) {
+#aipm-account-menu a:hover {
   color: var(--md-typeset-a-color);
   background: var(--pm-accent-soft);
 }
+#aipm-account-menu :is(a, button):focus-visible {
+  outline: none;
+  text-decoration: underline 2px currentColor;
+  text-underline-offset: 4px;
+}
 #aipm-account-menu a[hidden] { display: none; }
-#aipm-account-menu .aipm-anno__logout { color: var(--pm-muted); }
+#aipm-account-menu button.aipm-anno__logout { color: var(--uc-danger); }
+#aipm-account-menu .aipm-anno__logout:is(:hover, :focus-visible) {
+  background: color-mix(in srgb, currentColor 9%, transparent);
+}
 
 body:has([data-aipm-account]) :is(.aipm-chat__fab, .aipm-summary-entry, .aipm-anno-entry),
 body:not(:has([data-aipm-account])) .md-header .uc-home,
@@ -75,7 +87,6 @@ body:has([data-aipm-account]) .md-main {
   --uc-muted: #616c80;
   --uc-bg: var(--md-default-bg-color);
   --uc-subtle: #f5f7fb;
-  --uc-danger: #b32834;
   color: var(--uc-fg);
   font: 14px/1.6 var(--md-text-font-family);
   max-width: 1120px;
@@ -91,14 +102,13 @@ body:has([data-aipm-account]) .md-main {
   --uc-muted: #aab3c6;
   --uc-line: #303644;
   --uc-subtle: #20252e;
-  --uc-danger: #ff9ea6;
   color-scheme: dark;
 }
 [data-aipm-account] [hidden] { display: none !important; }
 [data-aipm-account] strong { font-weight: 640; }
 [data-aipm-account] :is(a, button) { -webkit-tap-highlight-color: transparent; touch-action: manipulation; }
 [data-aipm-account] a { text-decoration: none; }
-[data-aipm-account] :is(a, button, select, input, textarea):focus-visible {
+[data-aipm-account] :is(a, button, input, textarea):focus-visible {
   outline: 2px solid var(--uc-accent);
   outline-offset: 2px;
 }

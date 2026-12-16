@@ -257,6 +257,54 @@ class ReadingPlatformCase(unittest.TestCase):
                 browser.close()
                 engine.close()
 
+    def test_model_menu_groups_and_disabled_choices(self):
+        site = self.env["PREVIEW_SITE"]
+        with sync_playwright() as runner:
+            engine = runner.chromium.launch()
+            browser = Browser(engine, site, agent=self.origin, annotation=self.origin, also_ours=(self.origin,))
+            page = browser.page
+            try:
+                page.set_viewport_size({"width": 320, "height": 640})
+                page.goto(site + "/account/#providers")
+                page.get_by_role("button", name="添加服务", exact=True).click()
+                editor = page.locator(".ais-editor")
+                editor.get_by_label("服务名称").fill("个人服务（文章阅读、智能批注与知识库问答）")
+                editor.get_by_label("API 协议").click()
+                page.get_by_role("listbox", name="API 协议").get_by_role("option", name="Anthropic Compatible").click()
+                expect(editor.get_by_label("API 协议")).to_have_value("anthropic")
+                editor.get_by_label("API Base URL").fill(os.environ["AIPM_REAL_MODEL_BASE_URL"])
+                editor.get_by_label("模型名称").fill(os.environ["AIPM_REAL_MODEL_NAME"])
+                editor.get_by_label("API Key").fill(os.environ["AIPM_REAL_MODEL_API_KEY"])
+                editor.get_by_role("button", name="保存服务").click()
+                page.locator('.uc-nav a[href="#ai"]').click()
+                control = page.get_by_role("combobox", name="智能高亮模型")
+                menu = page.get_by_role("listbox", name="智能高亮模型")
+                control.click()
+                expect(menu.get_by_role("group", name="站点模型")).to_be_visible()
+                personal = menu.get_by_role("group", name="个人服务 · 个人付费").get_by_role("option")
+                expect(personal).to_be_visible()
+                self.assertTrue(menu.evaluate("""el => {
+                    const bounds = el.getBoundingClientRect();
+                    return bounds.left >= 0 && bounds.right <= innerWidth && el.scrollWidth <= el.clientWidth;
+                }"""))
+                personal.click()
+                self.assertTrue(page.evaluate("window.AipmAI.request('highlight').personal"))
+                other = browser.context.new_page()
+                other.goto(site + "/account/#ai")
+                other.wait_for_function("window.__aipmIntegrityReady && window.AipmAI.ready()")
+                other.get_by_role("combobox", name="智能高亮模型").click()
+                choices = other.get_by_role("listbox", name="智能高亮模型")
+                expect(choices.get_by_role("option", selected=True)).to_be_disabled()
+                other.keyboard.press("End")
+                expect(choices.locator(".is-active")).to_be_enabled()
+                other.keyboard.press("Enter")
+                expect(choices).to_be_hidden()
+                self.assertFalse(other.evaluate("window.AipmAI.request('highlight').personal"))
+                self.assertFalse(browser.page_errors)
+            finally:
+                browser.close()
+                engine.close()
+
     def test_catalog_discovery(self):
         site = self.env["PREVIEW_SITE"]
         with sync_playwright() as runner:

@@ -196,7 +196,11 @@ export async function checkAnnotationUi(configPath, phase, spaceId) {
           if (width === 1280) await checkFilterDivider();
           await checkList(mode, 'all');
           for (const value of ['public', 'private', 'local', 'all']) {
-            await page.selectOption(filter, value);
+            await page.click(filter);
+            const menu = '.aipm-select-list:popover-open';
+            await page.waitForSelector(menu, { state: 'visible' });
+            const label = options.find(([key]) => key === value)[1];
+            await page.click(`${menu} [role="option"]:text-is("${label}")`);
             await checkList(mode, value);
           }
           result.emptyViews++;
@@ -328,6 +332,14 @@ export async function checkAnnotationUi(configPath, phase, spaceId) {
       await open('评论');
       await page.click('.aipm-anno__account');
       await checkFilterDivider();
+      assert.equal(await page.evaluate(() => getComputedStyle(document.activeElement).outlineStyle), 'none');
+      for (const [scheme, color] of [['default', 'rgb(179, 40, 52)'], ['slate', 'rgb(255, 158, 166)']]) {
+        await page.evaluate(scheme => document.body.setAttribute('data-md-color-scheme', scheme), scheme);
+        await page.hover('#aipm-account-menu a[href="/account/#profile"]');
+        assert.equal(await page.evaluate(() => getComputedStyle(document.querySelector('.aipm-anno__logout')).color), color);
+        await page.hover('.aipm-anno__logout');
+        assert.equal(await page.evaluate(() => getComputedStyle(document.querySelector('.aipm-anno__logout')).color), color);
+      }
       await page.click('.aipm-anno__logout');
       await page.waitForSelector('.aipm-anno__comment span.aipm-anno__vischip.is-public', { state: 'visible' });
       await checkVisibilityIcon(page, '.aipm-anno__comment', 'public', false);

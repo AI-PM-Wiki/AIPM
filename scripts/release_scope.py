@@ -66,6 +66,8 @@ RULES = {
     "docs/_static/css/article-summary.css": HEADER | modules("check_chat_mobile", "check_ai_platform"),
     "docs/_static/js/panel-shared.js": CHAT | ANNOTATIONS | HEADER,
     "docs/_static/css/panel-shared.css": CHAT | ANNOTATIONS | HEADER,
+    "docs/_static/js/site-select.js": PLATFORM | HEADER,
+    "docs/_static/css/site-select.css": PLATFORM | HEADER,
     "docs/_static/js/chart-context.js": modules("check_chart_flow", "check_chat_mobile"),
     "docs/_static/css/chart-context.css": modules("check_chart_flow", "check_chat_mobile"),
     "docs/_static/js/mermaid-zoom.js": modules("check_reading_style", "check_chart_flow"),
