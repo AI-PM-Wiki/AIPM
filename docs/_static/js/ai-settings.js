@@ -199,27 +199,52 @@
     b.addEventListener("click", action);
     return b;
   }
+  function quickOptions(select, feature, settings, models, policy, current) {
+    const active = settings[feature];
+    const options = new Map();
+    function add(name, id, disabled = false) {
+      if (!name || options.has(name)) return;
+      const option = new Option(name, id);
+      option.disabled = disabled;
+      options.set(name, option);
+    }
+    if (current && (!current.personal || secret(current.provider))) add(current.model, active);
+    if (policy?.model) add(policy.model, current === null ? active : "site");
+    for (const [id, item] of models) {
+      if (!item.personal || secret(item.provider)) add(item.model, id);
+    }
+    if (current?.personal && !secret(current.provider)) add(current.model, active, true);
+    if (!options.size) add(initialized ? "暂无可用模型" : "正在获取模型…", "", true);
+    select.replaceChildren(...options.values());
+    select.value = active;
+    if (select.selectedIndex < 0) {
+      const unavailable = new Option(current?.model || "请选择模型", active, false, true);
+      unavailable.disabled = unavailable.hidden = true;
+      select.add(unavailable);
+      select.title = "请在 AI 设置中检查模型和密钥";
+    } else {
+      select.title = select.selectedOptions[0].label + (current?.personal ? "（个人付费）" : "");
+    }
+  }
   function modelOptions(select, feature, quick) {
     const settings = read();
     const policy = catalog?.features[feature];
     const models = choices(feature, settings);
-    const site = policy?.model || "站点默认";
     const current = selection(feature, settings);
-    const name = current?.model || site;
+    if (quick) return quickOptions(select, feature, settings, models, policy, current);
     select.replaceChildren();
     if (feature === "default") {
       select.add(new Option("使用各功能的站点默认模型", ""));
     } else {
-      const inherited = current?.personal ? "个人 · " + name : name;
-      select.add(new Option(quick && !settings[feature] ? inherited : "跟随个人默认", ""));
-      select.add(new Option("站点默认" + (policy?.model ? " · " + site : ""), "site"));
+      select.add(new Option("跟随个人默认", ""));
+      select.add(new Option("站点默认" + (policy?.model ? " · " + policy.model : ""), "site"));
     }
     for (const personal of [false, true]) {
       const group = el("optgroup");
       group.label = personal ? "个人服务 · 个人付费" : "站点模型";
       for (const [id, item] of models) {
         if (!!item.personal !== personal) continue;
-        const label = (quick && personal ? "个人 · " : "") + item.model + " · " + item.provider.name;
+        const label = item.model + " · " + item.provider.name;
         const missing = personal && !secret(item.provider);
         const option = new Option(label + (missing ? "（需填写密钥）" : ""), id);
         option.disabled = missing;
@@ -232,20 +257,15 @@
       missing.disabled = true;
       select.add(missing);
     }
-    if (quick) select.add(new Option("管理 AI 设置…", "manage"));
     select.value = settings[feature];
-    select.title = current === undefined ? "所选模型不可用" : name + (current?.personal ? "（个人付费）" : "");
+    select.title = current === undefined ? "所选模型不可用" :
+      (current?.model || policy?.model || "站点默认") + (current?.personal ? "（个人付费）" : "");
   }
   function modelPicker(feature, quick) {
     const select = el("select", quick ? "aipm-model-quick" : "ais-input");
     select.setAttribute("aria-label", (features[feature] || "个人默认") + "模型");
     modelOptions(select, feature, quick);
     select.addEventListener("change", () => {
-      if (select.value === "manage") {
-        modelOptions(select, feature, quick);
-        location.assign("/account/#ai");
-        return;
-      }
       const settings = read();
       settings[feature] = select.value;
       update(settings, feature === "default" ? "all" : feature);
@@ -315,13 +335,16 @@
     return a;
   }
 
-  function servicePresets(name, protocol, address, password) {
+  function servicePresets(name, protocol, address, password, onSelect) {
     const presets = [
       ["DeepSeek", "anthropic", "https://api.deepseek.com/anthropic"],
       ["OpenAI", "openai", "https://api.openai.com/v1"],
       ["Anthropic", "anthropic", "https://api.anthropic.com"],
       ["OpenRouter", "openai", "https://openrouter.ai/api/v1"]
     ];
+    if (protocol.querySelector('option[value="jev"]')) {
+      presets.push(["Nvc", "openai", "https://api.nvc.ac"], ["Nvc Jev", "jev", "https://api.nvc.ac"]);
+    }
     const group = el("div", "ais-presets");
     group.setAttribute("role", "group");
     group.setAttribute("aria-label", "常用服务");
@@ -342,6 +365,7 @@
           address.value = url;
           address.dispatchEvent(new Event("input", { bubbles: true }));
           protocol.dispatchEvent(new Event("change", { bubbles: true }));
+          onSelect?.(url);
         }
         password.focus({ preventScroll: true });
       });
@@ -484,11 +508,10 @@
       list.scrollTop = 0;
       updateCount();
     }
-    async function loadModels(background) {
-      const payload = credentials();
+    async function loadModels(background, query) {
+      const payload = query || credentials();
       if (!payload) return;
-      const auto = background === true && !!payload.providerId;
-      if (auto) payload.cached = true;
+      if (background === true && payload.providerId) payload.cached = true;
       reset();
       const controller = new AbortController();
       active = controller;
@@ -511,11 +534,12 @@
       }
       if (active !== controller || !element.isConnected) return;
       models = result.models;
-      retrieve.textContent = "刷新列表";
-      message.textContent = models.length ? "已获取 " + models.length + " 个模型" :
+      retrieve.textContent = payload.publicPricing ? "用密钥获取模型" : "刷新列表";
+      message.textContent = payload.publicPricing ? "公开目录 · " + models.length + " 个模型，访问权限以密钥为准。" :
+        models.length ? "已获取 " + models.length + " 个模型" :
         "服务商没有返回可用模型，请手动填写模型 ID。";
       if (models.length) {
-        if (auto) expand.hidden = false;
+        if (background === true) expand.hidden = false;
         else open();
       }
     }
@@ -545,7 +569,7 @@
       (next < 0 ? filter : items[next])?.focus();
     });
     reset();
-    return { element, reset, prefetch: () => loadModels(true) };
+    return { element, header, reset, load: query => loadModels(false, query), prefetch: () => loadModels(true) };
   }
 
   function renderSettings(container, signal) {

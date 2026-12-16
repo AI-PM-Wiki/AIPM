@@ -104,7 +104,8 @@
   function assigned(config, provider) {
     return [
       ...Object.entries(features).map(([id, label]) => ({ label, ...config.features[id] })),
-      ...Object.entries(summaryViews).map(([id, label]) => ({ label, ...config.features.summary.views?.[id] }))
+      ...Object.entries(summaryViews).map(([id, label]) => ({ label, ...config.features.summary.views?.[id] })),
+      { label: "智能高亮辅助评分", ...config.scorer }
     ].filter(setting => setting.providerId === provider.id);
   }
 
@@ -172,8 +173,7 @@
         }
       }
       if (id === "highlight") {
-        const auxiliary = config.providers.find(p => p.protocol === "jev" && p.enabled);
-        if (auxiliary) line.append(hint("辅助评分 · " + auxiliary.name + " / " + auxiliary.models[0]));
+        if (config.scorer) line.append(hint("辅助评分 · " + modelLabel(config, config.scorer)));
       }
       if (recent) {
         line.append(hint("最近请求 · " + requestLabel(config, recent) + " · " + localTime(recent.at)));
@@ -316,14 +316,17 @@
     form.append(row(title("全站默认模型"), link("管理模型服务", "admin-providers")),
       hint("默认模型用于没有个人选择的请求。站点模型选择与个人 API 可分别授权。"));
     if (!choices.length) form.append(hint("请先添加并启用支持文本生成的模型服务。"));
-    function modelPicker(current, emptyLabel) {
-      const options = choices.map((choice, index) => [String(index), choice.label]);
+    function modelPicker(current, emptyLabel, entries = choices) {
+      const options = entries.map((choice, index) => [String(index), choice.label]);
       options.unshift(["", emptyLabel]);
-      const index = current ? choices.findIndex(c => c.providerId === current.providerId && c.model === current.model) : -1;
+      const index = current ? entries.findIndex(c => c.providerId === current.providerId && c.model === current.model) : -1;
       return select(options, index < 0 ? "" : String(index));
     }
     const controls = {};
     const overrides = {};
+    const scorers = config.providers.filter(p => p.enabled && p.protocol === "jev")
+      .flatMap(p => p.models.map(model => ({ providerId: p.id, label: p.name + " / " + model, model })));
+    const scorer = modelPicker(config.scorer, "关闭辅助评分", scorers);
     for (const [id, label] of Object.entries(features)) {
       const current = config.features[id];
       const model = modelPicker(current, "未配置");
@@ -344,9 +347,7 @@
           hint("各视图可单独指定默认模型。用户选择 AI 总结模型后，三个视图统一使用用户的选择。")));
       }
       if (id === "highlight") {
-        const auxiliary = config.providers.find(p => p.protocol === "jev" && p.enabled);
-        rule.append(row(hint(auxiliary ? "辅助评分 · " + auxiliary.name + " / " + auxiliary.models[0] : "Jev 辅助评分已关闭"),
-          link("管理 Jev", "admin-providers")));
+        rule.append(field("Jev 辅助评分", scorer), link("管理 Jev 服务", "admin-providers"));
       }
       form.append(rule);
     }
@@ -369,7 +370,8 @@
       if (Object.keys(next.summary.views).length && !next.summary.providerId) {
         throw new Error("请先为 AI 总结选择默认模型。");
       }
-      return save({ features: next });
+      const selected = scorers[scorer.value];
+      return save({ features: next, scorer: selected ? { providerId: selected.providerId, model: selected.model } : null });
     });
     root.append(form);
   }
@@ -404,9 +406,13 @@
       .filter(Boolean).join(" · ");
   }
 
+  function matchLabel(rate) {
+    return [rate.vendor, rate.sourceModel !== rate.model && rate.sourceModel].filter(Boolean).join(" / ");
+  }
+
   function priceEditor({ provider, baseUrl, request, getModels, protocol, inputPrice, outputPrice }) {
     const source = select(Object.entries(sources), provider?.priceSync?.source || "manual");
-    const vendor = select([], "");
+    const vendor = select([["", "按模型自动识别"]], "");
     const vendors = field("参考厂商", vendor);
     const note = feedback();
     const preview = button("预览价格", () => updatePrices());
@@ -420,11 +426,8 @@
     let serial = 0;
     const catalogs = new Map();
     const hasVendors = () => source.value === "modelsdev" || source.value === "basellm";
-    const knownVendors = new Map([
-      ["https://api.openai.com", "openai"], ["https://api.anthropic.com", "anthropic"],
-      ["https://api.deepseek.com", "deepseek"], ["https://api.moonshot.ai", "moonshotai"],
-      ["https://api.moonshot.cn", "moonshotai-cn"]
-    ]);
+    const knownVendors = new Set(["https://api.openai.com", "https://api.anthropic.com",
+      "https://api.moonshot.ai", "https://api.moonshot.cn"]);
     const origin = () => URL.canParse(baseUrl.value) ? new URL(baseUrl.value).origin : "";
     let vendorSource = provider?.priceSync?.source;
     if (provider?.priceSync?.vendor) {
@@ -433,9 +436,8 @@
     }
 
     function priceSync() {
-      if (protocol.value === "jev" || source.value === "manual") return undefined;
-      if (hasVendors()) {
-        if (!vendor.value) throw new Error("请选择参考厂商。");
+      if (source.value === "manual") return undefined;
+      if (hasVendors() && vendor.value) {
         return { source: source.value, vendor: vendor.value };
       }
       return { source: source.value };
@@ -488,7 +490,8 @@
       for (const id of getModels().slice(0, 100)) {
         const edit = edits.get(id);
         const match = price(id);
-        const tag = edit ? "手动" : match ? "已匹配" : book ? "未匹配 · 使用服务单价" : "使用服务单价";
+        const tag = edit ? "手动" : match ? ["已匹配", matchLabel(match)].filter(Boolean).join(" · ")
+          : book ? "未匹配 · 使用服务单价" : source.value === "manual" ? "使用服务单价" : "等待预览";
         const line = group("sa-price-row");
         const action = button(edit ? "恢复默认" : "单独定价", () => {
           if (edit) edits.delete(id);
@@ -498,9 +501,12 @@
         });
         line.append(row(group("sa-stack", node("strong", "", id), hint(tag)), action));
         if (edit) line.append(edit.form);
-        else if (match) {
-          line.append(valueText(priceSummary(ratesFor(id))));
-          if (match.tiers?.length) {
+        else if (match || book || source.value === "manual") {
+          const rate = ratesFor(id);
+          if (!match && book && !rate.inputCostPerMtok && !rate.outputCostPerMtok) {
+            line.append(node("span", "uc-error", "未获取到报价。当前服务按零费用统计，请核对或单独定价。"));
+          } else line.append(valueText(priceSummary(rate)));
+          if (match?.tiers?.length) {
             const details = node("details", "sa-price-tiers");
             details.append(node("summary", "", "分时或分级单价"));
             details.append(hint("基础单价 · " + priceSummary(match)));
@@ -541,7 +547,7 @@
       notify(note, "正在读取价格…");
       try {
         const response = await request("/api/admin/prices", {
-          baseUrl: baseUrl.value.trim(), priceSync: priceSync(), models: getModels()
+          baseUrl: baseUrl.value.trim(), protocol: protocol.value, priceSync: priceSync(), models: getModels()
         });
         if (attempt !== serial) return;
         book = response;
@@ -557,35 +563,32 @@
     }
 
     async function syncMode() {
-      box.hidden = protocol.value === "jev";
       preview.hidden = source.value === "manual";
       vendors.hidden = !hasVendors();
       info.textContent = ({
         manual: "各模型沿用服务单价，也可以单独定价。",
         deepseek: "从 DeepSeek 官网同步分时和缓存价格。高峰时段按工作日及法定节假日计算。",
-        openrouter: "使用 OpenRouter 公布的美元单价。按完整模型 ID 匹配，包含厂商前缀。",
-        newapi: "读取服务同域的 /api/pricing，仅计算按 Token 计费的基础倍率。分组折扣请单独定价。",
+        openrouter: "按完整模型 ID 或唯一的模型名称匹配 OpenRouter 目录。",
+        newapi: "使用当前渠道的 Token 倍率或分级单价。分组折扣请单独定价。",
         basellm: "使用 New API 官方预设同源的 BaseLLM 厂商目录，按目录汇率折算成美元。",
-        modelsdev: "选定厂商后按模型 ID 精确匹配。社区目录仅供参考，请核对服务商账单。"
+        modelsdev: "按模型自动识别厂商。参考单价请与服务商账单核对。"
       })[source.value];
       if (!preview.hidden) info.textContent += " 每天自动同步，单独定价的模型保持不变。";
       renderRows();
       if (vendors.hidden || box.hidden) return;
       const key = source.value;
       if (vendorSource !== key) {
-        vendor.replaceChildren();
+        vendor.replaceChildren(new Option("按模型自动识别", ""));
         vendorSource = key;
       }
-      if (vendor.options.length > 1) {
-        if (!selectedSource) vendor.value = knownVendors.get(origin()) || "";
-        return;
-      }
+      if (catalogs.has(key) && vendor.options.length > 1) return;
       try {
         if (!catalogs.has(key)) catalogs.set(key, request("/api/admin/prices/vendors?source=" + key));
         const result = await catalogs.get(key);
         if (source.value !== key) return;
-        const current = vendor.value || knownVendors.get(origin()) || "";
-        vendor.replaceChildren(new Option("请选择厂商", ""), ...result.vendors.map(v => new Option(v.name, v.id)));
+        const current = vendor.value;
+        vendor.replaceChildren(new Option("按模型自动识别", ""), ...result.vendors.map(v => new Option(v.name, v.id)));
+        if (current && !result.vendors.some(v => v.id === current)) vendor.add(new Option(current, current));
         vendor.value = current;
       } catch (error) {
         catalogs.delete(key);
@@ -595,6 +598,7 @@
     function serviceChanged() {
       if (!selectedSource) {
         source.value = origin() === "https://api.deepseek.com" ? "deepseek"
+          : origin() === "https://api.nvc.ac" ? "newapi"
           : origin() === "https://openrouter.ai" ? "openrouter" : knownVendors.has(origin()) ? "basellm" : "manual";
       }
       reset();
@@ -604,14 +608,18 @@
       selectedSource = true;
       reset();
       syncMode();
+      if (getModels().length && baseUrl.checkValidity()) updatePrices();
     });
     vendor.addEventListener("change", () => {
       selectedSource = true;
       reset();
+      if (getModels().length && baseUrl.checkValidity()) updatePrices();
     });
+    inputPrice.addEventListener("change", renderRows);
+    outputPrice.addEventListener("change", renderRows);
     syncMode();
     return {
-      box, serviceChanged, reset, updatePrices, ratesFor,
+      box, serviceChanged, reset, updatePrices, ratesFor, source,
       settings() {
         if (box.hidden) return {};
         const manualPrices = getModels().map(override).filter(Boolean);
@@ -620,7 +628,7 @@
     };
   }
 
-  function serviceEditor(root, config, provider, request, save, cancel) {
+  function serviceEditor(root, config, provider, request, save, cancel, action) {
     const id = provider?.id || crypto.randomUUID();
     const form = node("form", "uc-card sa-card");
     form.autocomplete = "off";
@@ -645,13 +653,12 @@
     const timeout = input("number", provider?.timeoutMs ?? 60000, { min: 1000, max: 180000 });
     const testModel = select([], "");
     const modelHelp = hint("");
-    const activeScorer = config.providers.find(p => p.protocol === "jev" && p.enabled && p.id !== provider?.id);
     const getModels = () => [...new Set(models.value.split("\n").map(s => s.trim()).filter(Boolean))];
     const prices = priceEditor({ provider, baseUrl, request, getModels, protocol, inputPrice, outputPrice });
     const discovery = window.AipmAI.discovery({
       request, multiple: true, selected: getModels,
       credentials() {
-        if (!baseUrl.reportValidity() || !apiKey.reportValidity() || protocol.value === "jev") return null;
+        if (!baseUrl.reportValidity() || !apiKey.reportValidity()) return null;
         if (!apiKey.value.trim()) return { providerId: id };
         return { protocol: protocol.value, baseUrl: baseUrl.value.trim(), apiKey: apiKey.value.trim() };
       },
@@ -663,6 +670,14 @@
         prices.updatePrices();
       }
     });
+    const publicQuery = () => ({ publicPricing: true, protocol: protocol.value, baseUrl: baseUrl.value.trim() });
+    const browse = button("查看公开目录", () => {
+      if (baseUrl.reportValidity()) discovery.load(publicQuery());
+    });
+    const syncBrowse = () => { browse.hidden = prices.source.value !== "newapi"; };
+    prices.source.addEventListener("change", syncBrowse);
+    syncBrowse();
+    discovery.header.append(browse);
     const syncModels = () => {
       const next = getModels();
       const previous = testModel.value;
@@ -679,11 +694,15 @@
       syncModels();
       prices.reset();
     });
+    models.addEventListener("change", () => {
+      if (getModels().length && baseUrl.checkValidity()) prices.updatePrices();
+    });
     const targetChanged = () => {
       apiKey.value = "";
       syncKey();
       discovery.reset();
       prices.serviceChanged();
+      syncBrowse();
     };
     baseUrl.addEventListener("input", targetChanged);
     protocol.addEventListener("change", targetChanged);
@@ -699,7 +718,6 @@
     const { test, note } = connectionTest(form, () => {
       if (!form.reportValidity()) return null;
       const model = testModel.value;
-      if (protocol.value === "jev") return null;
       const costs = prices.ratesFor(model);
       const draft = {
         billing: "site", providerId: id, model, timeoutMs: timeout.valueAsNumber,
@@ -720,44 +738,36 @@
     function syncProtocol() {
       const scorer = protocol.value === "jev";
       modelHelp.textContent = scorer
-        ? "Jev 使用第一行的模型为站点智能高亮候选片段评分。保存后可在服务列表测试连接。"
+        ? "每行填写一个 Jev 模型 ID。保存后可在功能配置中选择智能高亮的辅助评分模型。"
         : "每行填写一个完整的模型 ID。";
-      if (scorer && activeScorer) {
-        modelHelp.textContent += "如需启用此服务，请先停用「" + activeScorer.name + "」。";
-      }
       baseUrl.placeholder = scorer ? "https://api.typesafe.ai" : "https://…";
-      testArea.hidden = scorer;
-      testHelp.hidden = scorer;
-      discovery.element.hidden = scorer;
-      schedule.hidden = scorer;
     }
     protocol.addEventListener("change", syncProtocol);
     syncProtocol();
     form.append(row(title(provider ? "编辑模型服务" : "添加模型服务"), enabled.el));
-    if (!provider) form.append(window.AipmAI.servicePresets(name, protocol, baseUrl, apiKey));
+    if (!provider) form.append(window.AipmAI.servicePresets(name, protocol, baseUrl, apiKey, url => {
+      if (url === "https://api.nvc.ac") discovery.load(publicQuery());
+    }));
     form.append(
       group("sa-fields", field("服务名称", name), field("API 协议", protocol)),
       field("API Base URL", baseUrl), keyField, schedule, discovery.element, group("sa-stack", field("模型名称", models), modelHelp),
-      group("sa-fields", field("服务输入单价", inputPrice), field("服务输出单价", outputPrice), field("超时时间（毫秒）", timeout)),
-      hint("单价单位为美元 / 百万 Token。没有匹配价格的模型使用服务单价，填写 0 时对应费用为零。"),
+      group("sa-fields", field("未匹配时的输入单价", inputPrice), field("未匹配时的输出单价", outputPrice), field("超时时间（毫秒）", timeout)),
+      hint("美元 / 百万 Token。各模型的实际单价见下方列表。"),
       prices.box,
       testArea, note, testHelp);
     bindSubmit(form, "保存模型服务", () => {
       const updated = {
         id, name: name.value.trim(), protocol: protocol.value, baseUrl: baseUrl.value.trim(),
         models: getModels(), enabled: enabled.control.checked,
-        autoDiscover: protocol.value !== "jev" && autoDiscover.control.checked,
+        autoDiscover: autoDiscover.control.checked,
         ...prices.settings(),
         inputCostPerMtok: inputPrice.valueAsNumber, outputCostPerMtok: outputPrice.valueAsNumber,
         timeoutMs: timeout.valueAsNumber
       };
       if (apiKey.value.trim()) updated.apiKey = apiKey.value.trim();
-      if (updated.protocol === "jev" && updated.enabled && activeScorer) {
-        throw new Error("只可启用一个 Jev 评分服务。请先停用「" + activeScorer.name + "」。");
-      }
       if (provider) {
         const blocked = assigned(config, provider).filter(rule =>
-          !updated.enabled || updated.protocol === "jev" || !updated.models.includes(rule.model));
+          !updated.enabled || (updated.protocol === "jev") !== (provider.protocol === "jev") || !updated.models.includes(rule.model));
         if (blocked.length) throw new Error("请先在功能配置中更改" + blocked.map(rule => rule.label).join("、") + "的默认模型。");
       }
       const providers = provider ? config.providers.map(item => item.id === id ? updated : item)
@@ -766,15 +776,21 @@
     }, [button("取消", cancel)]);
     root.replaceChildren(form);
     name.focus();
-    if (provider?.autoDiscover && provider.enabled) discovery.prefetch();
+    if (action === "discover") discovery.load();
+    else if (action === "pricing") {
+      prices.source.value = "newapi";
+      prices.source.dispatchEvent(new Event("change", { bubbles: true }));
+      prices.box.scrollIntoView({ block: "nearest" });
+    }
+    else if (provider?.autoDiscover && provider.enabled) discovery.prefetch();
   }
 
   function providersView(root, config, save, request, reload) {
-    const edit = provider => serviceEditor(root, config, provider, request, save, () => {
+    const edit = (provider, action) => serviceEditor(root, config, provider, request, save, () => {
       root.replaceChildren();
       providersView(root, config, save, request, reload);
       root.querySelector("button").focus();
-    });
+    }, action);
     root.append(row(hint("测试连接将向对应服务发送请求，可能产生费用。"),
       button("添加模型服务", () => edit(), "uc-button--primary")));
     if (!config.providers.length) root.append(card(title("尚未添加模型服务"),
@@ -810,8 +826,11 @@
       for (const cost of provider.effectivePrices) {
         const manual = provider.manualPrices?.some(p => p.model === cost.model);
         const rate = provider.priceBook?.rates.find(p => p.model === cost.model);
-        const label = manual ? "单独定价" : rate?.tiers?.length ? "分时或分级" : rate ? "已同步" : "服务单价";
-        priceList.append(group("sa-price-row", row(node("strong", "", cost.model), status(label)), hint(priceSummary(cost))));
+        const label = manual ? "单独定价" : rate ? [rate.tiers?.length ? "分时或分级" : "已同步", matchLabel(rate)]
+          .filter(Boolean).join(" · ") : provider.priceBook ? "未匹配 · 服务单价" : "服务单价";
+        const unpriced = provider.priceSync && !manual && !rate && !cost.inputCostPerMtok && !cost.outputCostPerMtok;
+        priceList.append(group("sa-price-row", row(node("strong", "", cost.model), status(label)),
+          unpriced ? node("span", "uc-error", "尚无报价，当前按零费用统计。") : hint(priceSummary(cost))));
       }
       entry.append(priceList);
       entry.setAttribute("role", "group");
@@ -833,9 +852,7 @@
       if (usages.length) entry.append(row(hint("默认用于 " + usages.map(rule => rule.label).join("、")),
         link("更改默认模型", "admin-models")));
       if (provider.protocol === "jev") {
-        entry.append(hint(provider.enabled
-          ? "智能高亮使用 " + provider.models[0] + " 为候选片段评分。"
-          : "启用后可为智能高亮候选片段评分。"));
+        if (!usages.length && provider.enabled) entry.append(link("选择辅助评分模型", "admin-models"));
       }
       const commands = actions();
       const model = select(provider.models.map(id => [id, id]), provider.models[0]);
@@ -844,7 +861,11 @@
         providerId: provider.id, model: model.value, timeoutMs: provider.timeoutMs
       }), request);
       if (provider.models.length > 1) commands.append(model);
-      commands.append(test, button("编辑", () => edit(provider)));
+      commands.append(test, button("获取模型", () => edit(provider, "discover")));
+      if (provider.priceSync?.source !== "newapi" && new URL(provider.baseUrl).origin === "https://api.nvc.ac") {
+        commands.append(button("预览渠道价格", () => edit(provider, "pricing")));
+      }
+      commands.append(button("编辑", () => edit(provider)));
       entry.append(note);
       if (!usages.length) {
         const remove = button("移除", async () => {
@@ -916,8 +937,8 @@
         refresh.disabled = true;
         body.inert = true;
         try {
-          const { version, providers, features, limits } = config;
-          const next = { version, providers, features, limits, ...changes };
+          const { version, providers, features, limits, scorer } = config;
+          const next = { version, providers, features, limits, scorer, ...changes };
           next.providers = next.providers.map(({ priceBook, priceError, effectivePrices, endpoint, keyHint, catalogStatus, ...data }) => data);
           const result = await request(path, next);
           display(result);
