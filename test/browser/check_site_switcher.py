@@ -132,6 +132,7 @@ class SiteSwitcherCase(unittest.TestCase):
         main = self.menu.get_by_role("link", name="主站", exact=False)
         product = self.menu.get_by_role("link", name="产品", exact=False)
         self.assertTrue(main.evaluate("node => node === document.activeElement"))
+        self.assertEqual(main.evaluate("node => getComputedStyle(node).outlineStyle"), "none")
         main.press("ArrowDown")
         self.assertTrue(product.evaluate("node => node === document.activeElement"))
         product.press("Home")

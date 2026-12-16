@@ -1,15 +1,14 @@
 .aipm-model-quick {
+  --select-end: 23px;
   min-width: 0;
   max-width: 100%;
-  padding: 4px 6px;
+  min-height: 32px;
+  padding: 4px 9px;
   font: inherit;
   font-size: 12px;
   color: var(--md-default-fg-color);
   background-color: var(--md-default-bg-color);
   border: 1px solid var(--md-default-fg-color--lightest);
-  border-radius: 7px;
-  text-overflow: ellipsis;
-  cursor: pointer;
 }
 
 .aipm-anno__smart-tools {
@@ -175,25 +174,20 @@
   border-radius: 9px;
   text-overflow: ellipsis;
 }
-.ais-panel select.ais-input {
-  cursor: pointer;
-  appearance: auto;
-}
 .ais-panel .ais-input::placeholder,
 .ais-discovery .ais-input::placeholder {
   color: var(--uc-muted);
   opacity: 1;
 }
-.ais-panel .ais-input:enabled:hover,
+.ais-panel input.ais-input:enabled:hover,
 .ais-discovery .ais-input:enabled:hover {
   border-color: color-mix(in srgb, var(--uc-accent) 45%, var(--uc-line));
 }
 .ais-row .ais-input { flex: 0 0 46%; width: 46%; }
 .ais-panel .ais-input:disabled,
 .ais-panel .uc-button:disabled { opacity: .55; cursor: default; }
-.ais-panel .ais-input:focus-visible,
-.ais-panel .ais-option:focus-visible,
-.aipm-model-quick:focus-visible {
+.ais-panel input.ais-input:focus-visible,
+.ais-panel .ais-option:focus-visible {
   outline: 2px solid var(--uc-accent, var(--md-accent-fg-color));
   outline-offset: 2px;
 }
@@ -358,11 +352,12 @@ form .ais-actions .uc-button:first-child { margin-inline-end: auto; }
 .ais-picker-actions { justify-content: flex-end; gap: 8px; }
 .ais-results {
   max-height: min(330px, 42dvh);
+  padding: 5px;
   overflow-y: auto;
   overscroll-behavior: contain;
   border: 1px solid var(--uc-line);
-  border-radius: 8px;
-  background: var(--uc-bg);
+  border-radius: 12px;
+  background: var(--pm-menu-bg);
   scrollbar-width: thin;
 }
 .ais-discovery .ais-choice {
@@ -371,36 +366,58 @@ form .ais-actions .uc-button:first-child { margin-inline-end: auto; }
   width: 100%;
   gap: 10px;
   min-height: 46px;
-  padding: 11px;
+  padding: 9px 10px;
   margin: 0;
   cursor: pointer;
   text-align: start;
   font: inherit;
   border: none;
+  border-radius: 7px;
   background: transparent;
   color: var(--uc-fg);
 }
-.ais-discovery .ais-choice + .ais-choice { border-top: 1px solid var(--uc-line); }
 .ais-discovery .ais-choice:has(input:disabled) { cursor: default; }
 .ais-discovery .ais-choice:enabled:hover,
-.ais-discovery .ais-choice:has(input:enabled):hover,
+.ais-discovery .ais-choice:has(input:enabled):hover {
+  background: var(--pm-menu-hover);
+}
 .ais-discovery .ais-choice[aria-pressed="true"],
 .ais-discovery .ais-choice:has(input:checked) {
-  background: var(--uc-tint);
+  color: var(--uc-accent);
+  background: var(--pm-accent-soft);
 }
 .ais-discovery .ais-choice:focus-visible,
 .ais-discovery .ais-choice:has(:focus-visible) {
-  outline: 2px solid var(--uc-accent);
-  outline-offset: -2px;
+  outline: none;
+  text-decoration: underline 2px var(--uc-accent);
+  text-underline-offset: 4px;
 }
 .ais-discovery .ais-choice input[type="checkbox"] {
+  display: grid;
+  place-content: center;
   margin: 0;
   flex: 0 0 18px;
   width: 18px;
   height: 18px;
-  appearance: auto;
-  accent-color: var(--uc-accent);
+  appearance: none;
+  border: 1px solid var(--uc-muted);
+  border-radius: 5px;
+  outline: none;
+  cursor: inherit;
 }
+.ais-discovery .ais-choice input:checked {
+  border-color: var(--uc-accent);
+  background: var(--uc-accent);
+}
+.ais-discovery .ais-choice input:checked::after {
+  content: "";
+  width: 10px;
+  height: 6px;
+  border-left: 2px solid var(--uc-bg);
+  border-bottom: 2px solid var(--uc-bg);
+  transform: translateY(-1px) rotate(-45deg);
+}
+.ais-discovery .ais-choice input:disabled { opacity: .55; }
 .ais-choice-text { flex: 1; gap: 2px; }
 .ais-choice-id { font-size: 14px; font-weight: 550; }
 .ais-chosen { font-size: 12px; color: var(--uc-accent); }

@@ -210,7 +210,6 @@
             '<option value="always">始终联网</option>' +
             '<option value="off">仅站内</option>' +
           '</select>' +
-          '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>' +
         '</label>' +
       '</div>' +
       '<div class="aipm-chat__inputrow">' +

@@ -5,7 +5,7 @@ from os import environ
 from pathlib import Path
 import unittest
 
-from playwright.sync_api import sync_playwright
+from playwright.sync_api import expect, sync_playwright
 
 from harness import ROOT, WORK, StaticSite
 
@@ -171,8 +171,18 @@ class ChatMobileCase(unittest.TestCase):
         model = self.panel.locator(".aipm-chat__model select")
         search = self.panel.get_by_role("combobox", name="联网搜索")
         self.assertEqual(search.input_value(), "auto")
-        for value in ("always", "off", "auto"):
-            search.select_option(value)
+        menu = self.page.get_by_role("listbox", name="联网搜索")
+        for value, label in (("always", "始终联网"), ("off", "仅站内"), ("auto", "自动联网")):
+            search.tap()
+            expect(menu).to_be_visible()
+            self.assertFalse(search.evaluate("el => el.matches(':open')"))
+            bounds = menu.bounding_box()
+            self.assertLessEqual(bounds["y"] + bounds["height"], search.bounding_box()["y"])
+            self.assertTrue(menu.get_by_role("option").evaluate_all("rows => rows.every(el => el.offsetHeight >= 44)"))
+            menu.get_by_role("option", name=label).tap()
+            expect(menu).to_be_hidden()
+            expect(search).to_have_css("outline-style", "none")
+            expect(self.panel.locator(".aipm-chat__composer")).to_have_css("box-shadow", "none")
             self.assertEqual(self.page.evaluate("window.AipmAI.getSearch()"), value)
         self.page.evaluate("window.AipmAI.setSearch('off')")
         self.assertEqual(search.input_value(), "off")
@@ -186,6 +196,17 @@ class ChatMobileCase(unittest.TestCase):
                 self.settled()
                 self.assertTrue(model.is_visible())
                 self.assertTrue(search.is_visible())
+                model.tap()
+                models = self.page.get_by_role("listbox", name="AI 助手模型")
+                expect(models).to_be_visible()
+                self.assertTrue(models.evaluate("""el => {
+                    const box = el.getBoundingClientRect();
+                    return box.left >= 0 && box.top >= 0 && box.right <= innerWidth && box.bottom <= innerHeight &&
+                      el.scrollWidth <= el.clientWidth;
+                }"""))
+                self.page.keyboard.press("Escape")
+                expect(models).to_be_hidden()
+                expect(self.panel).to_have_attribute("aria-hidden", "false")
                 self.assertGreaterEqual(model.bounding_box()["width"], 48)
                 self.assertLessEqual(model.bounding_box()["x"] + model.bounding_box()["width"],
                                      search.bounding_box()["x"] + 1)

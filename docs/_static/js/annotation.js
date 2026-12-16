@@ -543,7 +543,7 @@
     VIS_OPTIONS.map(function (v) {
       return '<option value="' + v.id + '">' + v.label + '</option>';
     }).join("") +
-    '</select>' + ICON.chevron + '</label>' +
+    '</select></label>' +
     '<span class="aipm-anno__smart-tools">' +
     '<button type="button" class="aipm-anno__group-smart">' + ICON.spark + '智能批注</button>' +
     '<button type="button" class="aipm-anno__smart-options" title="智能高亮设置" aria-label="智能高亮设置" ' +

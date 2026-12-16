@@ -34,7 +34,6 @@
     close: '<path d="m6 6 12 12M6 18 18 6"/>',
     check: '<path d="m5 12 4 4L19 6"/>',
     reset: '<path d="M4 10a8 8 0 1 1 1.5 7M4 4v6h6"/>',
-    chevron: '<path d="m8 10 4 4 4-4"/>',
   };
   const icon = (name) => `<svg class="aipm-reading-style__icon${name === "settings" ? " aipm-reading-style__gear" : ""}" viewBox="0 0 24 24" aria-hidden="true" focusable="false">${icons[name]}</svg>`;
   const colorValidator = document.createElement("input");
@@ -134,7 +133,7 @@
     <div class="aipm-reading-style__body">
       <div id="aipm-settings-typography" role="tabpanel" aria-labelledby="aipm-settings-typography-tab">
         <div class="aipm-reading-style__row aipm-reading-style__size"><label for="aipm-reading-size">字号</label><input id="aipm-reading-size" name="size" type="range" min="14" max="22" step="1"><output for="aipm-reading-size" id="aipm-reading-size-value"></output></div>
-        <div class="aipm-reading-style__row"><label for="aipm-settings-font">字体</label><div class="aipm-reading-style__select"><select id="aipm-settings-font" name="font">${Object.entries(fonts).map(([value, font]) => `<option value="${value}">${font.label}</option>`).join("")}</select>${icon("chevron")}</div></div>
+        <div class="aipm-reading-style__row"><label for="aipm-settings-font">字体</label><select id="aipm-settings-font" name="font">${Object.entries(fonts).map(([value, font]) => `<option value="${value}">${font.label}</option>`).join("")}</select></div>
         <div class="aipm-reading-style__row" role="group" aria-label="行距"><span>行距</span><div class="aipm-reading-style__options">
           <label><input type="radio" name="spacing" value="compact"><span>紧凑</span></label>
           <label><input type="radio" name="spacing" value="standard"><span>标准</span></label>
@@ -159,12 +158,12 @@
           <label title="自选颜色" class="aipm-reading-style__custom-color"><input id="aipm-settings-custom-color" name="customColor" type="color" aria-label="自选颜色"><span class="aipm-reading-style__custom-swatch">${icon("check")}</span></label>
           </div>
         </div>
-        <div class="aipm-reading-style__row"><label for="aipm-settings-scheme">外观</label><div class="aipm-reading-style__select"><select id="aipm-settings-scheme"><option value="auto">跟随浏览器</option><option value="dark">深色</option><option value="light">浅色</option></select>${icon("chevron")}</div></div>
-        <div class="aipm-reading-style__row"><label for="aipm-settings-heading">标题样式</label><div class="aipm-reading-style__select"><select id="aipm-settings-heading" name="heading"><option value="simple">简洁</option><option value="structured">层次</option><option value="accent">主题色</option></select>${icon("chevron")}</div></div>
-        <div class="aipm-reading-style__row"><label for="aipm-settings-emphasis">加粗样式</label><div class="aipm-reading-style__select"><select id="aipm-settings-emphasis" name="emphasis"><option value="plain">纯文字</option><option value="marker">淡色标记</option><option value="underline">下划线</option></select>${icon("chevron")}</div></div>
+        <div class="aipm-reading-style__row"><label for="aipm-settings-scheme">外观</label><select id="aipm-settings-scheme"><option value="auto">跟随浏览器</option><option value="dark">深色</option><option value="light">浅色</option></select></div>
+        <div class="aipm-reading-style__row"><label for="aipm-settings-heading">标题样式</label><select id="aipm-settings-heading" name="heading"><option value="simple">简洁</option><option value="structured">层次</option><option value="accent">主题色</option></select></div>
+        <div class="aipm-reading-style__row"><label for="aipm-settings-emphasis">加粗样式</label><select id="aipm-settings-emphasis" name="emphasis"><option value="plain">纯文字</option><option value="marker">淡色标记</option><option value="underline">下划线</option></select></div>
       </div>
       <div id="aipm-settings-general" role="tabpanel" aria-labelledby="aipm-settings-general-tab" hidden>
-        <div class="aipm-reading-style__row"><label for="aipm-settings-language">站点语言</label><div class="aipm-reading-style__select"><select id="aipm-settings-language"><option value="zh-CN">简体中文</option></select>${icon("chevron")}</div></div>
+        <div class="aipm-reading-style__row"><label for="aipm-settings-language">站点语言</label><select id="aipm-settings-language"><option value="zh-CN">简体中文</option></select></div>
         <div class="aipm-reading-style__row" role="group" aria-label="自动智能批注"><span>自动智能批注</span><div class="aipm-reading-style__options">
           <label><input type="radio" name="autoSmart" value="off"><span>关闭</span></label>
           <label><input type="radio" name="autoSmart" value="on"><span>开启</span></label>

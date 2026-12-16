@@ -68,8 +68,8 @@
   border: 1px solid var(--md-default-fg-color--lightest);
   border-radius: 12px;
   color: var(--md-default-fg-color);
-  background: var(--md-default-bg-color);
-  box-shadow: 0 8px 24px -6px #10182826, 0 2px 6px #1018280d;
+  background: var(--pm-menu-bg);
+  box-shadow: var(--pm-menu-shadow);
   font-family: var(--md-text-font-family);
   font-size: 14px;
   line-height: 1.5;
@@ -94,7 +94,7 @@
 
 @media (hover: hover) {
   .aipm-site-switcher a:hover {
-    background: color-mix(in srgb, var(--md-default-fg-color) 6%, transparent);
+    background: var(--pm-menu-hover);
   }
 }
 
@@ -132,8 +132,11 @@
   font-weight: 400;
 }
 
-.aipm-site-switcher__trigger:focus-visible,
-.aipm-site-switcher a:focus-visible { outline: 2px solid var(--md-typeset-a-color); outline-offset: -2px; }
+.aipm-site-switcher a:focus-visible { outline: none; }
+.aipm-site-switcher a:focus-visible .aipm-site-switcher__name {
+  text-decoration: underline 2px var(--md-typeset-a-color);
+  text-underline-offset: 4px;
+}
 
 @media (any-pointer: coarse), (max-width: 840px) {
   .aipm-site-switcher a { min-height: 44px; }
