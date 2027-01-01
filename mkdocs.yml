@@ -1032,8 +1032,8 @@ theme:
       toggle:
         icon: material/brightness-auto
         name: 跟随浏览器
-  favicon: 'favicon.svg'
-  logo: 'favicon.svg'
+  favicon: 'favicon.svg?v=2'
+  logo: 'favicon.svg?v=2'
   icon:
     repo: fontawesome/brands/github-alt
   features:

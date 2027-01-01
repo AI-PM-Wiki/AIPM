@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import json
 import re
 import unittest
 from pathlib import Path
+from urllib.parse import parse_qs, urlsplit
 import yaml
 import pymdownx.slugs
 import pymdownx.emoji
@@ -99,6 +101,20 @@ class TestServiceWorkerLongCache(unittest.TestCase):
         self.assertIn("cacheFirst", self.src)
         self.assertIn("CACHE_STATIC", self.src)
         self.assertRegex(self.src, r'CACHE_STATIC = "aipm-static-v\d+"')
+
+    def test_logo_and_browser_icon_share_a_versioned_svg(self):
+        config = yaml.full_load((ROOT / "mkdocs.yml").read_text(encoding="utf-8"))
+        theme = config["theme"]
+        self.assertEqual(theme["logo"], theme["favicon"])
+        icon = urlsplit(theme["favicon"])
+        self.assertIn("v", parse_qs(icon.query))
+        docs = ROOT / "docs"
+        self.assertEqual(Path(icon.path).suffix, ".svg")
+        self.assertGreater((docs / icon.path).stat().st_size, 0)
+        manifest = json.loads((docs / config["extra"]["manifest"]).read_text(encoding="utf-8"))
+        for entry in manifest["icons"]:
+            with self.subTest(icon=entry["src"]):
+                self.assertGreater((docs / urlsplit(entry["src"]).path).stat().st_size, 0)
 
     def test_does_not_intercept_own_script(self):
         self.assertIn('url.pathname === "/service-worker.js"', self.src)

@@ -3,7 +3,10 @@ body[data-md-color-scheme][data-md-color-scheme] {
   --pm-primary: var(--aipm-theme-color);
   --pm-accent: var(--aipm-theme-accent, #526cfe);
   --pm-accent-soft: color-mix(in srgb, var(--aipm-theme-color) 10%, transparent);
+  --pm-admonition-bg: var(--pm-accent-soft);
   --md-primary-fg-color: var(--aipm-theme-color);
+  --md-primary-fg-color--light: color-mix(in srgb, var(--aipm-theme-color) 80%, white);
+  --md-primary-fg-color--dark: color-mix(in srgb, var(--aipm-theme-light, #4051b5) 82%, black);
   --md-accent-fg-color: var(--aipm-theme-color);
   --md-accent-fg-color--transparent: var(--pm-accent-soft);
   --md-typeset-a-color: var(--aipm-theme-color);
@@ -79,6 +82,11 @@ html.aipm-settings-open { overflow: hidden; overflow-anchor: none; scrollbar-gut
 @media screen and (max-width: 76.234375em) {
   .md-sidebar--primary .md-sidebar__scrollwrap { margin-block: 0; border-block: 0; }
   [data-md-toggle="drawer"]:checked ~ .md-container .md-sidebar--primary { display: block; }
+  .md-nav--primary .md-nav__title[for="__drawer"] {
+    color: var(--pm-primary);
+    background: var(--pm-accent-soft);
+  }
+  .md-nav--primary .md-nav__source { color: white; }
 }
 
 .md-header .md-header__button.aipm-reading-entry {

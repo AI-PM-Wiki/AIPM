@@ -535,9 +535,16 @@ class ReadingStyleCase(unittest.TestCase):
         self.page.get_by_role("slider", name="字号").focus()
         self.page.get_by_role("slider", name="字号").press("End")
         second.wait_for_function('getComputedStyle(document.querySelector(".md-content__inner")).fontSize === "22px"')
+        self.page.get_by_role("tab", name="外观", exact=True).click()
+        self.select_style("目录样式", "跟随阅读")
+        self.page.locator('label[title="青绿"]').click()
+        expect(second.locator("html")).to_have_attribute("data-reading-toc", "current")
+        icon = self.page.locator('link[rel="icon"]').get_attribute("href")
+        expect(second.locator(".md-logo img").first).to_have_attribute("src", icon)
         second.get_by_role("button", name="站点设置", exact=True).click()
         second.get_by_role("button", name="恢复默认").click()
         self.page.wait_for_function('getComputedStyle(document.querySelector(".md-content__inner")).fontSize === "15px"')
+        expect(self.page.locator("html")).to_have_attribute("data-reading-toc", "all")
 
     def test_keyboard_dismissal_theme_and_search(self):
         self.load()
@@ -849,6 +856,62 @@ class ReadingStyleCase(unittest.TestCase):
                     self.assertEqual(icon.evaluate("node => getComputedStyle(node).width"), "18px")
                     self.page.get_by_role("button", name="关闭站点设置").click()
                     self.wait_closed()
+
+    def test_brand_icons_use_the_reading_palette(self):
+        self.page.goto(self.site.base + "/", wait_until="domcontentloaded")
+        self.open()
+        self.page.get_by_role("tab", name="外观", exact=True).click()
+        self.page.wait_for_function("""() => document.querySelector('link[rel="icon"]').href.startsWith('data:image/svg+xml,')""")
+        for scheme in ("浅色", "深色"):
+            self.select_style("外观", scheme)
+            assistant_colors = set()
+            for label in ("靛蓝", "海蓝", "青绿", "琥珀", "玫红", "紫罗兰", "自选颜色"):
+                with self.subTest(scheme=scheme, label=label):
+                    if label == "自选颜色":
+                        self.page.get_by_label("自选颜色", exact=True).fill("#cc316b")
+                    else:
+                        self.page.locator(f'label[title="{label}"]').click()
+                    colors = self.page.evaluate("""async () => {
+                      const favicon = document.querySelector('link[rel="icon"]').href;
+                      const images = [...document.querySelectorAll('.md-logo img')];
+                      await Promise.all(images.map(image => image.decode()));
+                      const ctx = document.createElement('canvas').getContext('2d');
+                      ctx.drawImage(images[0], 0, 0, 128, 128);
+                      const pixel = (x, y) => [...ctx.getImageData(x, y, 1, 1).data];
+                      const rgba = value => {
+                        ctx.fillStyle = value;
+                        ctx.fillRect(0, 0, 1, 1);
+                        return pixel(0, 0);
+                      };
+                      const body = getComputedStyle(document.body);
+                      const marks = [...document.querySelectorAll('.pm-wordmark > svg > path:last-child')];
+                      return {
+                        matching: images.length === 2 && images.every(image => image.src === favicon),
+                        assistant: getComputedStyle(document.querySelector('.aipm-chat__fab')).backgroundImage,
+                        theme: rgba(body.getPropertyValue('--md-typeset-a-color')),
+                        surface: rgba(body.getPropertyValue('--md-default-bg-color')),
+                        tile: pixel(47, 54), ink: pixel(34, 54),
+                        marks: marks.map(mark => rgba(getComputedStyle(mark).fill)),
+                      };
+                    }""")
+                    self.assertTrue(colors["matching"])
+                    self.assertEqual(colors["tile"], colors["theme"])
+                    self.assertEqual(colors["ink"], colors["surface"])
+                    self.assertEqual(colors["marks"], [colors["theme"]] * 2)
+                    assistant_colors.add(colors["assistant"])
+            self.assertEqual(len(assistant_colors), 7)
+        self.close_settings()
+        icon = self.page.locator('link[rel="icon"]').get_attribute("href")
+        self.page.locator(".md-content__inner .aipm-article-nav__link--next").click()
+        self.page.wait_for_url("**/intro/htc/")
+        expect(self.page.locator('link[rel="icon"]')).to_have_attribute("href", icon)
+        expect(self.page.locator(".md-logo img").first).to_have_attribute("src", icon)
+        self.page.goto(self.site.base + "/ai/rag/", wait_until="domcontentloaded")
+        expect(self.page.locator('link[rel="icon"]')).to_have_attribute("href", icon)
+        expect(self.page.locator(".md-logo img").first).to_have_attribute("src", icon)
+        note = self.page.locator(".md-content__inner details.note").first
+        self.assertTrue(note.evaluate("""node => getComputedStyle(node).borderLeftColor ===
+          getComputedStyle(node.querySelector('summary'), '::before').backgroundColor"""))
 
     def test_mermaid_preview_preserves_rendered_diagrams(self):
         self.page.goto(self.site.base + "/pm/", wait_until="domcontentloaded")

@@ -116,7 +116,6 @@ html.aipm-anno-locked {
               visibility 0s linear var(--aipm-anno-dur);
 }
 [data-md-color-scheme="slate"] .aipm-anno {
-  --aipm-anno-accent: #a5b4ff;
   --aipm-anno-surface: var(--md-code-bg-color);
 }
 html.aipm-anno-open .aipm-anno {

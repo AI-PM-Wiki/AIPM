@@ -66,6 +66,33 @@
   };
   let settings = read(localStorage.getItem(storageKey));
   const root = document.documentElement;
+  let logo;
+  let logoPalette;
+  let logoUrl;
+  const syncLogo = () => {
+    if (!logo) return;
+    const palette = `${document.body.dataset.mdColorScheme}/${settings.color}/${settings.customColor}`;
+    if (logoPalette !== palette) {
+      const style = getComputedStyle(document.body);
+      logo.setAttribute("fill", style.getPropertyValue("--aipm-theme-color").trim());
+      logo.setAttribute("color", style.getPropertyValue("--md-default-bg-color").trim());
+      logoUrl = "data:image/svg+xml," + encodeURIComponent(new XMLSerializer().serializeToString(logo));
+      logoPalette = palette;
+    }
+    const favicon = document.querySelector('link[rel="icon"]');
+    if (favicon.href !== logoUrl) favicon.href = logoUrl;
+    for (const image of document.querySelectorAll(".md-logo img")) {
+      if (image.src !== logoUrl) image.src = logoUrl;
+    }
+  };
+  const loadLogo = async () => {
+    const response = await fetch(document.querySelector('link[rel="icon"]').href);
+    if (!response.ok) throw new Error(`Site icon failed: ${response.status}`);
+    const image = new DOMParser().parseFromString(await response.text(), "image/svg+xml");
+    if (!(image.documentElement instanceof SVGSVGElement)) throw new Error("Invalid site icon");
+    logo = image.documentElement;
+    syncLogo();
+  };
   const loadFont = () => {
     const font = fonts[settings.font];
     if (!font.source || document.querySelector(`link[data-reading-font="${settings.font}"]`)) return;
@@ -104,6 +131,7 @@
     }
   };
   apply();
+  loadLogo();
 
   const entry = document.createElement("button");
   entry.type = "button";
@@ -192,6 +220,7 @@
   };
   const syncScheme = () => {
     panel.querySelector("#aipm-settings-scheme").value = schemeForMedia(document.body.dataset.mdColorMedia);
+    syncLogo();
   };
   const setScheme = (scheme) => {
     const input = document.querySelector(`[data-md-component="palette"] input[data-md-color-media="${schemes[scheme]}"]`);
