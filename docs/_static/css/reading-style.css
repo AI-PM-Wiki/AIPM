@@ -274,7 +274,6 @@ html.aipm-settings-open { overflow: hidden; overflow-anchor: none; scrollbar-gut
 .aipm-reading-style__options input:checked + span {
   color: var(--md-default-fg-color);
   background: var(--md-default-bg-color);
-  box-shadow: 0 1px 3px #0002;
   font-weight: 600;
 }
 
@@ -347,7 +346,10 @@ html.aipm-settings-open { overflow: hidden; overflow-anchor: none; scrollbar-gut
   box-shadow: inset 0 0 0 2px #ffffff70;
 }
 .aipm-reading-style__custom-color [data-selected="true"] + span svg { visibility: visible; }
-.aipm-reading-style__custom-color input:focus-visible + span { box-shadow: inset 0 0 0 2px var(--md-typeset-a-color); }
+.aipm-reading-style__colors label:has(input:focus-visible) {
+  background-color: var(--pm-menu-focus);
+  border-radius: 8px;
+}
 
 .aipm-reading-style__row select {
   flex: none;
@@ -423,7 +425,7 @@ html.aipm-settings-open { overflow: hidden; overflow-anchor: none; scrollbar-gut
 }
 
 .aipm-reading-style input[type="range"]:focus-visible { outline: 2px solid var(--md-typeset-a-color); outline-offset: -2px; border-radius: 6px; }
-.aipm-reading-style input[type="radio"]:focus-visible + span { box-shadow: inset 0 0 0 2px var(--md-typeset-a-color); }
+.aipm-reading-style__options input:focus-visible + span { background: var(--pm-menu-focus); }
 .aipm-reading-style__preview-scroll:focus-visible { outline: 2px solid var(--md-typeset-a-color); outline-offset: -3px; }
 
 @keyframes aipm-settings-window-in { from { opacity: 0; transform: translateY(16px) scale(.98); } to { opacity: 1; transform: translateY(0) scale(1); } }

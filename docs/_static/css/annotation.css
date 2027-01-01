@@ -455,8 +455,9 @@ html.aipm-anno-mode--sheet .aipm-anno__head {
   cursor: pointer;
   transition: color .15s ease;
 }
-.aipm-anno__sort button:focus-visible {
-  outline-offset: -2px;
+.aipm-anno__sort .aipm-anno__sort-btn:focus-visible {
+  outline: none;
+  background: var(--pm-menu-focus);
 }
 .aipm-anno__sort-btn:hover {
   color: var(--md-default-fg-color);
@@ -464,16 +465,6 @@ html.aipm-anno-mode--sheet .aipm-anno__head {
 .aipm-anno__sort-btn.is-active {
   color: var(--aipm-anno-accent);
   font-weight: 600;
-}
-.aipm-anno__sort-btn.is-active::after {
-  position: absolute;
-  inset: auto 0 .3rem;
-  width: .9rem;
-  height: 2px;
-  margin: auto;
-  border-radius: 2px;
-  background: currentColor;
-  content: "";
 }
 
 .aipm-anno[data-view="comments"] .aipm-anno__smartbar:not([data-kind="warn"]) {
@@ -784,10 +775,6 @@ html.aipm-anno-mode--dock .aipm-anno__filters {
   color: var(--md-default-fg-color);
   background-color: var(--aipm-anno-soft);
 }
-.aipm-anno__dot:focus-visible {
-  outline: 2px solid var(--aipm-anno-accent);
-  outline-offset: 1px;
-}
 .aipm-anno__pop {
   gap: 3px;
 }
@@ -808,13 +795,6 @@ html.aipm-anno-mode--dock .aipm-anno__filters {
   border-radius: .5rem;
   background-clip: padding-box;
 }
-.aipm-anno__pop-row button:focus-visible {
-  outline-offset: -2px;
-}
-.aipm-anno__pop .is-active .aipm-anno__swatch-dot {
-  outline: 1.5px solid currentColor;
-  outline-offset: 2px;
-}
 .aipm-anno__pop .aipm-anno__tb-style.is-active {
   color: var(--aipm-anno-accent);
   background-color: var(--aipm-anno-tint);
@@ -825,6 +805,11 @@ html.aipm-anno-mode--dock .aipm-anno__filters {
 .aipm-anno__pop-row button:hover {
   background-color: var(--aipm-anno-soft);
   background-clip: padding-box;
+}
+.aipm-anno .aipm-anno__dot:focus-visible,
+.aipm-anno__pop .aipm-anno__pop-row button:focus-visible {
+  outline: none;
+  background-color: var(--pm-menu-focus);
 }
 /* 菜单入口的图标按钮;菜单项在此基础上显示图标与文字。 */
 .aipm-anno__ibtn {
@@ -1004,9 +989,7 @@ button.aipm-anno__vischip[aria-expanded="true"] svg:last-child {
 }
 .aipm-anno__toolmenu .aipm-anno__ibtn:focus-visible {
   outline: none;
-  background: var(--pm-menu-hover);
-  text-decoration: underline 2px currentColor;
-  text-underline-offset: 4px;
+  background: var(--pm-menu-focus);
 }
 .aipm-anno__toolmenu .aipm-anno__ibtn.is-danger {
   position: relative;
@@ -1660,7 +1643,7 @@ button.aipm-anno__vischip[aria-expanded="true"] svg:last-child {
   padding-bottom: .15rem;
   transition: border-color .15s ease, box-shadow .15s ease;
 }
-.aipm-anno__draft:focus-within {
+.aipm-anno__draft:has(:where(.aipm-anno__input):focus) {
   border-color: color-mix(in srgb, var(--aipm-anno-accent) 55%, var(--aipm-anno-line));
   box-shadow: 0 0 0 3px var(--aipm-anno-tint);
 }
@@ -1690,6 +1673,8 @@ button.aipm-anno__vischip[aria-expanded="true"] svg:last-child {
   background: var(--md-default-fg-color--lightest);
 }
 .aipm-anno__swatch-dot {
+  display: grid;
+  place-items: center;
   width: .85rem;
   height: .85rem;
   border-radius: 999px;
@@ -1942,8 +1927,7 @@ button.aipm-anno__vischip[aria-expanded="true"] svg:last-child {
 .aipm-anno__actions .aipm-anno__save:hover:not(:disabled) {
   background-color: color-mix(in srgb, var(--aipm-anno-accent) 85%, var(--md-default-fg-color));
 }
-.aipm-anno__actions > button:focus-visible,
-.aipm-anno__actions .aipm-anno__dot:focus-visible {
+.aipm-anno__actions > button:focus-visible {
   outline: 2px solid var(--aipm-anno-accent);
   outline-offset: -1px;
 }
@@ -2159,7 +2143,7 @@ button.aipm-anno__vischip[aria-expanded="true"] svg:last-child {
 .aipm-anno__toolbar > button[aria-pressed="true"] {
   background: rgb(255 255 255 / 13%);
 }
-.aipm-anno__toolbar button:focus-visible {
+.aipm-anno__toolbar > button:focus-visible {
   outline: 2px solid white;
   outline-offset: -3px;
 }
@@ -2227,19 +2211,21 @@ button.aipm-anno__vischip[aria-expanded="true"] svg:last-child {
   color: var(--aipm-toolbar-bg);
   background: white;
 }
+.aipm-anno__tb-palette button:focus-visible {
+  outline: none;
+  background-color: #555;
+}
 .aipm-anno__tb-styles .aipm-anno__tb-style.is-active:focus-visible {
-  outline-color: var(--aipm-toolbar-bg);
+  background-color: #ddd;
 }
 .aipm-anno__tb-palette button:hover {
   filter: brightness(1.25);
 }
 .aipm-anno__tb-palette .aipm-anno__swatch-dot {
-  display: grid;
-  place-items: center;
   width: 21px;
   height: 21px;
 }
-.aipm-anno__tb-palette .is-active .aipm-anno__swatch-dot::after {
+.is-active .aipm-anno__swatch-dot::after {
   content: "";
   width: 6px;
   height: 11px;

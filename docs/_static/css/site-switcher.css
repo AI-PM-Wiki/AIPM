@@ -132,10 +132,9 @@
   font-weight: 400;
 }
 
-.aipm-site-switcher a:focus-visible { outline: none; }
-.aipm-site-switcher a:focus-visible .aipm-site-switcher__name {
-  text-decoration: underline 2px var(--md-typeset-a-color);
-  text-underline-offset: 4px;
+.aipm-site-switcher a:focus-visible {
+  outline: none;
+  background: var(--pm-menu-focus);
 }
 
 @media (any-pointer: coarse), (max-width: 840px) {

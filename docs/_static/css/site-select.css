@@ -1,6 +1,7 @@
 body {
   --pm-menu-bg: var(--md-default-bg-color);
   --pm-menu-hover: color-mix(in srgb, var(--md-default-fg-color) 6%, transparent);
+  --pm-menu-focus: color-mix(in srgb, var(--md-default-fg-color) 13%, var(--md-default-bg-color));
   --pm-menu-shadow: 0 8px 28px -6px #10182830, 0 2px 6px #1018280d;
 }
 
@@ -18,6 +19,7 @@ body select:not([multiple]):is(:not([size]), [size="1"]) {
   border-radius: 8px;
   outline: none;
   box-shadow: none;
+  text-decoration: none;
   background-image:
     linear-gradient(var(--select-angle, 45deg), transparent 38%, var(--select-arrow) 40% 60%, transparent 62%),
     linear-gradient(calc(0deg - var(--select-angle, 45deg)), transparent 38%, var(--select-arrow) 40% 60%, transparent 62%);
@@ -30,14 +32,15 @@ body select:not([multiple]):is(:not([size]), [size="1"]) {
 }
 
 body select:enabled { cursor: pointer; }
-body select:enabled:is(:hover, :focus-visible, [aria-expanded="true"]) { --select-arrow: var(--md-typeset-a-color); }
+body select:enabled:is(:hover, :focus-visible, [aria-expanded="true"]) { --select-arrow: var(--md-default-fg-color); }
 body select[aria-expanded="true"] { --select-angle: -45deg; }
-body select:focus-visible,
-body button[aria-haspopup="listbox"]:focus-visible,
+body select:enabled:focus-visible,
+body button:is([aria-haspopup="listbox"], [aria-haspopup="menu"], [aria-controls="aipm-account-menu"]):focus-visible,
 body .aipm-site-switcher__trigger:focus-visible {
   outline: none;
-  text-decoration: underline 2px var(--md-typeset-a-color);
-  text-underline-offset: 4px;
+  box-shadow: none;
+  text-decoration: none;
+  background-color: var(--pm-menu-focus);
 }
 
 .aipm-select-list {
@@ -118,7 +121,14 @@ body .aipm-site-switcher__trigger:focus-visible {
 }
 
 @media (forced-colors: active) {
-  .aipm-select-list .is-active { text-decoration: underline; }
+  body { --pm-menu-focus: Highlight; }
+  body select:enabled:focus-visible,
+  .aipm-select-list [role="option"].is-active {
+    forced-color-adjust: none;
+    --select-arrow: HighlightText;
+    background-color: Highlight;
+    color: HighlightText;
+  }
   .aipm-select-list [aria-disabled="true"] { color: GrayText; opacity: 1; }
 }
 
