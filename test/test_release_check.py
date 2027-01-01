@@ -131,6 +131,17 @@ class ReleaseScope(unittest.TestCase):
         self.assertIn("check_book_figures", self.affected("docs/product-manager/02/01/index.md"))
         self.assertIn("check_chart_flow", self.affected("docs/ai/rag.md"))
         self.assertIn("check_search", self.affected("docs/pm/requirements.md"))
+        self.assertIn("test_toc_direct_link_and_mobile_drawer",
+                      self.affected("docs/pm/strategy.md")["check_reading_style"])
+        self.assertIn("test_brand_icons_use_the_reading_palette",
+                      self.affected("docs/intro/htc.md")["check_reading_style"])
+
+    def test_brand_assets_select_cache_and_appearance_tests(self):
+        for path in ("docs/favicon.svg", "docs/favicon.ico", "docs/favicon_192x192.png", "docs/favicon_512x512.png"):
+            with self.subTest(path=path):
+                self.assertEqual(self.affected(path)["check_reading_style"], "all")
+                self.assertIn("test_static_cache", python_tests([path]))
+                self.assertEqual(unit_checks([path]), {"python"})
 
     def test_shared_pages_include_their_specific_cross_feature_cases(self):
         requirements = self.affected("docs/pm/requirements.md")
@@ -157,6 +168,7 @@ class ReleaseScope(unittest.TestCase):
         self.assertEqual(requested[DRAFT], "independent")
         self.assertIn("check_annotation_ui", requested)
         self.assertIn("test_settings_keyboard_preserves_background_panels", requested["check_reading_style"])
+        self.assertIn("test_picker_focus_in_panels_and_account", requested["check_reading_style"])
         self.assertFalse(requested.keys() & (browser.MODEL_MODULES | {OAUTH}))
 
     def test_union_expands_partial_module_in_either_order(self):

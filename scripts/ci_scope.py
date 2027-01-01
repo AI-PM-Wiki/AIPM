@@ -6,7 +6,7 @@ from pathlib import Path, PurePosixPath
 import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from scripts.release_scope import BACKEND, METADATA, PANEL, ROOT, RULES, changed_paths
+from scripts.release_scope import BACKEND, BRAND_ASSETS, METADATA, PANEL, ROOT, RULES, changed_paths
 
 
 UNIT_INPUTS = {
@@ -33,7 +33,7 @@ UNIT_INPUTS = {
     "test_release_check": set(),
     "test_site_navigation": {"hooks/site_navigation.py", "hooks/templates/account.html",
                              "scripts/check-nav.py", "mkdocs-material"},
-    "test_static_cache": {"docs/service-worker.js", "netlify.toml", "chat-widget.js", "annotation.js",
+    "test_static_cache": {*BRAND_ASSETS, "docs/service-worker.js", "netlify.toml", "chat-widget.js", "annotation.js",
                           "annotation-agent-entry.js", "annotation-proposal-confirm.js", "annotation-auth.js",
                           "annotation-store.js", "user-center.js", "site-admin.js", "ai-settings.js", "reading-library.js"},
 }
@@ -99,7 +99,7 @@ def unit_checks(paths):
         elif path.startswith(("test/js/", "docs/_static/js/annotation")) or file.name in {
                 "ai-settings.js", "user-center.js", "site-admin.js", "reading-library.js"}:
             checks.update(("javascript", "python"))
-        elif path in {BACKEND, "agent-server", "annotation-server", "mkdocs-material", "mkdocs.yml",
+        elif path in {*BRAND_ASSETS, BACKEND, "agent-server", "annotation-server", "mkdocs-material", "mkdocs.yml",
                       "pyproject.toml", "uv.lock", "docs/service-worker.js", "netlify.toml"}:
             checks.add("python")
         elif path.startswith(("scripts/", "hooks/", "test/", "docs/_static/")) and file.suffix in {
