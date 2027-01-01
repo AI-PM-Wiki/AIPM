@@ -133,6 +133,12 @@ class ReleaseScope(unittest.TestCase):
         self.assertIn("check_search", self.affected("docs/pm/requirements.md"))
         self.assertIn("test_toc_direct_link_and_mobile_drawer",
                       self.affected("docs/pm/strategy.md")["check_reading_style"])
+        self.assertIn("test_smart_toc_tracks_available_space_and_navigation",
+                      self.affected("docs/pm/strategy.md")["check_reading_style"])
+        self.assertIn("test_smart_toc_uses_drawer_height",
+                      self.affected("docs/ai/architecture.md")["check_reading_style"])
+        self.assertIn("test_smart_toc_resolves_each_window_independently",
+                      self.affected("docs/ai/architecture.md")["check_reading_style"])
         self.assertIn("test_brand_icons_use_the_reading_palette",
                       self.affected("docs/intro/htc.md")["check_reading_style"])
 
@@ -252,6 +258,9 @@ class ReleaseScope(unittest.TestCase):
         self.assertTrue(nav_only((config, config)))
 
     def test_ci_selects_checks_by_inputs(self):
+        for path in ("docs/_static/js/reading-style.js", "test/browser/check_reading_style.py"):
+            self.assertIn("test_perf_assets", python_tests([path]))
+            self.assertIn("test_static_cache", python_tests([path]))
         self.assertEqual(unit_checks(["scripts/post-build/html-postprocess.ts"]), {"typescript"})
         self.assertEqual(unit_checks(["docs/_static/css/annotation.css"]), {"python"})
         self.assertEqual(unit_checks([PANEL, "test/browser/check_annotation_ui_ego.mjs"]), {"javascript", "python"})

@@ -123,6 +123,9 @@ RULES = {
 # These pages supply text, selectors, formulas or images to the browser fixtures.
 FIXTURES = {
     "docs/account/index.md": ANNOTATIONS | NAV,
+    "docs/ai/architecture.md": {
+        "check_reading_style": ("test_smart_toc_uses_drawer_height", "test_smart_toc_resolves_each_window_independently"),
+    },
     "docs/ai/evaluation.md": modules("check_ai_platform", "check_annotation_ui"),
     "docs/ai/rag.md": CHAT | ANNOTATIONS | HEADER | modules("check_static_transport"),
     "docs/ai/prompting.md": modules("check_agent_annotation"),
@@ -134,7 +137,8 @@ FIXTURES = {
         "check_book_navigation": ("test_main_site_metadata_is_preserved",),
     },
     "docs/pm/strategy.md": {
-        "check_reading_style": ("test_toc_expands_the_entire_current_chapter", "test_toc_direct_link_and_mobile_drawer"),
+        "check_reading_style": ("test_smart_toc_tracks_available_space_and_navigation",
+                                "test_toc_expands_the_entire_current_chapter", "test_toc_direct_link_and_mobile_drawer"),
     },
     "docs/index.md": HEADER | modules("check_agent_annotation"),
     "docs/intro/htc.md": modules("check_site_switcher") | {

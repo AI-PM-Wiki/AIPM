@@ -33,7 +33,8 @@ UNIT_INPUTS = {
     "test_release_check": set(),
     "test_site_navigation": {"hooks/site_navigation.py", "hooks/templates/account.html",
                              "scripts/check-nav.py", "mkdocs-material"},
-    "test_static_cache": {*BRAND_ASSETS, "docs/service-worker.js", "netlify.toml", "chat-widget.js", "annotation.js",
+    "test_static_cache": {*BRAND_ASSETS, "reading-style.js", "docs/service-worker.js", "netlify.toml",
+                          "chat-widget.js", "annotation.js",
                           "annotation-agent-entry.js", "annotation-proposal-confirm.js", "annotation-auth.js",
                           "annotation-store.js", "user-center.js", "site-admin.js", "ai-settings.js", "reading-library.js"},
 }
@@ -58,6 +59,8 @@ def python_tests(paths):
                 selected.add("test_annotation")
             if file.suffix == ".py":
                 selected.add("test_agent_native")
+                if file.stem == "check_reading_style":
+                    selected.update(("test_perf_assets", "test_static_cache"))
                 if file.stem in {"check_ai_platform", "platform_personal", "platform_acceptance"}:
                     selected.update(("test_annotation", "test_chat_widget"))
             continue

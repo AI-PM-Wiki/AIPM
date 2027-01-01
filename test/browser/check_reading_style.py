@@ -303,14 +303,85 @@ class ReadingStyleCase(unittest.TestCase):
             self.assertGreater(state["marker"], 0)
         return state
 
+    def test_smart_toc_tracks_available_space_and_navigation(self):
+        self.page.goto(self.site.base + "/pm/", wait_until="domcontentloaded")
+        toc = self.page.locator('.md-sidebar--secondary [data-md-component="toc"]')
+        root = self.page.locator("html")
+        expect(root).to_have_attribute("data-reading-toc", "all")
+        self.check_toc(toc, None, show_all=True)
+        self.page.locator('.md-content__inner a[href$="strategy/"]').first.click()
+        self.page.wait_for_url("**/pm/strategy/")
+        expect(root).to_have_attribute("data-reading-toc", "current")
+        self.check_toc(toc, None)
+        self.page.locator(".md-content__inner h4").filter(has_text="护城河的识别与测量").evaluate(
+            "node => node.scrollIntoView({behavior:'instant'})")
+        self.check_toc(toc, "护城河的识别与测量")
+        self.page.set_viewport_size({"width": 1600, "height": 1650})
+        expect(root).to_have_attribute("data-reading-toc", "all")
+        self.check_toc(toc, "护城河的识别与测量", show_all=True)
+        fit = toc.evaluate("""list => innerHeight - list.closest('.md-sidebar__scrollwrap').clientHeight
+          + list.parentElement.offsetHeight""")
+        for height, mode in ((fit, "all"), (fit - 1, "current"), (fit, "all")):
+            with self.subTest(height=height):
+                self.page.set_viewport_size({"width": 1600, "height": height})
+                expect(root).to_have_attribute("data-reading-toc", mode)
+                self.check_toc(toc, "护城河的识别与测量", show_all=mode == "all")
+                self.assertTrue(toc.evaluate("""list => {
+                  const area = list.closest('.md-sidebar__scrollwrap');
+                  return area.scrollHeight <= area.clientHeight;
+                }"""))
+        self.open()
+        self.page.get_by_role("tab", name="外观", exact=True).click()
+        expect(self.page.get_by_role("combobox", name="目录样式")).to_have_value("auto")
+
+    def test_smart_toc_uses_drawer_height(self):
+        self.page.emulate_media(reduced_motion="reduce")
+        self.page.set_viewport_size({"width": 390, "height": 1000})
+        self.page.goto(self.site.base + "/ai/architecture/", wait_until="domcontentloaded")
+        self.page.locator('.md-header label[for="__drawer"]').click()
+        self.page.locator('.md-sidebar--primary .md-nav__link[for="__toc"]').click()
+        toc = self.page.locator('.md-sidebar--primary [data-md-component="toc"]')
+        for height, mode in ((1000, "all"), (550, "current"), (1000, "all")):
+            with self.subTest(height=height):
+                self.page.set_viewport_size({"width": 390, "height": height})
+                expect(self.page.locator("html")).to_have_attribute("data-reading-toc", mode)
+                self.check_toc(toc, None, show_all=mode == "all")
+
+    def test_smart_toc_resolves_each_window_independently(self):
+        url = self.site.base + "/ai/architecture/"
+        self.page.goto(url, wait_until="domcontentloaded")
+        short = self.context.new_page()
+        short.set_viewport_size({"width": 1280, "height": 430})
+        short.goto(url, wait_until="domcontentloaded")
+        self.open()
+        self.page.get_by_role("tab", name="外观", exact=True).click()
+        for label, tall_mode, short_mode in (("全部标题", "all", "all"), ("跟随阅读", "current", "current"),
+                                             ("智能推荐", "all", "current")):
+            with self.subTest(label=label):
+                self.select_style("目录样式", label)
+                expect(self.page.locator("html")).to_have_attribute("data-reading-toc", tall_mode)
+                expect(short.locator("html")).to_have_attribute("data-reading-toc", short_mode)
+        short.reload(wait_until="domcontentloaded")
+        expect(short.locator("#aipm-settings-toc")).to_have_value("auto")
+        expect(short.locator("html")).to_have_attribute("data-reading-toc", "current")
+        short.set_viewport_size({"width": 1280, "height": 900})
+        expect(short.locator("html")).to_have_attribute("data-reading-toc", "all")
+        self.assertEqual(json.loads(short.evaluate('localStorage.getItem("aipm-reading-style")'))["toc"], "auto")
+
     def test_toc_expands_the_entire_current_chapter(self):
         self.page.goto(self.site.base + "/pm/strategy/", wait_until="domcontentloaded")
         toc = self.page.locator('.md-sidebar--secondary [data-md-component="toc"]')
-        self.check_toc(toc, None, show_all=True)
         self.open()
         self.page.get_by_role("tab", name="外观", exact=True).click()
         choice = self.page.get_by_role("combobox", name="目录样式")
-        self.assertEqual(choice.locator("option").all_text_contents(), ["全部标题", "跟随阅读"])
+        self.assertEqual(choice.locator("option").all_text_contents(), ["智能推荐", "全部标题", "跟随阅读"])
+        expect(choice).to_have_value("auto")
+        self.select_style("目录样式", "全部标题")
+        self.close_settings()
+        self.page.reload(wait_until="domcontentloaded")
+        self.check_toc(toc, None, show_all=True)
+        self.open()
+        self.page.get_by_role("tab", name="外观", exact=True).click()
         expect(choice).to_have_value("all")
         self.select_style("目录样式", "跟随阅读")
         self.close_settings()
@@ -342,10 +413,10 @@ class ReadingStyleCase(unittest.TestCase):
         self.page.get_by_role("tab", name="外观", exact=True).click()
         expect(choice).to_have_value("current")
         self.page.get_by_role("button", name="恢复默认").click()
-        expect(choice).to_have_value("all")
+        expect(choice).to_have_value("auto")
         self.close_settings()
         self.page.evaluate("window.scrollTo({top:0, behavior:'instant'})")
-        self.check_toc(toc, None, show_all=True)
+        self.check_toc(toc, None)
 
     def test_toc_direct_link_and_mobile_drawer(self):
         self.load()
@@ -413,7 +484,14 @@ class ReadingStyleCase(unittest.TestCase):
         check(True, False)
         toc.press("Space")
         check(True, True)
+        contents = right.locator('[data-md-component="toc"]')
+        expect(self.page.locator("html")).to_have_attribute("data-reading-toc", "current")
+        self.check_toc(contents, None)
+        self.page.get_by_role("tab", name="外观", exact=True).click()
+        self.select_style("目录样式", "全部标题")
+        self.page.get_by_role("tab", name="排版", exact=True).click()
         self.close_settings()
+        self.check_toc(contents, None, show_all=True)
         scroll = right.locator(".md-sidebar__scrollwrap")
         self.assertTrue(scroll.evaluate("node => node.scrollHeight > node.clientHeight"))
         scroll.evaluate("node => node.scrollTop = node.scrollHeight")
@@ -530,7 +608,7 @@ class ReadingStyleCase(unittest.TestCase):
         self.assertEqual(self.styles()["line"], "27px")
         saved = json.loads(self.page.evaluate('localStorage.getItem("aipm-reading-style")'))
         self.assertEqual(saved, {"size": 15, "spacing": "standard", "width": "standard", "font": "sans",
-                                 "heading": "structured", "emphasis": "marker", "toc": "all", "color": "indigo",
+                                 "heading": "structured", "emphasis": "marker", "toc": "auto", "color": "indigo",
                                  "customColor": "#4051b5", "indent": "none", "autoSmart": "off"})
 
     def test_automatic_annotation_preferences_persist_and_sync(self):
@@ -586,6 +664,7 @@ class ReadingStyleCase(unittest.TestCase):
         second.get_by_role("button", name="站点设置", exact=True).click()
         second.get_by_role("button", name="恢复默认").click()
         self.page.wait_for_function('getComputedStyle(document.querySelector(".md-content__inner")).fontSize === "15px"')
+        expect(self.page.get_by_role("combobox", name="目录样式")).to_have_value("auto")
         expect(self.page.locator("html")).to_have_attribute("data-reading-toc", "all")
 
     def test_keyboard_dismissal_theme_and_search(self):
