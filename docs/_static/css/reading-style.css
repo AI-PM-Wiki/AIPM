@@ -30,6 +30,43 @@ html.aipm-settings-open { overflow: hidden; overflow-anchor: none; scrollbar-gut
   display: none;
 }
 
+/* 每个顶层目录项控制其下的所有层级。 */
+[data-reading-toc="current"] .md-nav--secondary > [data-md-component="toc"] {
+  overflow-anchor: none;
+  scroll-snap-type: none;
+}
+
+[data-reading-toc="current"] [data-md-component="toc"] > .md-nav__item > .md-nav {
+  display: grid;
+  grid-template-rows: 0fr;
+  margin-bottom: 0;
+  visibility: hidden;
+  opacity: 0;
+  transition: none;
+}
+
+[data-reading-toc="current"] [data-md-component="toc"] > .md-nav__item > .md-nav > .md-nav__list {
+  min-height: 0;
+  padding-bottom: 0;
+  overflow: hidden;
+}
+
+[data-reading-toc="current"] [data-md-component="toc"] > .md-nav__item:has([aria-current="location"]) > .md-nav {
+  grid-template-rows: 1fr;
+  visibility: visible;
+  opacity: 1;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  [data-reading-toc="current"] [data-md-component="toc"] > .md-nav__item > .md-nav {
+    transition: grid-template-rows 250ms cubic-bezier(.86, 0, .07, 1), opacity 250ms, visibility 0ms 250ms;
+  }
+
+  [data-reading-toc="current"] [data-md-component="toc"] > .md-nav__item:has([aria-current="location"]) > .md-nav {
+    transition: grid-template-rows 250ms cubic-bezier(.86, 0, .07, 1), opacity 150ms 100ms, visibility 0ms;
+  }
+}
+
 /* Material 根据滚动区的 offsetTop 扣除上下间距。把间距计入滚动区，
    使页面载入时展开和收起两种状态的 offsetTop 都为零。 */
 @media screen and (min-width: 60em) {
@@ -196,6 +233,12 @@ html.aipm-settings-open { overflow: hidden; overflow-anchor: none; scrollbar-gut
 }
 
 .aipm-reading-style__row > :first-child { flex: none; }
+
+#aipm-settings-toc-hint {
+  margin: -4px 0 0;
+  color: var(--md-default-fg-color--light);
+  font-size: 12px;
+}
 
 .aipm-reading-sidebars:not(:has(button:not([hidden]))) { display: none; }
 .aipm-reading-sidebars button:not([hidden]) {

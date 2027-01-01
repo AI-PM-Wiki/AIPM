@@ -228,6 +228,101 @@ class ReadingStyleCase(unittest.TestCase):
         self.page.get_by_role("button", name="关闭站点设置", exact=True).click()
         self.wait_closed()
 
+    def check_toc(self, toc, current, *, show_all=False):
+        location = toc.locator('[aria-current="location"]')
+        if current:
+            expect(location).to_have_text(current)
+        else:
+            expect(location).to_have_count(0)
+        self.page.wait_for_function("""node => node.getAnimations({subtree: true})
+          .every(animation => animation.playState !== 'running')""", arg=toc.element_handle())
+        state = toc.evaluate("""(node, all) => {
+          const items = [...node.querySelectorAll(':scope > .md-nav__item')];
+          const visible = link => link.checkVisibility({visibilityProperty: true}) && link.offsetHeight > 0;
+          const links = [...node.querySelectorAll('a')].filter(visible);
+          const expected = items.flatMap(item => all || item.querySelector('[aria-current="location"]')
+            ? [...item.querySelectorAll('a')] : [item.querySelector('a')]);
+          const track = node.querySelector('.pm-toc-track path').getBBox();
+          const bounds = node.getBoundingClientRect();
+          return {
+            actual: links.map(a => a.hash), expected: expected.map(a => a.hash),
+            chapters: items.length, total: node.querySelectorAll('a').length,
+            end: track.y + track.height, last: links.at(-1).getBoundingClientRect().bottom - bounds.top + node.scrollTop,
+            width: track.width, marker: parseFloat(node.style.getPropertyValue('--pm-toc-marker-height')),
+          };
+        }""", show_all)
+        self.assertGreaterEqual(state["chapters"], 4)
+        self.assertGreater(state["total"], state["chapters"])
+        self.assertEqual(state["actual"], state["expected"])
+        self.assertAlmostEqual(state["end"], state["last"], delta=1)
+        if current and not show_all:
+            expect(location).to_be_in_viewport(ratio=1)
+            self.assertLess(len(state["actual"]), state["total"])
+            self.assertGreater(state["marker"], 0)
+        return state
+
+    def test_toc_expands_the_entire_current_chapter(self):
+        self.page.goto(self.site.base + "/pm/strategy/", wait_until="domcontentloaded")
+        toc = self.page.locator('.md-sidebar--secondary [data-md-component="toc"]')
+        self.check_toc(toc, None, show_all=True)
+        self.open()
+        self.page.get_by_role("tab", name="外观", exact=True).click()
+        choice = self.page.get_by_role("combobox", name="目录样式")
+        self.assertEqual(choice.locator("option").all_text_contents(), ["全部标题", "跟随阅读"])
+        expect(choice).to_have_value("all")
+        self.select_style("目录样式", "跟随阅读")
+        self.close_settings()
+        self.assertEqual(self.check_toc(toc, None)["width"], 0)
+        expect(toc.locator(".pm-toc-marker")).to_have_css("transition-duration", "0.26s")
+        toc.get_by_role("link", name="竞争战略框架", exact=True).click()
+        chapter = self.check_toc(toc, "竞争战略框架")
+        self.assertGreater(len(chapter["actual"]), chapter["chapters"])
+        self.page.set_viewport_size({"width": 1440, "height": 360})
+        for text in ("五力的 AI 行业实例", "定位声明与验证", "护城河的建设节奏", "定位声明与验证"):
+            with self.subTest(heading=text):
+                self.page.locator(".md-content__inner h4").filter(has_text=text).evaluate(
+                    "node => node.scrollIntoView({behavior:'instant'})")
+                self.assertGreater(self.check_toc(toc, text)["width"], 16)
+        self.page.evaluate("""async () => {
+          const headings = document.querySelectorAll('.md-content__inner h4');
+          for (const index of [3, 0, 2]) {
+            headings[index].scrollIntoView({behavior: 'instant'});
+            await new Promise(requestAnimationFrame);
+          }
+        }""")
+        self.check_toc(toc, "护城河的识别与测量")
+        self.page.evaluate("window.scrollTo({top:document.body.scrollHeight, behavior:'instant'})")
+        leaf = self.check_toc(toc, "来源说明")
+        self.assertEqual(len(leaf["actual"]), leaf["chapters"])
+        self.page.reload(wait_until="domcontentloaded")
+        expect(self.page.locator("html")).to_have_attribute("data-reading-toc", "current")
+        self.open()
+        self.page.get_by_role("tab", name="外观", exact=True).click()
+        expect(choice).to_have_value("current")
+        self.page.get_by_role("button", name="恢复默认").click()
+        expect(choice).to_have_value("all")
+        self.close_settings()
+        self.page.evaluate("window.scrollTo({top:0, behavior:'instant'})")
+        self.check_toc(toc, None, show_all=True)
+
+    def test_toc_direct_link_and_mobile_drawer(self):
+        self.load()
+        self.open()
+        self.page.get_by_role("tab", name="外观", exact=True).click()
+        self.select_style("目录样式", "跟随阅读")
+        self.close_settings()
+        self.page.set_viewport_size({"width": 390, "height": 450})
+        self.page.emulate_media(reduced_motion="reduce")
+        self.page.goto(self.site.base + "/pm/strategy/#护城河的识别与测量", wait_until="domcontentloaded")
+        self.page.locator('.md-header label[for="__drawer"]').click()
+        self.page.locator('.md-sidebar--primary .md-nav__link[for="__toc"]').click()
+        toc = self.page.locator('.md-sidebar--primary [data-md-component="toc"]')
+        self.check_toc(toc, "护城河的识别与测量")
+        self.assertGreater(toc.evaluate("node => node.scrollTop"), 0)
+        expect(toc.get_by_role("link", name="护城河的建设节奏")).to_be_visible()
+        expect(toc.locator(":scope > .md-nav__item > nav").first).to_have_css("transition-duration", "0s")
+        expect(toc.locator(".pm-toc-marker")).to_have_css("transition-duration", "0s")
+
     def test_sidebar_switches_reclaim_the_full_column_width(self):
         self.page.set_viewport_size({"width": 1440, "height": 720})
         self.page.goto(self.site.base + "/ai/rag/", wait_until="domcontentloaded")
@@ -393,7 +488,7 @@ class ReadingStyleCase(unittest.TestCase):
         self.assertEqual(self.styles()["line"], "27px")
         saved = json.loads(self.page.evaluate('localStorage.getItem("aipm-reading-style")'))
         self.assertEqual(saved, {"size": 15, "spacing": "standard", "width": "standard", "font": "sans",
-                                 "heading": "structured", "emphasis": "marker", "color": "indigo",
+                                 "heading": "structured", "emphasis": "marker", "toc": "all", "color": "indigo",
                                  "customColor": "#4051b5", "indent": "none", "autoSmart": "off"})
 
     def test_automatic_annotation_preferences_persist_and_sync(self):
@@ -638,7 +733,7 @@ class ReadingStyleCase(unittest.TestCase):
         self.assertEqual(appearance.locator("option").all_text_contents(), ["跟随浏览器", "深色", "浅色"])
         self.assertEqual(panel.locator("#aipm-settings-appearance > div").evaluate_all("""nodes => nodes.map(node =>
           node.getAttribute('aria-label') || node.querySelector('label').textContent)"""),
-          ["主题色", "外观", "标题样式", "加粗样式"])
+          ["主题色", "外观", "标题样式", "加粗样式", "目录样式"])
         self.assertEqual(panel.get_by_role("button", name="全文显示", exact=True).count(), 0)
         self.select_style("外观", "深色")
         self.assertEqual(self.page.locator("body").get_attribute("data-md-color-scheme"), "slate")

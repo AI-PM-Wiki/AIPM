@@ -4,7 +4,7 @@
   const storageKey = "aipm-reading-style";
   const defaults = {
     size: 15, spacing: "standard", width: "standard", font: "sans",
-    heading: "structured", emphasis: "marker", color: "indigo", customColor: "#4051b5", indent: "none", autoSmart: "off",
+    heading: "structured", emphasis: "marker", toc: "all", color: "indigo", customColor: "#4051b5", indent: "none", autoSmart: "off",
   };
   const lineHeights = { compact: 1.6, standard: 1.8, relaxed: 2.1 };
   const schemes = {
@@ -47,6 +47,7 @@
         !["off", "on"].includes(value.autoSmart) ||
         !["simple", "structured", "accent"].includes(value.heading) ||
         !["plain", "marker", "underline"].includes(value.emphasis) ||
+        !["all", "current"].includes(value.toc) ||
         !(Object.hasOwn(colors, value.color) || value.color === "custom") ||
         typeof value.customColor !== "string" || colorValidator.value !== value.customColor) {
       throw new Error("Invalid reading style settings");
@@ -96,6 +97,7 @@
     root.dataset.readingWidth = settings.width;
     root.dataset.readingHeading = settings.heading;
     root.dataset.readingEmphasis = settings.emphasis;
+    root.dataset.readingToc = settings.toc;
     if (root.dataset.autoSmart !== settings.autoSmart) {
       root.dataset.autoSmart = settings.autoSmart;
       window.dispatchEvent(new Event("aipm:auto-smart-change"));
@@ -161,6 +163,8 @@
         <div class="aipm-reading-style__row"><label for="aipm-settings-scheme">外观</label><select id="aipm-settings-scheme"><option value="auto">跟随浏览器</option><option value="dark">深色</option><option value="light">浅色</option></select></div>
         <div class="aipm-reading-style__row"><label for="aipm-settings-heading">标题样式</label><select id="aipm-settings-heading" name="heading"><option value="simple">简洁</option><option value="structured">层次</option><option value="accent">主题色</option></select></div>
         <div class="aipm-reading-style__row"><label for="aipm-settings-emphasis">加粗样式</label><select id="aipm-settings-emphasis" name="emphasis"><option value="plain">纯文字</option><option value="marker">淡色标记</option><option value="underline">下划线</option></select></div>
+        <div class="aipm-reading-style__row"><label for="aipm-settings-toc">目录样式</label><select id="aipm-settings-toc" name="toc" aria-describedby="aipm-settings-toc-hint"><option value="all">全部标题</option><option value="current">跟随阅读</option></select></div>
+        <p id="aipm-settings-toc-hint">跟随阅读时，只展开当前章节的全部小标题。</p>
       </div>
       <div id="aipm-settings-general" role="tabpanel" aria-labelledby="aipm-settings-general-tab" hidden>
         <div class="aipm-reading-style__row"><label for="aipm-settings-language">站点语言</label><select id="aipm-settings-language"><option value="zh-CN">简体中文</option></select></div>
