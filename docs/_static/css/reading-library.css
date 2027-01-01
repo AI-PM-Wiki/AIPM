@@ -28,9 +28,6 @@
   color: var(--pm-primary);
   background: var(--pm-accent-soft);
 }
-[data-md-color-scheme="slate"] .aipm-bookmark:is([aria-pressed="true"], :hover) {
-  color: #b4c0ff;
-}
 .aipm-bookmark:focus-visible { outline: 2px solid currentColor; outline-offset: 2px; }
 .md-content__inner > .aipm-bookmark:disabled { opacity: .6; cursor: progress; }
 @media (max-width: 480px) {

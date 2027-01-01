@@ -5,8 +5,7 @@ Usage:
     uv run --with resvg-py --with pillow python3 scripts/gen-favicon.py
 
 Input:
-    docs/favicon.svg  -- brand SVG icon, viewBox 0 0 1254 1254
-                         (blue tile + white "Pm"; transparent corners)
+    docs/favicon.svg  -- AI-PM brand icon with its default palette
 
 Outputs (written to docs/):
     favicon_512x512.png  -- 512x512 RGBA render
@@ -49,9 +48,10 @@ def main() -> None:
     img_192.save(OUT_192)
     print(f"wrote {OUT_192}")
 
-    # Render once at the largest ICO size and let Pillow downscale the rest.
-    base = render_svg(256, 256)
-    base.save(OUT_ICO, format="ICO", sizes=[(s, s) for s in ICO_SIZES])
+    # Render each frame on its own pixel grid to keep the edges sharp.
+    frames = [render_svg(size, size) for size in ICO_SIZES]
+    frames[-1].save(OUT_ICO, format="ICO", sizes=[frame.size for frame in frames],
+                    append_images=frames[:-1])
     print(f"wrote {OUT_ICO}")
 
 

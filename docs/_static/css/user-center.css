@@ -38,8 +38,7 @@ body[data-md-color-scheme="slate"] { --uc-danger: #ff9ea6; }
 }
 #aipm-account-menu :is(a, button):focus-visible {
   outline: none;
-  text-decoration: underline 2px currentColor;
-  text-underline-offset: 4px;
+  background: var(--pm-menu-focus);
 }
 #aipm-account-menu a[hidden] { display: none; }
 #aipm-account-menu button.aipm-anno__logout { color: var(--uc-danger); }

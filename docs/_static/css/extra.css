@@ -511,7 +511,7 @@
 
 [data-md-color-scheme="slate"] .md-header .md-search__form:focus-within {
   background-color: #0B0C0F;
-  box-shadow: 0 0 0 2px rgba(82, 108, 254, .2),
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--pm-primary) 20%, transparent),
               0 0 0 1px var(--pm-accent);
 }
 
@@ -755,46 +755,31 @@
   box-shadow: none;
 }
 
-/* 6.3 admonition / details:淡蓝底 + 8px 圆角 + 左侧蓝系色条 */
+/* 6.3 提示框与折叠内容 */
 .md-typeset .admonition,
 .md-typeset details {
+  --pm-note-color: var(--pm-accent);
   background-color: var(--pm-admonition-bg);
   border-left-width: .22rem;
   border-radius: 8px;
   box-shadow: none;
 }
 
-.md-typeset details:not([class]) {
-  border-color: var(--pm-accent);
+.md-typeset :is(.admonition, details):is(.warning, .failure, .danger) { --pm-note-color: var(--pm-primary); }
+.md-typeset :is(.admonition, details).quote { --pm-note-color: var(--pm-faint); }
+
+.md-typeset :is(.admonition, details)[class],
+.md-typeset details {
+  border-color: var(--pm-note-color);
 }
 
-/* 类型色:同一蓝系深浅(accent #526cfe 为基准) */
-.md-typeset .admonition.note,     .md-typeset details.note     { border-color: #526cfe; }
-.md-typeset .admonition.abstract, .md-typeset details.abstract { border-color: #526cfe; }
-.md-typeset .admonition.info,     .md-typeset details.info     { border-color: #448aff; }
-.md-typeset .admonition.tip,      .md-typeset details.tip      { border-color: #448aff; }
-.md-typeset .admonition.success,  .md-typeset details.success  { border-color: #2f81f7; }
-.md-typeset .admonition.question, .md-typeset details.question { border-color: #6e84ff; }
-.md-typeset .admonition.warning,  .md-typeset details.warning  { border-color: #4051b5; }
-.md-typeset .admonition.failure,  .md-typeset details.failure  { border-color: #4051b5; }
-.md-typeset .admonition.danger,   .md-typeset details.danger   { border-color: #4051b5; }
-.md-typeset .admonition.bug,      .md-typeset details.bug      { border-color: #526cfe; }
-.md-typeset .admonition.example,  .md-typeset details.example  { border-color: #6e84ff; }
-.md-typeset .admonition.quote,    .md-typeset details.quote    { border-color: var(--pm-faint); }
+.md-typeset :is(.admonition, details) > :is(.admonition-title, summary) {
+  background-color: var(--pm-accent-soft);
+}
 
-/* 标题图标同色 */
-.md-typeset .note > .admonition-title:before,      .md-typeset .note > summary:before      { background-color: #526cfe; }
-.md-typeset .abstract > .admonition-title:before,  .md-typeset .abstract > summary:before  { background-color: #526cfe; }
-.md-typeset .info > .admonition-title:before,      .md-typeset .info > summary:before      { background-color: #448aff; }
-.md-typeset .tip > .admonition-title:before,       .md-typeset .tip > summary:before       { background-color: #448aff; }
-.md-typeset .success > .admonition-title:before,   .md-typeset .success > summary:before   { background-color: #2f81f7; }
-.md-typeset .question > .admonition-title:before,  .md-typeset .question > summary:before  { background-color: #6e84ff; }
-.md-typeset .warning > .admonition-title:before,   .md-typeset .warning > summary:before   { background-color: #4051b5; }
-.md-typeset .failure > .admonition-title:before,   .md-typeset .failure > summary:before   { background-color: #4051b5; }
-.md-typeset .danger > .admonition-title:before,    .md-typeset .danger > summary:before    { background-color: #4051b5; }
-.md-typeset .bug > .admonition-title:before,       .md-typeset .bug > summary:before       { background-color: #526cfe; }
-.md-typeset .example > .admonition-title:before,   .md-typeset .example > summary:before   { background-color: #6e84ff; }
-.md-typeset .quote > .admonition-title:before,     .md-typeset .quote > summary:before     { background-color: var(--pm-faint); }
+.md-typeset :is(.admonition, details) > :is(.admonition-title, summary)::before {
+  background-color: var(--pm-note-color);
+}
 
 /* 6.4 任务列表:勾选状态 accent 化 */
 .md-typeset .task-list-indicator:before {
@@ -875,11 +860,8 @@ blockquote.page-copyright i.md-icon {
    fill=currentColor 随主题;crispEdges 保证像素边缘不糊;
    硬投影为右下偏移 1 格的同色副本,强度由 .pm-wordmark__shadow 的 opacity 控制。
    2026-09-22 起它同时是主页(原「关于本项目」页)的页面标题:h1 承载,见 docs/index.md) */
-:root {
-  --pm-wordmark-accent: #22D3EE;   /* 字标里两处短划(AI-PM-WIKI 的连字符)的青色 */
-}
-
 .md-typeset .pm-wordmark {
+  --pm-wordmark-accent: var(--pm-primary);
   margin: .1rem 0 1.8rem;
   color: var(--md-default-fg-color);
 }

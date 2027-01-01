@@ -3,7 +3,10 @@ body[data-md-color-scheme][data-md-color-scheme] {
   --pm-primary: var(--aipm-theme-color);
   --pm-accent: var(--aipm-theme-accent, #526cfe);
   --pm-accent-soft: color-mix(in srgb, var(--aipm-theme-color) 10%, transparent);
+  --pm-admonition-bg: var(--pm-accent-soft);
   --md-primary-fg-color: var(--aipm-theme-color);
+  --md-primary-fg-color--light: color-mix(in srgb, var(--aipm-theme-color) 80%, white);
+  --md-primary-fg-color--dark: color-mix(in srgb, var(--aipm-theme-light, #4051b5) 82%, black);
   --md-accent-fg-color: var(--aipm-theme-color);
   --md-accent-fg-color--transparent: var(--pm-accent-soft);
   --md-typeset-a-color: var(--aipm-theme-color);
@@ -30,6 +33,43 @@ html.aipm-settings-open { overflow: hidden; overflow-anchor: none; scrollbar-gut
   display: none;
 }
 
+/* 每个顶层目录项控制其下的所有层级。 */
+[data-reading-toc="current"] .md-nav--secondary > [data-md-component="toc"] {
+  overflow-anchor: none;
+  scroll-snap-type: none;
+}
+
+[data-reading-toc="current"] [data-md-component="toc"] > .md-nav__item > .md-nav {
+  display: grid;
+  grid-template-rows: 0fr;
+  margin-bottom: 0;
+  visibility: hidden;
+  opacity: 0;
+  transition: none;
+}
+
+[data-reading-toc="current"] [data-md-component="toc"] > .md-nav__item > .md-nav > .md-nav__list {
+  min-height: 0;
+  padding-bottom: 0;
+  overflow: hidden;
+}
+
+[data-reading-toc="current"] [data-md-component="toc"] > .md-nav__item:has([aria-current="location"]) > .md-nav {
+  grid-template-rows: 1fr;
+  visibility: visible;
+  opacity: 1;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  [data-reading-toc="current"] [data-md-component="toc"] > .md-nav__item > .md-nav {
+    transition: grid-template-rows 250ms cubic-bezier(.86, 0, .07, 1), opacity 250ms, visibility 0ms 250ms;
+  }
+
+  [data-reading-toc="current"] [data-md-component="toc"] > .md-nav__item:has([aria-current="location"]) > .md-nav {
+    transition: grid-template-rows 250ms cubic-bezier(.86, 0, .07, 1), opacity 150ms 100ms, visibility 0ms;
+  }
+}
+
 /* Material 根据滚动区的 offsetTop 扣除上下间距。把间距计入滚动区，
    使页面载入时展开和收起两种状态的 offsetTop 都为零。 */
 @media screen and (min-width: 60em) {
@@ -42,6 +82,11 @@ html.aipm-settings-open { overflow: hidden; overflow-anchor: none; scrollbar-gut
 @media screen and (max-width: 76.234375em) {
   .md-sidebar--primary .md-sidebar__scrollwrap { margin-block: 0; border-block: 0; }
   [data-md-toggle="drawer"]:checked ~ .md-container .md-sidebar--primary { display: block; }
+  .md-nav--primary .md-nav__title[for="__drawer"] {
+    color: var(--pm-primary);
+    background: var(--pm-accent-soft);
+  }
+  .md-nav--primary .md-nav__source { color: white; }
 }
 
 .md-header .md-header__button.aipm-reading-entry {
@@ -197,6 +242,12 @@ html.aipm-settings-open { overflow: hidden; overflow-anchor: none; scrollbar-gut
 
 .aipm-reading-style__row > :first-child { flex: none; }
 
+#aipm-settings-toc-hint {
+  margin: -4px 0 0;
+  color: var(--md-default-fg-color--light);
+  font-size: 12px;
+}
+
 .aipm-reading-sidebars:not(:has(button:not([hidden]))) { display: none; }
 .aipm-reading-sidebars button:not([hidden]) {
   display: flex;
@@ -274,7 +325,6 @@ html.aipm-settings-open { overflow: hidden; overflow-anchor: none; scrollbar-gut
 .aipm-reading-style__options input:checked + span {
   color: var(--md-default-fg-color);
   background: var(--md-default-bg-color);
-  box-shadow: 0 1px 3px #0002;
   font-weight: 600;
 }
 
@@ -347,7 +397,10 @@ html.aipm-settings-open { overflow: hidden; overflow-anchor: none; scrollbar-gut
   box-shadow: inset 0 0 0 2px #ffffff70;
 }
 .aipm-reading-style__custom-color [data-selected="true"] + span svg { visibility: visible; }
-.aipm-reading-style__custom-color input:focus-visible + span { box-shadow: inset 0 0 0 2px var(--md-typeset-a-color); }
+.aipm-reading-style__colors label:has(input:focus-visible) {
+  background-color: var(--pm-menu-focus);
+  border-radius: 8px;
+}
 
 .aipm-reading-style__row select {
   flex: none;
@@ -423,7 +476,7 @@ html.aipm-settings-open { overflow: hidden; overflow-anchor: none; scrollbar-gut
 }
 
 .aipm-reading-style input[type="range"]:focus-visible { outline: 2px solid var(--md-typeset-a-color); outline-offset: -2px; border-radius: 6px; }
-.aipm-reading-style input[type="radio"]:focus-visible + span { box-shadow: inset 0 0 0 2px var(--md-typeset-a-color); }
+.aipm-reading-style__options input:focus-visible + span { background: var(--pm-menu-focus); }
 .aipm-reading-style__preview-scroll:focus-visible { outline: 2px solid var(--md-typeset-a-color); outline-offset: -3px; }
 
 @keyframes aipm-settings-window-in { from { opacity: 0; transform: translateY(16px) scale(.98); } to { opacity: 1; transform: translateY(0) scale(1); } }
