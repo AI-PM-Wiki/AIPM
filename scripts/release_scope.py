@@ -25,6 +25,7 @@ PANEL_UI = CARDS | {
     DRAFT: "independent",
     "check_smart_annotation": "all",
     "check_reading_style": ("test_automatic_annotation_preferences_persist_and_sync",
+                            "test_annotation_palette_keyboard_feedback",
                             "test_comment_visibility_sort_and_action_choices",
                             "test_picker_focus_in_panels_and_account",
                             "test_settings_keyboard_preserves_background_panels"),

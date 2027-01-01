@@ -31,7 +31,10 @@
   color: var(--aipm-anno-accent);
   background: var(--aipm-anno-tint);
 }
-.aipm-anno__smart-options:focus-visible { outline: 2px solid var(--md-accent-fg-color); }
+.aipm-anno .aipm-anno__smart-options:focus-visible {
+  outline: none;
+  background-color: var(--pm-menu-focus);
+}
 #aipm-highlight-settings:not([hidden]) {
   display: grid;
   flex: none;

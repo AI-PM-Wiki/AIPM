@@ -35,6 +35,7 @@ body select:enabled { cursor: pointer; }
 body select:enabled:is(:hover, :focus-visible, [aria-expanded="true"]) { --select-arrow: var(--md-default-fg-color); }
 body select[aria-expanded="true"] { --select-angle: -45deg; }
 body select:enabled:focus-visible,
+body button[role="switch"][aria-checked]:focus-visible,
 body button:is([aria-haspopup="listbox"], [aria-haspopup="menu"], [aria-controls="aipm-account-menu"]):focus-visible,
 body .aipm-site-switcher__trigger:focus-visible {
   outline: none;

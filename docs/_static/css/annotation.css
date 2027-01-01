@@ -2143,8 +2143,8 @@ button.aipm-anno__vischip[aria-expanded="true"] svg:last-child {
   background: rgb(255 255 255 / 13%);
 }
 .aipm-anno__toolbar > button:focus-visible {
-  outline: 2px solid white;
-  outline-offset: -3px;
+  outline: none;
+  background-color: #555;
 }
 .aipm-anno__tb-palette {
   position: absolute;

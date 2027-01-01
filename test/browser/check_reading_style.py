@@ -69,6 +69,9 @@ class ReadingStyleCase(unittest.TestCase):
             panel.get_by_role("tab", name=tab, exact=True).click()
             for select in panel.get_by_role("combobox").all():
                 self.check_picker(select)
+            for switch in panel.get_by_role("switch").all():
+                switch.focus()
+                self.check_choice_style(switch)
             for radio in panel.locator(".aipm-reading-style__options input:checked:visible").all():
                 radio.press("Space")
                 label = radio.locator("+ span")
@@ -133,6 +136,16 @@ class ReadingStyleCase(unittest.TestCase):
                 for control in controls.all():
                     self.check_picker(control)
                 self.page.keyboard.press("Escape")
+                if panel == "#aipm-annotations":
+                    trigger = self.page.get_by_role("button", name="智能高亮设置")
+                    expect(trigger).to_be_focused()
+                    self.check_choice_style(trigger)
+        self.page.goto(self.site.base + "/account/#history", wait_until="domcontentloaded")
+        progress = self.page.get_by_role("switch", name="记录阅读进度")
+        progress.press("Tab")
+        self.page.keyboard.press("Shift+Tab")
+        expect(progress).to_be_focused()
+        self.check_choice_style(progress)
         self.page.goto(self.site.base + "/account/#ai", wait_until="domcontentloaded")
         self.page.locator(".ais-panel select").first.wait_for()
         for control in self.page.locator(".ais-panel select:visible").all():
@@ -146,6 +159,35 @@ class ReadingStyleCase(unittest.TestCase):
         preset = self.page.get_by_role("group", name="常用服务").get_by_role("button").first
         preset.focus()
         self.check_choice_style(preset)
+
+    def test_annotation_palette_keyboard_feedback(self):
+        self.page.goto(self.site.base + "/ai/rag/", wait_until="domcontentloaded")
+        self.page.wait_for_function("window.__aipmIntegrityReady && window.__aipmAnno")
+        self.page.locator(".md-content__inner > p").first.evaluate("""p => {
+          getSelection().setBaseAndExtent(p.firstChild, 2, p.firstChild, 14)
+        }""")
+        toolbar = self.page.get_by_role("group", name="选中文本操作")
+        draw = toolbar.locator(".aipm-anno__tb-draw")
+        expect(draw).to_be_visible()
+        self.page.keyboard.press("Tab")
+        expect(draw).to_be_focused()
+        self.check_choice_style(draw)
+        draw.press("Enter")
+        mark = self.page.locator('mark.aipm-anno-mark[data-group="local"]')
+        expect(mark).to_be_visible()
+        draw.press("ArrowDown")
+        self.page.keyboard.press("End")
+        colors = toolbar.get_by_role("group", name="划线颜色")
+        self.check_choice_style(colors.locator(":focus"))
+        selected = colors.locator(".is-active .aipm-anno__swatch-dot")
+        expect(selected).to_have_css("outline-style", "none")
+        self.assertNotEqual(selected.evaluate("el => getComputedStyle(el, '::after').content"), "none")
+        self.page.keyboard.press("Escape")
+        expect(colors).to_be_hidden()
+        expect(draw).to_be_focused()
+        self.check_choice_style(draw)
+        draw.press("Enter")
+        expect(mark).to_have_count(0)
 
     def test_comment_visibility_sort_and_action_choices(self):
         self.load()
