@@ -9,6 +9,7 @@ import subprocess
 ROOT = Path(__file__).resolve().parents[1]
 BACKEND = "aipm-server"
 PANEL = "docs/_static/js/annotation.js"
+BRAND_ASSETS = {"docs/favicon.svg", "docs/favicon.ico", "docs/favicon_192x192.png", "docs/favicon_512x512.png"}
 DRAFT = "check_annotation_draft_real"
 OAUTH = "check_annotation_cache_consent"
 
@@ -24,6 +25,9 @@ PANEL_UI = CARDS | {
     DRAFT: "independent",
     "check_smart_annotation": "all",
     "check_reading_style": ("test_automatic_annotation_preferences_persist_and_sync",
+                            "test_annotation_palette_keyboard_feedback",
+                            "test_comment_visibility_sort_and_action_choices",
+                            "test_picker_focus_in_panels_and_account",
                             "test_settings_keyboard_preserves_background_panels"),
     "check_search": SEARCH_LAYOUT,
 }
@@ -42,6 +46,8 @@ HEADER = modules("check_search", "check_site_switcher", "check_reading_style", "
 
 # A rule may narrow a mixed module to one group. Multiple matching rules are cumulative.
 RULES = {
+    **dict.fromkeys(BRAND_ASSETS, HEADER),
+    "scripts/gen-favicon.py": HEADER,
     "docs/_static/css/annotation.css": PANEL_UI | modules("check_static_transport"),
     "docs/_static/css/annotation-login-consent.css": modules(OAUTH, DRAFT),
     "docs/_static/js/annotation-auth.js": ANNOTATIONS,
@@ -118,6 +124,9 @@ RULES = {
 # These pages supply text, selectors, formulas or images to the browser fixtures.
 FIXTURES = {
     "docs/account/index.md": ANNOTATIONS | NAV,
+    "docs/ai/architecture.md": {
+        "check_reading_style": ("test_smart_toc_uses_drawer_height", "test_smart_toc_resolves_each_window_independently"),
+    },
     "docs/ai/evaluation.md": modules("check_ai_platform", "check_annotation_ui"),
     "docs/ai/rag.md": CHAT | ANNOTATIONS | HEADER | modules("check_static_transport"),
     "docs/ai/prompting.md": modules("check_agent_annotation"),
@@ -128,8 +137,14 @@ FIXTURES = {
     "docs/pm/requirements.md": HEADER | {
         "check_book_navigation": ("test_main_site_metadata_is_preserved",),
     },
+    "docs/pm/strategy.md": {
+        "check_reading_style": ("test_smart_toc_tracks_available_space_and_navigation",
+                                "test_toc_expands_the_entire_current_chapter", "test_toc_direct_link_and_mobile_drawer"),
+    },
     "docs/index.md": HEADER | modules("check_agent_annotation"),
-    "docs/intro/htc.md": modules("check_site_switcher"),
+    "docs/intro/htc.md": modules("check_site_switcher") | {
+        "check_reading_style": ("test_brand_icons_use_the_reading_palette",),
+    },
     "docs/ai/index.md": modules("check_site_switcher"),
     "docs/job/jd-breakdowns/images/bytedance_developer_ai_pm_jd_01.png": modules("check_chart_flow"),
     "docs/product-manager/00/index.md": {"check_search": SEARCH_LAYOUT},

@@ -27,17 +27,29 @@
 
   .aipm-panel-resize::after {
     position: absolute;
-    inset: 0 4px;
-    background: var(--md-accent-fg-color);
+    inset: 0 5px 0 4px;
+    background: #808080;
     opacity: 0;
     content: "";
   }
 
-  .aipm-panel-resize:hover::after,
+  .aipm-panel-resize:hover::after {
+    opacity: .3;
+  }
+
+  .aipm-panel-resize:focus-visible {
+    outline: none;
+  }
+
   .aipm-panel-resize:focus-visible::after,
   .aipm-panel-resizing .aipm-panel-resize::after {
-    opacity: 1;
+    right: 4px;
+    opacity: .7;
   }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .aipm-panel-resize::after { transition: opacity 125ms ease; }
 }
 
 .aipm-panel-resizing,

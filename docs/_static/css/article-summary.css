@@ -139,8 +139,8 @@
   color: var(--summary-muted);
 }
 
-.aipm-summary :focus-visible,
-.aipm-summary-view :focus-visible {
+.aipm-summary :focus-visible:where(:not(select, [role="listbox"], .aipm-panel-resize)),
+.aipm-summary-view :focus-visible:where(:not(select, [role="listbox"])) {
   outline: 2px solid var(--md-accent-fg-color);
   outline-offset: 2px;
 }

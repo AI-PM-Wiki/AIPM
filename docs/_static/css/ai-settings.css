@@ -31,7 +31,10 @@
   color: var(--aipm-anno-accent);
   background: var(--aipm-anno-tint);
 }
-.aipm-anno__smart-options:focus-visible { outline: 2px solid var(--md-accent-fg-color); }
+.aipm-anno .aipm-anno__smart-options:focus-visible {
+  outline: none;
+  background-color: var(--pm-menu-focus);
+}
 #aipm-highlight-settings:not([hidden]) {
   display: grid;
   flex: none;
@@ -180,14 +183,13 @@
   opacity: 1;
 }
 .ais-panel input.ais-input:enabled:hover,
-.ais-discovery .ais-input:enabled:hover {
+.ais-discovery input.ais-input:enabled:hover {
   border-color: color-mix(in srgb, var(--uc-accent) 45%, var(--uc-line));
 }
 .ais-row .ais-input { flex: 0 0 46%; width: 46%; }
 .ais-panel .ais-input:disabled,
 .ais-panel .uc-button:disabled { opacity: .55; cursor: default; }
-.ais-panel input.ais-input:focus-visible,
-.ais-panel .ais-option:focus-visible {
+.ais-panel input.ais-input:focus-visible {
   outline: 2px solid var(--uc-accent, var(--md-accent-fg-color));
   outline-offset: 2px;
 }
@@ -219,7 +221,6 @@
   color: var(--uc-accent);
   font-weight: 600;
   background: var(--uc-bg);
-  box-shadow: 0 1px 3px #0001, 0 0 0 1px var(--uc-line);
 }
 .ais-link,
 #aipm-settings-general a.ais-link {
@@ -265,7 +266,6 @@
 .uc-main .ais-presets .uc-button[aria-pressed="true"] {
   background: var(--uc-tint);
   color: var(--uc-accent);
-  border-color: var(--uc-accent);
 }
 @container (max-width: 440px) {
   .ais-presets { grid-template-columns: repeat(2, minmax(0, 1fr)); }
@@ -386,11 +386,13 @@ form .ais-actions .uc-button:first-child { margin-inline-end: auto; }
   color: var(--uc-accent);
   background: var(--pm-accent-soft);
 }
+.uc-main .ais-presets .uc-button:focus-visible,
+.ais-panel .ais-options .ais-option:focus-visible,
 .ais-discovery .ais-choice:focus-visible,
 .ais-discovery .ais-choice:has(:focus-visible) {
   outline: none;
-  text-decoration: underline 2px var(--uc-accent);
-  text-underline-offset: 4px;
+  box-shadow: none;
+  background: var(--pm-menu-focus);
 }
 .ais-discovery .ais-choice input[type="checkbox"] {
   display: grid;

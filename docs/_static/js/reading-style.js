@@ -4,13 +4,18 @@
   const storageKey = "aipm-reading-style";
   const defaults = {
     size: 15, spacing: "standard", width: "standard", font: "sans",
-    heading: "structured", emphasis: "marker", color: "indigo", customColor: "#4051b5", indent: "none", autoSmart: "off",
+    heading: "structured", emphasis: "marker", toc: "auto", color: "indigo", customColor: "#4051b5", indent: "none", autoSmart: "off",
   };
   const lineHeights = { compact: 1.6, standard: 1.8, relaxed: 2.1 };
   const schemes = {
     auto: "(prefers-color-scheme)",
     dark: "(prefers-color-scheme: dark)",
     light: "(prefers-color-scheme: light)",
+  };
+  const tocModes = {
+    auto: { label: "智能推荐", hint: "目录过长时，自动跟随阅读。" },
+    all: { label: "全部标题", hint: "" },
+    current: { label: "跟随阅读", hint: "只展开当前章节的全部小标题。" },
   };
   const fonts = {
     sans: { label: "默认黑体", family: "var(--md-text-font-family)" },
@@ -47,6 +52,7 @@
         !["off", "on"].includes(value.autoSmart) ||
         !["simple", "structured", "accent"].includes(value.heading) ||
         !["plain", "marker", "underline"].includes(value.emphasis) ||
+        !Object.hasOwn(tocModes, value.toc) ||
         !(Object.hasOwn(colors, value.color) || value.color === "custom") ||
         typeof value.customColor !== "string" || colorValidator.value !== value.customColor) {
       throw new Error("Invalid reading style settings");
@@ -65,6 +71,72 @@
   };
   let settings = read(localStorage.getItem(storageKey));
   const root = document.documentElement;
+  const tocOverflows = ({ list, area, chapters }) => {
+    if (!list.clientWidth || !area.clientHeight) return false;
+    let height = parseFloat(getComputedStyle(list).paddingBottom);
+    if (area !== list) height += list.previousElementSibling.getBoundingClientRect().height;
+    // 折叠动画只裁剪子目录，末尾链接仍保留展开时在本章内的位置。
+    for (const { chapter, first, last } of chapters) {
+      height += parseFloat(getComputedStyle(first).marginTop) +
+        last.getBoundingClientRect().bottom - chapter.getBoundingClientRect().top;
+    }
+    return Math.round(height) > area.clientHeight;
+  };
+  let tocObserver;
+  const watchToc = () => {
+    tocObserver?.disconnect();
+    tocObserver = undefined;
+    if (settings.toc !== "auto") {
+      root.dataset.readingToc = settings.toc;
+      return;
+    }
+    const tables = [...document.querySelectorAll('[data-md-component="toc"]')].map(list => {
+      const area = list.closest(".md-sidebar--secondary .md-sidebar__scrollwrap") || list;
+      const chapters = [...list.querySelectorAll(":scope > .md-nav__item")].map(chapter => {
+        const links = chapter.querySelectorAll("a");
+        return { chapter, first: links[0], last: links[links.length - 1] };
+      });
+      return { list, area, chapters };
+    });
+    const update = () => {
+      const mode = tables.some(tocOverflows) ? "current" : "all";
+      if (root.dataset.readingToc !== mode) root.dataset.readingToc = mode;
+    };
+    tocObserver = new ResizeObserver(update);
+    for (const { list, area } of tables) {
+      tocObserver.observe(area);
+      tocObserver.observe(list.previousElementSibling);
+      for (const link of list.querySelectorAll("a")) tocObserver.observe(link);
+    }
+    update();
+  };
+  let logo;
+  let logoPalette;
+  let logoUrl;
+  const syncLogo = () => {
+    if (!logo) return;
+    const palette = `${document.body.dataset.mdColorScheme}/${settings.color}/${settings.customColor}`;
+    if (logoPalette !== palette) {
+      const style = getComputedStyle(document.body);
+      logo.setAttribute("fill", style.getPropertyValue("--aipm-theme-color").trim());
+      logo.setAttribute("color", style.getPropertyValue("--md-default-bg-color").trim());
+      logoUrl = "data:image/svg+xml," + encodeURIComponent(new XMLSerializer().serializeToString(logo));
+      logoPalette = palette;
+    }
+    const favicon = document.querySelector('link[rel="icon"]');
+    if (favicon.href !== logoUrl) favicon.href = logoUrl;
+    for (const image of document.querySelectorAll(".md-logo img")) {
+      if (image.src !== logoUrl) image.src = logoUrl;
+    }
+  };
+  const loadLogo = async () => {
+    const response = await fetch(document.querySelector('link[rel="icon"]').href);
+    if (!response.ok) throw new Error(`Site icon failed: ${response.status}`);
+    const image = new DOMParser().parseFromString(await response.text(), "image/svg+xml");
+    if (!(image.documentElement instanceof SVGSVGElement)) throw new Error("Invalid site icon");
+    logo = image.documentElement;
+    syncLogo();
+  };
   const loadFont = () => {
     const font = fonts[settings.font];
     if (!font.source || document.querySelector(`link[data-reading-font="${settings.font}"]`)) return;
@@ -102,6 +174,7 @@
     }
   };
   apply();
+  loadLogo();
 
   const entry = document.createElement("button");
   entry.type = "button";
@@ -161,6 +234,8 @@
         <div class="aipm-reading-style__row"><label for="aipm-settings-scheme">外观</label><select id="aipm-settings-scheme"><option value="auto">跟随浏览器</option><option value="dark">深色</option><option value="light">浅色</option></select></div>
         <div class="aipm-reading-style__row"><label for="aipm-settings-heading">标题样式</label><select id="aipm-settings-heading" name="heading"><option value="simple">简洁</option><option value="structured">层次</option><option value="accent">主题色</option></select></div>
         <div class="aipm-reading-style__row"><label for="aipm-settings-emphasis">加粗样式</label><select id="aipm-settings-emphasis" name="emphasis"><option value="plain">纯文字</option><option value="marker">淡色标记</option><option value="underline">下划线</option></select></div>
+        <div class="aipm-reading-style__row"><label for="aipm-settings-toc">目录样式</label><select id="aipm-settings-toc" name="toc" aria-describedby="aipm-settings-toc-hint">${Object.entries(tocModes).map(([value, mode]) => `<option value="${value}">${mode.label}</option>`).join("")}</select></div>
+        <p id="aipm-settings-toc-hint"></p>
       </div>
       <div id="aipm-settings-general" role="tabpanel" aria-labelledby="aipm-settings-general-tab" hidden>
         <div class="aipm-reading-style__row"><label for="aipm-settings-language">站点语言</label><select id="aipm-settings-language"><option value="zh-CN">简体中文</option></select></div>
@@ -188,6 +263,7 @@
   };
   const syncScheme = () => {
     panel.querySelector("#aipm-settings-scheme").value = schemeForMedia(document.body.dataset.mdColorMedia);
+    syncLogo();
   };
   const setScheme = (scheme) => {
     const input = document.querySelector(`[data-md-component="palette"] input[data-md-color-media="${schemes[scheme]}"]`);
@@ -195,7 +271,15 @@
     input.click();
     syncScheme();
   };
+  let tocPreference = settings.toc;
+  const tocHint = panel.querySelector("#aipm-settings-toc-hint");
   const sync = () => {
+    tocHint.textContent = tocModes[settings.toc].hint;
+    tocHint.hidden = !tocHint.textContent;
+    if (tocPreference !== settings.toc) {
+      tocPreference = settings.toc;
+      watchToc();
+    }
     panel.querySelector('[name="size"]').value = settings.size;
     panel.querySelector("#aipm-reading-size-value").value = `${settings.size} px`;
     for (const input of panel.querySelectorAll('[type="radio"]')) input.checked = input.value === settings[input.name];
@@ -421,11 +505,12 @@
   };
   const attach = () => {
     close(false);
+    watchToc();
     const search = document.querySelector('.md-header__inner > label[for="__search"]');
     if (!search) return;
     search.before(entry);
     syncScheme();
   };
-  attach();
   if (typeof document$ !== "undefined") document$.subscribe(attach);
+  else attach();
 })();

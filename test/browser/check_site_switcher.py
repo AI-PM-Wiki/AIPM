@@ -133,6 +133,8 @@ class SiteSwitcherCase(unittest.TestCase):
         product = self.menu.get_by_role("link", name="产品", exact=False)
         self.assertTrue(main.evaluate("node => node === document.activeElement"))
         self.assertEqual(main.evaluate("node => getComputedStyle(node).outlineStyle"), "none")
+        self.assertEqual(main.locator(".aipm-site-switcher__name").evaluate(
+            "node => getComputedStyle(node).textDecorationLine"), "none")
         main.press("ArrowDown")
         self.assertTrue(product.evaluate("node => node === document.activeElement"))
         product.press("Home")

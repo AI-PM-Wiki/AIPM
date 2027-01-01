@@ -14,6 +14,7 @@ on:
       # 批注前端的源码:test/js 下那一套跑的就是它们
       - docs/_static/js/**
       - docs/_static/css/**
+      - docs/favicon*
       - docs/service-worker.js
       - mkdocs.yml
       - mkdocs-material
