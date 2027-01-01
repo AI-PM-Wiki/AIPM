@@ -33,8 +33,8 @@ UNIT_INPUTS = {
     "test_release_check": set(),
     "test_site_navigation": {"hooks/site_navigation.py", "hooks/templates/account.html",
                              "scripts/check-nav.py", "mkdocs-material"},
-    "test_static_cache": {*BRAND_ASSETS, "reading-style.js", "docs/service-worker.js", "netlify.toml",
-                          "chat-widget.js", "annotation.js",
+    "test_static_cache": {*BRAND_ASSETS, "scripts/gen-favicon.py", "reading-style.js", "docs/service-worker.js",
+                          "netlify.toml", "chat-widget.js", "annotation.js",
                           "annotation-agent-entry.js", "annotation-proposal-confirm.js", "annotation-auth.js",
                           "annotation-store.js", "user-center.js", "site-admin.js", "ai-settings.js", "reading-library.js"},
 }

@@ -143,7 +143,8 @@ class ReleaseScope(unittest.TestCase):
                       self.affected("docs/intro/htc.md")["check_reading_style"])
 
     def test_brand_assets_select_cache_and_appearance_tests(self):
-        for path in ("docs/favicon.svg", "docs/favicon.ico", "docs/favicon_192x192.png", "docs/favicon_512x512.png"):
+        for path in ("docs/favicon.svg", "docs/favicon.ico", "docs/favicon_192x192.png", "docs/favicon_512x512.png",
+                     "scripts/gen-favicon.py"):
             with self.subTest(path=path):
                 self.assertEqual(self.affected(path)["check_reading_style"], "all")
                 self.assertIn("test_static_cache", python_tests([path]))

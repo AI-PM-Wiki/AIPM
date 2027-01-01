@@ -47,6 +47,7 @@ HEADER = modules("check_search", "check_site_switcher", "check_reading_style", "
 # A rule may narrow a mixed module to one group. Multiple matching rules are cumulative.
 RULES = {
     **dict.fromkeys(BRAND_ASSETS, HEADER),
+    "scripts/gen-favicon.py": HEADER,
     "docs/_static/css/annotation.css": PANEL_UI | modules("check_static_transport"),
     "docs/_static/css/annotation-login-consent.css": modules(OAUTH, DRAFT),
     "docs/_static/js/annotation-auth.js": ANNOTATIONS,

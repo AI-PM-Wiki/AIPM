@@ -978,6 +978,32 @@ class ReadingStyleCase(unittest.TestCase):
                     self.page.get_by_role("button", name="关闭站点设置").click()
                     self.wait_closed()
 
+    def test_brand_bitmaps_match_the_pixel_grid(self):
+        self.page.goto(self.site.base + "/", wait_until="domcontentloaded")
+        matches = self.page.evaluate("""async () => {
+          const manifest = await (await fetch('/manifest.webmanifest')).json();
+          const svg = new Image();
+          svg.src = '/favicon.svg';
+          await svg.decode();
+          const pixels = (image, size) => {
+            const ctx = new OffscreenCanvas(size, size).getContext('2d');
+            ctx.drawImage(image, 0, 0, size, size);
+            return ctx.getImageData(0, 0, size, size).data;
+          };
+          const results = {};
+          for (const {src} of manifest.icons) {
+            const image = new Image();
+            image.src = src;
+            await image.decode();
+            const expected = pixels(svg, image.naturalWidth);
+            const actual = pixels(image, image.naturalWidth);
+            results[src] = image.naturalWidth === image.naturalHeight &&
+              actual.every((channel, index) => channel === expected[index]);
+          }
+          return results;
+        }""")
+        self.assertEqual(matches, {"favicon.ico": True, "favicon_192x192.png": True, "favicon_512x512.png": True})
+
     def test_brand_icons_use_the_reading_palette(self):
         self.page.goto(self.site.base + "/", wait_until="domcontentloaded")
         self.open()
@@ -997,7 +1023,7 @@ class ReadingStyleCase(unittest.TestCase):
                       const images = [...document.querySelectorAll('.md-logo img')];
                       await Promise.all(images.map(image => image.decode()));
                       const ctx = document.createElement('canvas').getContext('2d');
-                      ctx.drawImage(images[0], 0, 0, 64, 64);
+                      ctx.drawImage(images[0], 0, 0, 16, 16);
                       const pixel = (x, y) => [...ctx.getImageData(x, y, 1, 1).data];
                       const rgba = value => {
                         ctx.fillStyle = value;
@@ -1011,13 +1037,15 @@ class ReadingStyleCase(unittest.TestCase):
                         assistant: getComputedStyle(document.querySelector('.aipm-chat__fab')).backgroundImage,
                         theme: rgba(body.getPropertyValue('--md-typeset-a-color')),
                         surface: rgba(body.getPropertyValue('--md-default-bg-color')),
-                        paper: pixel(50, 32), star: pixel(33, 24), outside: pixel(50, 54),
+                        antenna: pixel(7, 1), eyes: [pixel(5, 8), pixel(10, 8)],
+                        face: pixel(8, 8), outside: pixel(2, 2),
                         marks: marks.map(mark => rgba(getComputedStyle(mark).fill)),
                       };
                     }""")
                     self.assertTrue(colors["matching"])
-                    self.assertEqual(colors["paper"], colors["theme"])
-                    self.assertEqual(colors["star"], colors["surface"])
+                    self.assertEqual(colors["antenna"], colors["theme"])
+                    self.assertEqual(colors["eyes"], [colors["theme"]] * 2)
+                    self.assertEqual(colors["face"], colors["surface"])
                     self.assertEqual(colors["outside"][3], 0)
                     self.assertEqual(colors["marks"], [colors["theme"]] * 2)
                     assistant_colors.add(colors["assistant"])
