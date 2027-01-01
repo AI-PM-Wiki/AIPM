@@ -997,7 +997,7 @@ class ReadingStyleCase(unittest.TestCase):
                       const images = [...document.querySelectorAll('.md-logo img')];
                       await Promise.all(images.map(image => image.decode()));
                       const ctx = document.createElement('canvas').getContext('2d');
-                      ctx.drawImage(images[0], 0, 0, 128, 128);
+                      ctx.drawImage(images[0], 0, 0, 64, 64);
                       const pixel = (x, y) => [...ctx.getImageData(x, y, 1, 1).data];
                       const rgba = value => {
                         ctx.fillStyle = value;
@@ -1011,18 +1011,23 @@ class ReadingStyleCase(unittest.TestCase):
                         assistant: getComputedStyle(document.querySelector('.aipm-chat__fab')).backgroundImage,
                         theme: rgba(body.getPropertyValue('--md-typeset-a-color')),
                         surface: rgba(body.getPropertyValue('--md-default-bg-color')),
-                        tile: pixel(47, 54), ink: pixel(34, 54),
+                        paper: pixel(50, 32), star: pixel(33, 24), outside: pixel(50, 54),
                         marks: marks.map(mark => rgba(getComputedStyle(mark).fill)),
                       };
                     }""")
                     self.assertTrue(colors["matching"])
-                    self.assertEqual(colors["tile"], colors["theme"])
-                    self.assertEqual(colors["ink"], colors["surface"])
+                    self.assertEqual(colors["paper"], colors["theme"])
+                    self.assertEqual(colors["star"], colors["surface"])
+                    self.assertEqual(colors["outside"][3], 0)
                     self.assertEqual(colors["marks"], [colors["theme"]] * 2)
                     assistant_colors.add(colors["assistant"])
             self.assertEqual(len(assistant_colors), 7)
         self.close_settings()
         icon = self.page.locator('link[rel="icon"]').get_attribute("href")
+        self.page.reload(wait_until="domcontentloaded")
+        expect(self.page.locator('link[rel="icon"]')).to_have_attribute("href", icon)
+        expect(self.page.locator(".md-header .md-logo img")).to_have_attribute("src", icon)
+        expect(self.page.locator(".md-nav .md-logo img")).to_have_attribute("src", icon)
         self.page.locator(".md-content__inner .aipm-article-nav__link--next").click()
         self.page.wait_for_url("**/intro/htc/")
         expect(self.page.locator('link[rel="icon"]')).to_have_attribute("href", icon)

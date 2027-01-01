@@ -5,8 +5,7 @@ Usage:
     uv run --with resvg-py --with pillow python3 scripts/gen-favicon.py
 
 Input:
-    docs/favicon.svg  -- brand SVG icon, viewBox 0 0 1254 1254
-                         (blue tile + white "Pm"; transparent corners)
+    docs/favicon.svg  -- AI-PM brand icon with its default palette
 
 Outputs (written to docs/):
     favicon_512x512.png  -- 512x512 RGBA render
