@@ -572,6 +572,53 @@ nav:
       - 9.6 你只是在为自己工作: product-manager-tech/09/06/index.md
       - 9.7 为什么产品经理经常焦虑: product-manager-tech/09/07/index.md
       - 9.8 精益创业的作用: product-manager-tech/09/08/index.md
+  - 系统设计入门:
+    - 系统设计入门: system-design/index.md
+    - 内容简介与学习指引: system-design/01-guide.md
+    - 如何应对系统设计面试: system-design/02-interview.md
+    - 系统设计面试题与解答:
+      - 系统设计面试题与解答: system-design/03-cases/index.md
+      - 设计 Pastebin 或 Bitly: system-design/03-cases/01-pastebin.md
+      - 设计 Twitter 时间线与搜索: system-design/03-cases/02-twitter.md
+      - 设计网络爬虫: system-design/03-cases/03-web-crawler.md
+      - 设计 Mint.com: system-design/03-cases/04-mint.md
+      - 为社交网络设计数据结构: system-design/03-cases/05-social-graph.md
+      - 为搜索引擎设计键值存储: system-design/03-cases/06-query-cache.md
+      - 设计 Amazon 商品分类销售排行榜: system-design/03-cases/07-sales-rank.md
+      - 在 AWS 上设计支持百万用户的系统: system-design/03-cases/08-scaling-aws.md
+    - 面向对象设计面试题与解答:
+      - 面向对象设计面试题与解答: system-design/04-objects/index.md
+      - 设计哈希表: system-design/04-objects/01-hash-map.md
+      - 设计 LRU 缓存: system-design/04-objects/02-lru-cache.md
+      - 设计呼叫中心: system-design/04-objects/03-call-center.md
+      - 设计一副扑克牌: system-design/04-objects/04-deck-of-cards.md
+      - 设计停车场: system-design/04-objects/05-parking-lot.md
+      - 设计聊天服务: system-design/04-objects/06-online-chat.md
+    - 系统设计基础: system-design/05-basics.md
+    - 性能与可扩展性: system-design/06-scalability.md
+    - 延迟与吞吐量: system-design/07-latency.md
+    - 可用性与一致性: system-design/08-cap.md
+    - 一致性模式: system-design/09-consistency.md
+    - 可用性模式: system-design/10-availability.md
+    - 域名系统: system-design/11-dns.md
+    - 内容分发网络: system-design/12-cdn.md
+    - 负载均衡器: system-design/13-load-balancer.md
+    - 反向代理: system-design/14-reverse-proxy.md
+    - 应用层: system-design/15-application.md
+    - 数据库: system-design/16-database.md
+    - 缓存: system-design/17-cache.md
+    - 异步处理: system-design/18-async.md
+    - 通信协议: system-design/19-communication.md
+    - 安全: system-design/20-security.md
+    - 附录:
+      - 附录: system-design/21-appendix/index.md
+      - 2 的次方表: system-design/21-appendix/01-powers.md
+      - 每个程序员都应该知道的延迟数据: system-design/21-appendix/02-latency.md
+      - 其他系统设计面试题: system-design/21-appendix/03-questions.md
+      - 真实系统架构: system-design/21-appendix/04-architectures.md
+      - 各公司的系统架构: system-design/21-appendix/05-companies.md
+      - 公司工程博客: system-design/21-appendix/06-blogs.md
+    - 致谢与许可: system-design/22-credits.md
 - 运营:
   - 运营: sites/operations/index.md
 - 专业知识:
@@ -1109,6 +1156,7 @@ extra_javascript:
   - '_static/js/mermaid-zoom.js?v=6'
   - '_static/js/book-figures.js'
   - '_static/js/book-footnotes.js'
+  - '_static/js/section-preview.js?v=1'
   - '_static/js/context-item.js?v=3'
   - '_static/js/vendor/svg-xml.js'
   - '_static/js/chart-context.js?v=5'
@@ -1123,6 +1171,7 @@ extra_css:
   - '_static/css/mermaid-zoom.css?v=8'
   - '_static/css/book-figures.css'
   - '_static/css/book-footnotes.css'
+  - '_static/css/section-preview.css?v=1'
   - '_static/css/chart-context.css?v=1'
   - '_static/css/annotation-login-consent.css?v=1'
 

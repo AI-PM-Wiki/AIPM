@@ -7,6 +7,9 @@
   <h1>{{ page.title | d(config.site_name, true) }}</h1>
 {% endif %}
 {{ page.content }}
+{% if page and page.file.src_uri.startswith("system-design/") %}
+  {% include "partials/section-preview.html" %}
+{% endif %}
 {% include "partials/source-file.html" %}
 {% include "partials/feedback.html" %}
 {% include "partials/article-navigation.html" %}
