@@ -104,6 +104,7 @@
 
   function leave() {
     clearTimeout(pending);
+    clearTimeout(dismissal);
     if (current && !current.panel.contains(document.activeElement)) {
       dismissal = setTimeout(close, 180);
     }
@@ -141,7 +142,8 @@
 
   function schedule(link) {
     clearTimeout(pending);
-    if (current?.trigger === link) return clearTimeout(dismissal);
+    clearTimeout(dismissal);
+    if (current?.trigger === link) return;
     pending = setTimeout(() => open(link, link), 300);
   }
 

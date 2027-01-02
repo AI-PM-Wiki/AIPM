@@ -213,6 +213,19 @@ class SectionPreviewCase(unittest.TestCase):
         page.locator("#section-preview").wait_for(state="detached")
         self.assertEqual(page.locator("#主从复制").count(), 1)
 
+    def test_moving_between_open_table_references_updates_the_preview(self):
+        page = self.visit(INTERVIEW)
+        powers = self.link(page, "2 的次方表")
+        latency = self.link(page, LATENCY)
+        powers.hover()
+        self.assertEqual(self.preview(page, "2 的次方表").locator("tbody tr").count(), 8)
+        latency.hover()
+        self.assertEqual(self.preview(page, LATENCY).locator("tbody tr").count(), 15)
+        self.assertEqual(powers.get_attribute("aria-expanded"), "false")
+        powers.hover()
+        self.assertEqual(self.preview(page, "2 的次方表").locator("tbody tr").count(), 8)
+        self.assertEqual(latency.get_attribute("aria-expanded"), "false")
+
     def test_chapter_change_does_not_leave_controls_or_multiple_previews(self):
         page = self.visit(INTERVIEW)
         self.link(page, "2 的次方表").hover()
