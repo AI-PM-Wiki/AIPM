@@ -1,5 +1,6 @@
 """Chapter index navigation, reading guides and retained book links."""
 
+from functools import cache
 import re
 import unittest
 from urllib.parse import unquote, urlsplit
@@ -31,6 +32,11 @@ class BookNavigationCase(unittest.TestCase):
         cls.site.close()
 
     def test_chapters_front_matter_and_retained_links(self):
+        @cache
+        def identifiers(path):
+            document = BeautifulSoup(path.read_text(), "html.parser")
+            return {tag["id"] for tag in document.select("[id]")}
+
         self.assertEqual(len(list((ROOT / "docs/product-manager").rglob("*.md"))), 76)
         for name in ("introduction", "preface", "contents", "copyright", "reader-services", "reviews", "back-cover"):
             self.assertFalse((ROOT / "docs/product-manager" / f"{name}.md").exists())
@@ -38,6 +44,7 @@ class BookNavigationCase(unittest.TestCase):
         referenced_images = {
             "product-manager": set(),
             "product-manager-tech": set(),
+            "system-design": set(),
         }
         for source in (ROOT / "site").rglob("*.html"):
             document = BeautifulSoup(source.read_text(), "html.parser")
@@ -51,7 +58,7 @@ class BookNavigationCase(unittest.TestCase):
             for image in body.select("img[src]"):
                 destination = source.parent.joinpath(unquote(urlsplit(image["src"]).path)).resolve()
                 self.assertTrue(destination.is_file(), (source, image["src"]))
-                referenced_images[book].add(destination.name)
+                referenced_images[book].add(destination.relative_to(ROOT / "site" / book))
             for link in body.select("a[href]"):
                 target = urlsplit(link["href"])
                 if target.scheme or target.netloc:
@@ -61,10 +68,10 @@ class BookNavigationCase(unittest.TestCase):
                     destination /= "index.html"
                 self.assertTrue(destination.is_file(), (source, link["href"]))
                 if target.fragment:
-                    target_document = BeautifulSoup(destination.read_text(), "html.parser")
-                    self.assertIsNotNone(target_document.find(id=unquote(target.fragment)), (source, link["href"]))
+                    self.assertIn(unquote(target.fragment), identifiers(destination.resolve()), (source, link["href"]))
         for book, names in referenced_images.items():
-            images = {path.name for path in (ROOT / "docs" / book / "images").iterdir() if path.is_file()}
+            directory = ROOT / "docs" / book
+            images = {path.relative_to(directory) for path in directory.glob("**/images/*") if path.is_file()}
             self.assertEqual(names, images, book)
         for number, title in enumerate(CHAPTERS):
             document = BeautifulSoup((ROOT / f"site/product-manager/{number:02}/index.html").read_text(), "html.parser")
@@ -143,6 +150,15 @@ class BookNavigationCase(unittest.TestCase):
         tabs = page.locator('[data-md-component="tabs"]')
         self.assertEqual(
             [text.strip() for text in tabs.locator("a").all_text_contents()],
-            ["给产品经理讲技术"],
+            ["给产品经理讲技术", "系统设计入门"],
         )
         self.assertEqual(tabs.locator(".md-tabs__item--active").inner_text(), "给产品经理讲技术")
+        tabs.get_by_text("系统设计入门", exact=True).click()
+        page.wait_for_url("**/system-design/")
+        page.locator(".book-original.system-design").wait_for()
+        self.assertEqual(tabs.locator(".md-tabs__item--active").inner_text(), "系统设计入门")
+        self.assertEqual(page.locator(".aipm-site-switcher__current").inner_text(), "技术")
+        page.locator('.aipm-article-nav a[rel="prev"]').click()
+        page.wait_for_url("**/product-manager-tech/09/08/")
+        page.locator('.aipm-article-nav a[rel="next"]').click()
+        page.wait_for_url("**/system-design/")

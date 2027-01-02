@@ -142,6 +142,16 @@ class ReleaseScope(unittest.TestCase):
         self.assertIn("test_brand_icons_use_the_reading_palette",
                       self.affected("docs/intro/htc.md")["check_reading_style"])
 
+    def test_system_design_selects_section_previews(self):
+        for path in ("docs/system-design/03-cases/01-pastebin.md", "docs/system-design/03-cases/.shared.inc",
+                     "docs/system-design/images/database.png", "docs/_static/js/section-preview.js",
+                     "docs/_static/css/section-preview.css", "hooks/book_layout.py",
+                     "hooks/templates/partials/section-preview.html"):
+            with self.subTest(path=path):
+                self.assertEqual(self.affected(path)["check_section_preview"], "all")
+        self.assertEqual(unit_checks(["docs/system-design/03-cases/.shared.inc"]), set())
+        self.assertIn("test_site_navigation", python_tests(["hooks/book_layout.py"]))
+
     def test_brand_assets_select_cache_and_appearance_tests(self):
         for path in ("docs/favicon.svg", "docs/favicon.ico", "docs/favicon_192x192.png", "docs/favicon_512x512.png",
                      "scripts/gen-favicon.py"):

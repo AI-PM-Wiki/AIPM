@@ -31,7 +31,8 @@ UNIT_INPUTS = {
     "test_mobile_search": {"extra.css"},
     "test_perf_assets": {"netlify.toml"},
     "test_release_check": set(),
-    "test_site_navigation": {"hooks/site_navigation.py", "hooks/templates/account.html",
+    "test_site_navigation": {"hooks/site_navigation.py", "hooks/templates/account.html", "hooks/book_layout.py",
+                             "hooks/templates/partials/section-preview.html",
                              "scripts/check-nav.py", "mkdocs-material"},
     "test_static_cache": {*BRAND_ASSETS, "scripts/gen-favicon.py", "reading-style.js", "docs/service-worker.js",
                           "netlify.toml", "chat-widget.js", "annotation.js",
@@ -88,7 +89,8 @@ def unit_checks(paths):
     checks = set()
     for path in paths:
         file = PurePosixPath(path)
-        if path in METADATA or (path.startswith("docs/") and file.suffix in {".md", ".tex"}):
+        if path in METADATA or path == "docs/system-design/03-cases/.shared.inc" or (
+                path.startswith("docs/") and file.suffix in {".md", ".tex"}):
             continue
         if path in {"scripts/ci_scope.py", "scripts/release_scope.py", ".github/workflows/check-scripts.yml",
                     "package.json", "yarn.lock"}:
