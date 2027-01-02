@@ -1,0 +1,19 @@
+<template id="section-preview-trigger">
+  <button type="button" class="section-preview-trigger md-icon" aria-haspopup="dialog" aria-expanded="false">
+    {% include ".icons/material/eye-outline.svg" %}
+  </button>
+</template>
+<template id="section-preview-dialog">
+  <aside id="section-preview" role="dialog" aria-labelledby="section-preview-title">
+    <header>
+      <h2 id="section-preview-title"></h2>
+      <button type="button" class="md-icon" aria-label="关闭预览" title="关闭预览（Esc）">
+        {% include ".icons/material/close.svg" %}
+      </button>
+    </header>
+    <div class="section-preview-content md-typeset" tabindex="0" role="region" aria-labelledby="section-preview-title"></div>
+    <footer>
+      <a class="md-icon">查看完整章节{% include ".icons/material/arrow-right.svg" %}</a>
+    </footer>
+  </aside>
+</template>

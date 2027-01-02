@@ -89,6 +89,7 @@ flowchart TD
 | GitHub Skills | https://skills.github.com | GitHub 交互式教程（已并入 GitHub Learn） | 公开 |
 | awesome 清单 | https://github.com/sindresorhus/awesome | 各领域精选列表索引 | 公开 |
 | Hello-Algo | https://www.hello-algo.com/chapter_hello_algo/ | 数据结构与算法教程，含动画图解与代码示例 | 公开 |
+| The System Design Primer | [英文原版](https://github.com/donnemartin/system-design-primer) · [简体中文](https://github.com/donnemartin/system-design-primer/blob/master/README-zh-Hans.md) | 大型系统设计、面试案例和 Anki 抽认卡，参见[站内中文教程](../system-design/index.md) | 公开，核对案例时查阅同一提交的 `solutions/` 目录 |
 | 蒋炎岩操作系统课程 | https://jyywiki.cn/OS/2026/ | 操作系统课程讲义、编程实验与授课视频入口 | 公开 |
 | Prompt 工程指南 | https://github.com/dair-ai/Prompt-Engineering-Guide | Prompt 教程与资源 | 公开 |
 | Awesome-LLM | https://github.com/Hannibal046/Awesome-LLM | 大模型学习资源索引 | 公开 |
@@ -136,6 +137,7 @@ AI 助手从站内公开索引挑选与当前问题有关的词语。拓展阅�
 
 | 日期 | 变更 | 说明 |
 | --- | --- | --- |
+| 2027-01-02 | 新增 | The System Design Primer 系统设计教程与配套案例 |
 | 2026-12-16 | 新增 | 模型目录、官方价格与公开参考数据的核对方法 |
 | 2026-12-16 | 新增 | AI 助手联网检索与拓展阅读的来源、访问方式和证据范围 |
 | 2026-11-16 | 新增 | Hello-Algo 作为数据结构与算法学习资源渠道 |

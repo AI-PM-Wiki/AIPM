@@ -71,6 +71,23 @@ class SiteNavigationCase(unittest.TestCase):
         self.assertNotIn("/account/", titles)
         self.assertNotIn("article_titles", self.page_context(self.navigation(), "ai/rag.md"))
 
+    def test_system_design_follows_the_technology_book(self):
+        nav = self.navigation()
+        context = self.page_context(nav, "system-design/index.md")
+        self.assertEqual(context["site_navigation"]["current"], "技术")
+        self.assertEqual([item.title for item in context["nav"]], ["给产品经理讲技术", "系统设计入门"])
+        book = context["nav"].items[1]
+        pages = [page for page in nav.pages if book in page.ancestors]
+        self.assertEqual(len(pages), 43)
+        self.assertEqual(pages[0].url, "system-design/")
+        self.assertEqual(pages[0].previous_page.url, "product-manager-tech/09/08/")
+        self.assertEqual(pages[-1].url, "system-design/22-credits/")
+        for group, count in (("03-cases", 8), ("04-objects", 6), ("21-appendix", 6)):
+            directory = f"system-design/{group}/"
+            section = [page.url for page in pages if page.url.startswith(directory)]
+            self.assertEqual(section[0], directory)
+            self.assertEqual(len(section), count + 1)
+
 
 if __name__ == "__main__":
     unittest.main()
