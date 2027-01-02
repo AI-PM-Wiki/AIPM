@@ -39,6 +39,7 @@ USES_ANNOTATION_SERVER = (CARDS.keys() | PROPOSALS.keys()
 CHAT = PROPOSALS | modules("check_chart_flow", "check_chat_mobile", "check_cache_upgrade", "check_ai_platform", OAUTH)
 PLATFORM = CHAT | ANNOTATIONS
 BOOK = modules("check_book_figures", "check_book_footnotes", "check_book_navigation")
+PREVIEW = modules("check_section_preview")
 NAV = modules("check_article_navigation", "check_book_navigation", "check_site_switcher",
               "check_reading_style", "check_search", "check_smart_annotation")
 READING = modules("check_reading_style", "check_smart_annotation", "check_search", "check_site_switcher")
@@ -87,13 +88,17 @@ RULES = {
     "docs/_static/css/book-figures.css": modules("check_book_figures"),
     "docs/_static/js/book-footnotes.js": modules("check_book_footnotes"),
     "docs/_static/css/book-footnotes.css": modules("check_book_footnotes"),
+    "docs/_static/js/section-preview.js": PREVIEW,
+    "docs/_static/css/section-preview.css": PREVIEW,
+    "docs/system-design/03-cases/.shared.inc": PREVIEW | modules("check_book_navigation"),
     "docs/_static/css/book-typography.css": BOOK | modules("check_reading_style"),
     "docs/_static/js/mathjax.js": modules("check_mathjax"),
     "scripts/vendor-mathjax.sh": modules("check_mathjax"),
     "hooks/annotation.py": ANNOTATIONS,
     "hooks/chat_agent.py": CHAT,
     "hooks/book_footnotes.py": BOOK,
-    "hooks/book_layout.py": BOOK | NAV,
+    "hooks/book_layout.py": BOOK | NAV | PREVIEW,
+    "hooks/templates/partials/section-preview.html": PREVIEW,
     "hooks/site_navigation.py": NAV | modules("check_annotation_ui", "check_ai_platform"),
     "hooks/templates/account.html": ANNOTATIONS | NAV,
     "hooks/templates/partials/article-navigation.html": modules("check_article_navigation"),
@@ -227,6 +232,9 @@ def rule(path, available, versions=None):
         selected = FIXTURES.get(path, {})
         if path.startswith(("docs/product-manager/", "docs/product-manager-tech/")):
             selected = selected | BOOK | modules("check_article_navigation", "check_site_switcher")
+        if path.startswith("docs/system-design/"):
+            selected = selected | PREVIEW | modules("check_book_navigation", "check_article_navigation",
+                                                    "check_site_switcher", "check_book_figures")
         if path.startswith(("docs/vertical/", "docs/sites/", "docs/business/", "docs/computer-science/")):
             selected = selected | modules("check_site_switcher")
         if versions and page_navigation(versions[0]) != page_navigation(versions[1]):

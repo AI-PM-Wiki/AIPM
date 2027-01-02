@@ -9,6 +9,9 @@ import gzip
 import hashlib
 import importlib
 from datetime import datetime
+from pathlib import Path
+
+from markdown import Markdown
 
 def _nav_math():
     raw_re = r"\\\((.+?)\\\)"
@@ -367,13 +370,18 @@ def _generate_llms_txt(config):
 
 def _mirror_markdown(config):
     site_dir = config["site_dir"]
+    snippets = Markdown(extensions=["pymdownx.snippets"], extension_configs=config["mdx_configs"]).preprocessors["snippet"]
     for page, file in _iter_built_pages(config):
         src = getattr(file, "abs_src_path", None)
         if not src or not os.path.exists(src):
             continue
         dst = os.path.join(site_dir, file.src_path)
         os.makedirs(os.path.dirname(dst), exist_ok=True)
-        shutil.copy2(src, dst)
+        if file.src_uri.startswith("system-design/03-cases/"):
+            lines = Path(src).read_text(encoding="utf-8").split("\n")
+            Path(dst).write_text("\n".join(snippets.run(lines)), encoding="utf-8")
+        else:
+            shutil.copy2(src, dst)
 
 
 def _resolve_nav_url(config, src):
@@ -791,7 +799,15 @@ def on_post_build(config, **kwargs):
     if os.path.exists(path):
         with open(path, encoding="utf-8") as f:
             index = json.load(f)
+        # 完整词组仅标注在章节首页，避免同一章的各个小节重复命中。
+        chapter_tags = {
+            page.url: page.meta["tags"]
+            for page, file in _iter_built_pages(config)
+            if file.src_uri.startswith("system-design/") and page.meta.get("tags")
+        }
         for doc in index.get("docs", []):
+            if doc["location"] in chapter_tags:
+                doc["tags"] = chapter_tags[doc["location"]]
             text = doc.get("text")
             # 已切块(以 <p> 开头)或正文里本就有 <p> 字样的跳过;用 startswith
             # 而不是 "in",避免正文含代码示例("<p>")的文档被误判为已处理
